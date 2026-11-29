@@ -302,7 +302,7 @@ while :; do
                else
                    T_UP=$(conf_get LOW_T_UP 400); T_DOWN=$(conf_get LOW_T_DOWN 370)
                fi
-               if [ "$SCR_EFF" = "off" ]; then PWR=$(conf_get LOW_PWR_W_OFF 45); else PWR=$(conf_get LOW_PWR_W 35); fi
+               if [ "$SCR_EFF" = "off" ]; then PWR=$(conf_get LOW_PWR_W_OFF 15); else PWR=$(conf_get LOW_PWR_W 15); fi
                FMAX=0 ;;
             2) if [ "$SCR" = "off" ]; then
                    T_UP=$(conf_get EXT_T_UP 450); T_DOWN=$(conf_get EXT_T_DOWN 420)
@@ -322,7 +322,7 @@ while :; do
     else
         case "$MODE" in
             1) T_UP=$(conf_get LOW_T_UP 400); T_DOWN=$(conf_get LOW_T_DOWN 370)
-               PWR=$(conf_get LOW_PWR_W 35); FMAX=0 ;;
+               PWR=$(conf_get LOW_PWR_W 15); FMAX=0 ;;
             2) T_UP=$(conf_get EXT_T_UP 450); T_DOWN=$(conf_get EXT_T_DOWN 420)
                PWR=0; FMAX=1 ;;
             3) T_UP=$(conf_get CUS_T_UP 400); T_DOWN=$(conf_get CUS_T_DOWN 380)

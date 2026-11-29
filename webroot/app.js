@@ -10,7 +10,7 @@
   var $ = function (id) { return document.getElementById(id); };
   var APP_NAME = 'Vivo iQOO充电管理';
   var APP_FULL = 'Vivo iQOO充电管理、温度伪装';
-  var APP_VER = 'v1.2.0';
+  var APP_VER = 'v1.3.0';
 
   /* ---------------- KSU / APatch 桥接探测 ---------------- */
   var KSU = null;
@@ -235,7 +235,7 @@
     unknown: '通用保守', generic: '通用保守'
   };
   var MODE_META = {
-    1: { name: '低温慢充', desc: '35W 左右，温度低、充得稳', ico: '❄', tag: '稳' },
+    1: { name: '低温慢充', desc: '15W 以内，温度低、充得稳', ico: '❄', tag: '稳' },
     2: { name: '极速快充', desc: '不锁功率，温度到线才停', ico: '⚡', tag: '快' },
     3: { name: '自己调', desc: '功率、停充温度都按你的来', ico: '⚙', tag: '自定义' },
     4: { name: '交给手机', desc: '完全不干预，原厂策略', ico: '↩', tag: '原厂' }
@@ -287,7 +287,7 @@
 
     var m = num(o.mode, 4);
     var mm = MODE_META[m] || MODE_META[4];
-    setText('tileModeSub', mm.name + (m === 1 ? ' · ' + (num(o.effPwrCap, 35)) + 'W' : ''));
+    setText('tileModeSub', mm.name + (m === 1 ? ' · ' + (num(o.effPwrCap, 15)) + 'W' : ''));
     setText('tilePwSub', pw > 0.2 ? (f1(pw) + ' W') : '还没有数据');
     setText('tileTpSub', tpSummary());
     setText('tileToolsSub', num(o.daemon, 0) === 1 ? '守护中' : '未运行');
@@ -645,7 +645,7 @@
       '<div class="detail-item"><span class="k">屏幕策略</span><span class="v">' + (num(o.screen, -1) === 1 ? '亮屏也管' : '熄屏才管') + '</span></div>' +
       '<div class="detail-item"><span class="k">保护进程</span><span class="v">' + (num(o.daemon, 0) === 1 ? '运行中' : '已停止') + '</span></div>' +
       '</div>' +
-      (m === 1 ? '<div class="note warn" style="margin-top:10px">低温慢充已经把最低功率抬到 35W 左右，避免充电器误判「充满」直接停充；如果连续 12 秒被限流憋停，会自动放开 30 秒重新握手。</div>' : '') +
+      (m === 1 ? '<div class="note warn" style="margin-top:10px">低温慢充把功率压在 15W 以内，温度低、充得稳。功率很小时个别充电器会判成电流太小而停充，模块会自动放开限流 30 秒重新握手，再按设定功率接管。</div>' : '') +
       (m === 2 ? '<div class="note warn" style="margin-top:10px">极速快充不锁功率，靠温度线保护；电池会很热，不建议边充边玩大型游戏。</div>' : '') +
       (m === 4 ? '<div class="note ok" style="margin-top:10px">交给手机：模块只做温度保护，不主动改充电电流、不写任何充电节点。</div>' : '') +
       '</div>';
@@ -999,6 +999,7 @@
       '<div class="sec-title" style="margin-top:14px">查看</div>' +
       toolRow('device', '机', '设备信息', '型号、平台、温控档、屏幕', '') +
       toolRow('log', '志', '运行日志', '最近 200 行，0.5 秒刷新', '') +
+      toolRow('update', '↻', '检查更新', '对接 GitHub 仓库 · 当前 ' + APP_VER, '') +
       toolRow('about', 'i', '关于', APP_FULL + ' · ' + APP_VER, '') +
       '</div>';
     var foot = '<button id="toolsRelease" class="btn btn-danger">一键交还手机</button>' +
@@ -1012,6 +1013,7 @@
           else if (t === 'params') { openParams(); }
           else if (t === 'device') { openDevicePanel(); }
           else if (t === 'log') { openLogPanel(); }
+          else if (t === 'update') { openUpdatePanel(); }
           else if (t === 'about') { openAbout(); }
         });
       });
@@ -1130,14 +1132,66 @@
     });
   }
 
+  /* ---------------- 检查更新 ---------------- */
+  function openUpdatePanel() {
+    var body = '<div class="sec">' +
+      '<div class="bigval" style="padding-top:0"><b style="font-size:26px">' + APP_VER + '</b>' +
+      '<span>当前安装的版本</span></div>' +
+      '<div id="updBox" class="note" style="margin-top:10px">点下面「检查更新」，去仓库看看有没有新版本。</div>' +
+      '<div class="note" style="margin-top:8px">仓库：github.com/aa1702501963-debug/iQOO-gt</div></div>';
+    var foot = '<button id="updCheck" class="btn btn-primary">检查更新</button>' +
+      '<button id="updDone" class="btn btn-ghost">完成</button>';
+    openSheet('update', '检查更新', '对接 GitHub 仓库', body, foot, function (el) {
+      var c = el.querySelector('#updCheck');
+      if (c) {
+        c.onclick = function () { checkUpdate(el.querySelector('#updBox'), c); };
+      }
+      var d = el.querySelector('#updDone');
+      if (d) { d.onclick = closeAll; }
+    });
+  }
+
+  function checkUpdate(box, btn) {
+    if (box) { box.innerHTML = '正在连接仓库…'; }
+    if (btn) { btn.disabled = true; }
+    call({ act: 'update' }).then(function (o) {
+      if (!o) { throw new Error('没有返回'); }
+      if (o.ok !== 1) { throw new Error((o && o.msg) || '检查失败'); }
+      var cur = escapeHtml(txt(o.current, APP_VER));
+      if (num(o.hasUpdate, 0) === 1) {
+        var log = txt(o.changelog, '');
+        var url = txt(o.url, '');
+        if (box) {
+          box.innerHTML = '<b style="color:#0a7d55">发现新版本 ' + escapeHtml(txt(o.latest, '')) + '</b><br>' +
+            '<span class="tiny">当前 ' + cur + '</span>' +
+            (log ? '<br><span class="tiny">更新内容：' + escapeHtml(log) + '</span>' : '') +
+            (url ? '<br><a href="' + escapeHtml(url) + '" target="_blank" rel="noopener" ' +
+              'style="display:inline-block;margin-top:8px;color:#1a6cf0;font-weight:600;text-decoration:underline">打开下载页</a>' : '');
+        }
+      } else if (box) {
+        box.innerHTML = '<b style="color:#0a7d55">已经是最新版本</b><br><span class="tiny">当前 ' + cur + '</span>';
+      }
+    }).catch(function (e) {
+      if (box) {
+        box.innerHTML = '<b style="color:#c0392b">检查失败</b><br><span class="tiny">' +
+          escapeHtml(e.message || String(e)) + '</span>';
+      }
+    }).then(function () {
+      if (btn) { btn.disabled = false; }
+    });
+  }
+
   function openAbout() {
     var body = '<div class="sec"><div class="devhead"><div><h2>' + APP_FULL + '</h2><p>' + APP_VER + ' · 作者 雪花</p></div><span class="badge">KernelSU</span></div>' +
       '<div class="note">这是一个运行在 KernelSU / APatch 里的充电管理模块：按温度限制功率、到线停充、可选的温度伪装，以及一个不用装 App 的 WebUI。</div>' +
       '<div class="note" style="margin-top:8px">温度伪装只改「系统读到的值」，真实温度仍用于保护；不要把目标温度设得比真实温度低太多。</div>' +
-      '<div class="note" style="margin-top:8px">所有界面 0.5 秒刷新；曲线两条都是实线。项目地址：github.com/aa1702501963-debug/iQOO-gt</div></div>';
-    openSheet('about', '关于', APP_VER, body, '<button id="aboutDone" class="btn btn-primary">完成</button>', function (el) {
-      var b = el.querySelector('#aboutDone'); if (b) { b.onclick = closeAll; }
-    });
+      '<div class="note" style="margin-top:8px">项目地址：github.com/aa1702501963-debug/iQOO-gt，有新版本可以直接在仓库下载覆盖安装。</div></div>';
+    openSheet('about', '关于', APP_VER, body,
+      '<button id="aboutUpd" class="btn btn-ghost">检查更新</button>' +
+      '<button id="aboutDone" class="btn btn-primary">完成</button>', function (el) {
+        var b = el.querySelector('#aboutDone'); if (b) { b.onclick = closeAll; }
+        var u = el.querySelector('#aboutUpd'); if (u) { u.onclick = openUpdatePanel; }
+      });
   }
 
   function doRelease() {

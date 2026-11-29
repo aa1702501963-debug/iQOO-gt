@@ -1,0 +1,6 @@
+{
+  "version": "v1.3.0",
+  "versionCode": 10030,
+  "zipUrl": "https://github.com/aa1702501963-debug/iQOO-gt/releases/latest/download/iqoo_gt_v1.3.0.zip",
+  "changelog": "低温慢充功率改为 15W 以内；新增检查更新，可直接读取本仓库的最新版本与下载地址。"
+}

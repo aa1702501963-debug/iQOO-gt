@@ -303,6 +303,15 @@ case "$ACT" in
         BODY=$(sh "$CTL" log "$N" 2>/dev/null)
         printf '{"ok":1,"data":"%s"}' "$(jstr "$BODY")"
         ;;
+    update)
+        # 检查更新：转发 ctl.sh update（对接 GitHub 仓库）
+        _u=$(sh "$CTL" update 2>/dev/null)
+        case "$_u" in
+            \{*) printf '%s' "$_u" ;;
+            *) out_err "检查更新失败，稍后再试" ;;
+        esac
+        exit 0
+        ;;
     device)
         # 纯设备信息（不依赖 root）
         call_ctl status

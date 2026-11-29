@@ -14,6 +14,7 @@
 #  ctl.sh release                → 立即交还官方（等价于切到原厂档）
 #  ctl.sh capture                → 重新记录「官方原厂充电上限」
 #  ctl.sh log [N]  /  csv [N]    → 文本尾部（logclear 清空日志）
+#  ctl.sh update                 → 检查仓库是否有新版本（对接 GitHub）
 #  ctl.sh nodes | nodes-reset    → 节点映射（其它机型适配）
 #  ctl.sh policy-reload          → 通知守护重读 /data/adb/iqoo_gt.policies.json
 #  ctl.sh ai                     → AI 代理（curl 转发，规避 WebView CORS）
@@ -43,6 +44,73 @@ mode_name() {
 jesc() {
     # JSON 字符串转义：反斜杠、双引号（getprop 值理论上干净，但不能赌）
     printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g'
+}
+
+# ---------------- 检查更新（对接 GitHub 仓库）----------------
+UPDATE_REPO=https://github.com/aa1702501963-debug/iQOO-gt
+UPDATE_RAW=https://raw.githubusercontent.com/aa1702501963-debug/iQOO-gt/main
+
+# 取一个 URL 的正文：优先 curl，其次 wget；6 秒超时，失败返回空
+upd_fetch() {
+    if [ -n "$CURL" ] && [ -x "$CURL" ]; then
+        "$CURL" -fsSL -m 4 -A "iqoo-gt-updater" "$1" 2>/dev/null
+        return $?
+    fi
+    if command -v wget >/dev/null 2>&1; then
+        wget -q -T 4 -O - "$1" 2>/dev/null
+        return $?
+    fi
+    return 1
+}
+
+# 极简 JSON 取值：只用于 update.json 这种单层对象
+upd_get() {
+    printf '%s' "$1" | tr -d '\r\n' \
+        | sed -n "s/.*\"$2\"[[:space:]]*:[[:space:]]*\"\{0,1\}\([^\",}]*\)\"\{0,1\}.*/\1/p" | head -n1
+}
+
+# 去掉版本号前导 v，只留数字段，便于比较
+upd_num() {
+    printf '%s' "${1#v}" | tr -cd '0-9'
+}
+
+do_update() {
+    _cur=$(grep '^version=' "$MODDIR/module.prop" 2>/dev/null | head -n1 | cut -d= -f2)
+    _curc=$(grep '^versionCode=' "$MODDIR/module.prop" 2>/dev/null | head -n1 | cut -d= -f2)
+    [ -n "$_cur" ] || _cur="未知"
+    case "$_curc" in ''|*[!0-9]*) _curc=0 ;; esac
+
+    _body=""
+    _src=""
+    for _u in "$UPDATE_RAW/update.json" \
+              "https://ghfast.top/$UPDATE_RAW/update.json" \
+              "https://gh-proxy.com/$UPDATE_RAW/update.json"; do
+        _body=$(upd_fetch "$_u")
+        case "$_body" in
+            \{*) _src="$_u"; break ;;
+            *) _body="" ;;
+        esac
+    done
+
+    if [ -z "$_body" ]; then
+        printf '{"ok":0,"current":"%s","currentCode":%s,"repo":"%s","msg":"连不上仓库，检查网络后重试"}' \
+            "$(jesc "$_cur")" "$_curc" "$UPDATE_REPO"
+        return 0
+    fi
+
+    _lv=$(upd_get "$_body" version)
+    _lvc=$(upd_get "$_body" versionCode)
+    _zip=$(upd_get "$_body" zipUrl)
+    _log=$(upd_get "$_body" changelog)
+    [ -n "$_lv" ] || _lv="$_cur"
+    case "$_lvc" in ''|*[!0-9]*) _lvc=$(upd_num "$_lv") ;; esac
+    case "$_lvc" in ''|*[!0-9]*|0) _lvc=0 ;; esac
+    [ -n "$_zip" ] || _zip="$UPDATE_REPO/releases"
+
+    _has=0
+    [ "$_lvc" -gt "$_curc" ] && _has=1
+    printf '{"ok":1,"current":"%s","currentCode":%s,"latest":"%s","latestCode":%s,"hasUpdate":%s,"url":"%s","changelog":"%s","repo":"%s"}' \
+        "$(jesc "$_cur")" "$_curc" "$(jesc "$_lv")" "$_lvc" "$_has" "$(jesc "$_zip")" "$(jesc "$_log")" "$UPDATE_REPO"
 }
 
 daemon_pid() {
@@ -203,7 +271,7 @@ case "$1" in
         [ "$REMAIN" -lt 0 ] && REMAIN=0
         # 基础值（亮屏那套）
         case "$MODE" in
-            1) TU=${C_LOW_T_UP:-400};  TD=${C_LOW_T_DOWN:-370}; PCAP=${C_LOW_PWR_W:-35}; FM=0 ;;
+            1) TU=${C_LOW_T_UP:-400};  TD=${C_LOW_T_DOWN:-370}; PCAP=${C_LOW_PWR_W:-15}; FM=0 ;;
             2) TU=${C_EXT_T_UP:-450};  TD=${C_EXT_T_DOWN:-420}; PCAP=0; FM=1 ;;
             3) TU=${C_CUS_T_UP:-400};  TD=${C_CUS_T_DOWN:-380}; PCAP=${C_CUS_PWR_W:-45}; FM=${C_CUS_FORCE_MAX:-1} ;;
             *) TU=0; TD=0; PCAP=0; FM=0 ;;
@@ -211,7 +279,7 @@ case "$1" in
         # 当前档位的“亮屏/熄屏”两套值（网页表单回填用）
         P_ON=$PCAP; P_OFF=$PCAP; TU_ON=$TU; TU_OFF=$TU; TD_ON=$TD; TD_OFF=$TD
         case "$MODE" in
-            1) P_OFF=${C_LOW_PWR_OFF:-45}
+            1) P_OFF=${C_LOW_PWR_OFF:-15}
                TU_OFF=${C_LOW_T_UP_OFF:-400}; TD_OFF=${C_LOW_T_DOWN_OFF:-370} ;;
             2) TU_ON=${C_EXT_T_UP_ON:-420}; TD_ON=${C_EXT_T_DOWN_ON:-400}
                P_ON=0; P_OFF=0 ;;
@@ -284,7 +352,7 @@ case "$1" in
             "${C_CUS_T_UP:-400}" "${C_CUS_T_DOWN:-380}" "${C_CUS_PWR_W:-45}" "${C_CUS_FORCE_MAX:-1}" \
             "$HARD" "$PMASK" "$PLIVE" "$PONLINE" "$STALE" "${ST:-Unknown}" \
             "$SCR" "$EFF_TU" "$EFF_TD" "$EFF_P" \
-            "${C_LOW_PWR_OFF:-45}" "${C_EXT_T_UP_ON:-420}" "${C_EXT_T_DOWN_ON:-400}" \
+            "${C_LOW_PWR_OFF:-15}" "${C_EXT_T_UP_ON:-420}" "${C_EXT_T_DOWN_ON:-400}" \
             "${C_BOOST_SOC:-0}" "${C_MAX_FCC:-17600}" \
             "$SCHED" "$REMAIN" "$SOFF" "$SON" "${C_RAMP:-500}" \
             "$FAIR" "$P_ON" "$P_OFF" "$TU_ON" "$TU_OFF" "$TD_ON" "$TD_OFF" \
@@ -518,6 +586,9 @@ case "$1" in
         exit $_rc
         ;;
 
+    update)
+        do_update
+        ;;
     log)
         N=${2:-15}
         tail -n "$N" "$LOG" 2>/dev/null || echo "(暂无日志)"
@@ -537,6 +608,7 @@ Vivo iQOO充电管理、温度伪装 控制台
   ctl.sh capture               重新记录原厂充电上限
   ctl.sh log [N] | csv [N]
   ctl.sh nodes | nodes-reset   查看/重置节点映射（适配其它机型）
+  ctl.sh update                检查更新（对接 GitHub 仓库）
   ctl.sh policy-reload         热重载策略文件
   ctl.sh jq-status             查看策略引擎 jq 是否就绪
   ctl.sh ensure-jq [--force]   下载/校验 jq（首次用创造模式时自动调用）

@@ -115,18 +115,20 @@ else
     ui_print "- 未加载配置档，使用内置默认值"
 fi
 
-# ---- v1.2.0 低温档默认值迁移：只改仍是旧默认值的项 ----
+# ---- v1.3.0 低温档默认值迁移：只改仍是旧默认值的项 ----
+# 旧版本的低温档功率（18/20/30/35/40/45W）统一收到 15W 以内；
+# 用户自己填过的其它数值一律保留。
 _mig=0
 if [ -f "$CONF" ]; then
-    for pair in LOW_PWR_W:20:35 LOW_PWR_W_OFF:40:45 LOW_T_UP:360:400 LOW_T_DOWN:340:370 \
-                LOW_T_UP_OFF:360:400 LOW_T_DOWN_OFF:340:370; do
-        _k=${pair%%:*}; _rest=${pair#*:}; _old=${_rest%%:*}; _new=${_rest##*:}
-        if grep -q "^${_k}=${_old}$" "$CONF" 2>/dev/null; then
-            sed -i "s/^${_k}=${_old}$/${_k}=${_new}/" "$CONF" 2>/dev/null && _mig=1
-        fi
+    for _k in LOW_PWR_W LOW_PWR_W_OFF; do
+        _old=$(sed -n "s/^${_k}=//p" "$CONF" 2>/dev/null | head -n1)
+        case "$_old" in
+            18|20|30|35|40|45)
+                sed -i "s/^${_k}=${_old}$/${_k}=15/" "$CONF" 2>/dev/null && _mig=1 ;;
+        esac
     done
 fi
-[ "$_mig" = "1" ] && ui_print "- 低温慢充旧默认值已升级：35W / 40℃ 停充 / 37℃ 恢复（你手动改过的值不会被覆盖）"
+[ "$_mig" = "1" ] && ui_print "- 低温慢充功率已更新：15W 以内（你手动改过的其它数值不会被覆盖）"
 
 # ============================================================
 #  ④ 探测本机实际节点（决定功能可用性，仅记录不阻断）
