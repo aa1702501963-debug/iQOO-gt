@@ -10,7 +10,7 @@
   var $ = function (id) { return document.getElementById(id); };
   var APP_NAME = 'Vivo iQOO充电管理';
   var APP_FULL = 'Vivo iQOO充电管理、温度伪装';
-  var APP_VER = 'v1.3.2';
+  var APP_VER = 'v2.2';
 
   /* ---------------- KSU / APatch 桥接探测 ---------------- */
   var KSU = null;
@@ -38,7 +38,11 @@
   var tpLast = null;
   var statusTimer = null;
   var tpTimer = null;
+  var tpBusy = false;
   var logTimer = null;
+  var logBusy = false;
+  var tickTimer = null;
+  var chartRaf = null;
   var pwHist = [];
   var PW_MAX = 120;
   var chargingNow = false;
@@ -351,26 +355,41 @@
   }
 
   function loadTp(silent) {
+    /* 同一时刻只允许一个 tpget 在飞：0.5 秒定时器 + 状态刷新会叠加，
+       旧代码可能同时有 3~4 个 shell 在跑，越积越卡 */
+    if (tpBusy) { return Promise.resolve(null); }
+    tpBusy = true;
     return call({ act: 'tpget' }).then(function (o) {
+      tpBusy = false;
       if (o && o.ok === 1) { renderTp(o); }
       return o;
     }).catch(function (e) {
+      tpBusy = false;
       if (!silent) { toast('温度状态读取失败：' + (e.message || e), true); }
-      throw e;
+      return null;
     });
   }
 
   function loadLog() {
+    if (logBusy) { return Promise.resolve(null); }
+    logBusy = true;
     return call({ act: 'log', n: 200 }).then(function (o) {
+      logBusy = false;
       if (!o || o.ok !== 1) { return; }
       var box = $('logBox');
+      /* 后端 log 走 write_then_status，真正的文本在 o.data 里（o.log 只是历史兼容） */
       var text = String(o.log !== undefined && o.log !== null ? o.log : (o.data || ''));
       if (box) {
         var atBottom = box.scrollTop + box.clientHeight >= box.scrollHeight - 24;
-        box.textContent = text || '（还没有日志）';
-        if (atBottom) { box.scrollTop = box.scrollHeight; }
+        if (box.textContent !== (text || '（还没有日志）')) {
+          box.textContent = text || '（还没有日志）';
+          if (atBottom) { box.scrollTop = box.scrollHeight; }
+        }
       }
-    }).catch(function () { /* 日志失败不打扰 */ });
+    }).catch(function () {
+      logBusy = false;
+      /* 日志失败不打扰 */
+    });
   }
 
   /* ---------------- 温度伪装 ---------------- */
@@ -473,26 +492,42 @@
       document.querySelectorAll('[data-ztotal="' + k + '"]').forEach(function (el) { el.textContent = z ? num(z.total, 0) : 0; });
       document.querySelectorAll('[data-zok="' + k + '"]').forEach(function (el) { el.textContent = z ? num(z.ok, 0) : 0; });
       document.querySelectorAll('[data-zrange="' + k + '"]').forEach(function (el) {
-        if (document.activeElement !== el) { el.value = z ? num(z.t, 38) : 38; }
+        /* 用户正在拖 / 正在聚焦输入时不要回写，否则一拖就被 0.5 秒刷新拉回去 */
+        if (document.activeElement === el) { return; }
+        if (el.getAttribute('data-drag') === '1') { return; }
+        var tv = z ? num(z.t, 38) : 38;
+        if (String(tv) !== String(el.value)) {
+          el.value = tv;
+          document.querySelectorAll('[data-zval="' + k + '"]').forEach(function (v) { v.textContent = tv; });
+        }
       });
-      document.querySelectorAll('[data-zval="' + k + '"]').forEach(function (el) { el.textContent = z ? num(z.t, 38) : 38; });
+      document.querySelectorAll('[data-zval="' + k + '"]').forEach(function (el) {
+        if (el.getAttribute('data-drag') === '1') { return; }
+        el.textContent = z ? num(z.t, 38) : 38;
+      });
     }
   }
 
   var tpChain = Promise.resolve();
   function setTp(k, on, t) {
+    /* 旧实现把整条 Promise 链串在 tpChain 上：只要有一次失败，
+       链就永远停在 rejected 状态，之后所有开关都「点了没反应」。
+       这里每步自己 catch，链本身永远不断。 */
+    var zoneName = (TP_ZONE[k] && TP_ZONE[k].name) || k;
     tpChain = tpChain.then(function () {
       return call({ act: 'tpset', z: k, on: on ? 1 : 0, t: t });
     }).then(function (o) {
       if (o && o.ok === 1) {
         if (o.data && o.data.zones) { renderTp(o.data); } else { loadTp(true); }
-        toast(on ? (TP_ZONE[k].name + '伪装已开启') : (TP_ZONE[k].name + '伪装已关闭'), false);
+        toast(on ? (zoneName + '伪装已开启') : (zoneName + '伪装已关闭'));
       } else {
-        toast((o && o.msg) || '设置失败', true);
+        toast((o && (o.err || o.msg)) || '设置失败', true);
+        loadTp(true);
       }
       return o;
-    }).catch(function (e) {
-      toast('设置失败：' + (e.message || e), true);
+    })['catch'](function (e) {
+      toast('设置失败：' + (e && e.message ? e.message : e), true);
+      loadTp(true);
       return null;
     });
     return tpChain;
@@ -517,14 +552,19 @@
     var el = document.createElement('div');
     el.className = 'sheet';
     el.dataset.name = name;
-    el.setAttribute('data-glass', 'strong');
     el.innerHTML = sheetHead(title, sub) +
       '<div class="sheet-body">' + body + '</div>' +
       (foot ? '<div class="sheet-foot">' + foot + '</div>' : '');
     if (sheetStack.length) { sheetStack[sheetStack.length - 1].el.classList.add('lower'); }
     stack.appendChild(el);
     sheetStack.push({ name: name, el: el });
-    if (typeof onMount === 'function') { onMount(el); }
+    if (typeof onMount === 'function') {
+      try { onMount(el); }
+      catch (err) {
+        /* 挂载回调里出错不能让整个面板变成「点了没反应」 */
+        if (window.console) { console.error('[sheet] ' + name + ' mount failed', err); }
+      }
+    }
     syncTimers();
     return el;
   }
@@ -546,6 +586,11 @@
     }
     syncTimers();
     refreshOpen();
+  }
+
+  /* 电视遥控/返回键：把「后退」接到面板栈上，否则一按就直接退出 WebUI */
+  function backKey() {
+    if (sheetStack.length) { closeTop(); }
   }
 
   function closeAll() {
@@ -571,7 +616,10 @@
   }
 
   function syncTimers() {
-    if (hasSheet('tp') || hasSheet('tpZone') || hasSheet('tpNodes')) {
+    /* 温度伪装面板只在「温度伪装 / 单路详情」里自动刷新。
+       tpNodes（节点详情）主键是「重新检测」，不能被 0.5 秒轮询覆盖掉，
+       否则刚跑完一次检测又被旧的 tpLast 刷回去，看起来像点了没反应。 */
+    if (hasSheet('tp') || hasSheet('tpZone')) {
       if (!tpTimer) { tpTimer = setInterval(function () { loadTp(true); }, 500); }
     } else if (tpTimer) {
       clearInterval(tpTimer); tpTimer = null;
@@ -580,6 +628,17 @@
       if (!logTimer) { logTimer = setInterval(loadLog, 500); }
     } else if (logTimer) {
       clearInterval(logTimer); logTimer = null;
+    }
+    /* 功率曲线：改成每帧重画，而不是只跟着 0.5 秒的状态刷新画，
+       这样平移、呼吸、区域渐变都是连贯的，不会一卡一卡 */
+    if (hasSheet('chart')) {
+      if (!tickTimer) {
+        tickTimer = setInterval(function () {
+          if (hasSheet('chart')) { drawPwChart(); updateChartMeta(); }
+        }, 250);
+      }
+    } else if (tickTimer) {
+      clearInterval(tickTimer); tickTimer = null;
     }
   }
 
@@ -641,8 +700,17 @@
 
   function setMode(m) {
     toast('正在切到「' + (MODE_META[m] || MODE_META[4]).name + '」…');
+    /* 后端 mode / setall 返回的是 {ok,msg,data:{...status...}}，
+       旧代码把整个外层当成 status 去读 mode/effTUp，于是切换后
+       「当前」标记、生效温度、功率上限全都读不到，要等下一轮轮询才补上，
+       期间还会闪一下错误档位。这里统一解包 data。 */
     call({ act: 'mode', v: m }).then(function (o) {
       if (!o || o.ok !== 1) { throw new Error((o && o.msg) || '切换失败'); }
+      if (o.data && o.data.ok === 1) {
+        last = o.data;
+        link(1);
+        renderHome(o.data);
+      }
       toast('已切到「' + (MODE_META[m] || MODE_META[4]).name + '」' + (o.msg ? ' · ' + o.msg : ''));
       return refresh(true);
     }).then(function () {
@@ -825,8 +893,19 @@
       var range = el.querySelector('[data-zrange="' + k + '"]');
       var val = el.querySelector('[data-zval="' + k + '"]');
       if (range) {
-        range.addEventListener('input', function () { if (val) { val.textContent = range.value; } });
+        range.addEventListener('input', function () {
+          range.setAttribute('data-drag', '1');
+          if (val) { val.textContent = range.value; }
+          var mirror = el.querySelectorAll('[data-zval="' + k + '"]');
+          for (var mi = 0; mi < mirror.length; mi++) {
+            mirror[mi].setAttribute('data-drag', '1');
+            mirror[mi].textContent = range.value;
+          }
+        });
+        range.addEventListener('pointerup', function () { range.removeAttribute('data-drag'); });
+        range.addEventListener('touchend', function () { range.removeAttribute('data-drag'); });
         range.addEventListener('change', function () {
+          range.removeAttribute('data-drag');
           setTp(k, 1, num(range.value, 38));
         });
       }
@@ -871,8 +950,8 @@
       '<div class="card" id="pwCard" style="padding:12px 10px 8px">' +
       '<canvas id="pwChart" style="width:100%;height:220px;display:block"></canvas>' +
       '<div style="display:flex;gap:14px;align-items:center;justify-content:center;margin:6px 0 2px;font-size:10.5px;color:var(--fg3)">' +
-      '<span style="display:inline-flex;align-items:center;gap:5px"><i style="width:16px;height:3px;border-radius:2px;background:#2b7fff;display:inline-block"></i>整机功率</span>' +
-      '<span style="display:inline-flex;align-items:center;gap:5px"><i style="width:16px;height:3px;border-radius:2px;background:#7c5cff;display:inline-block"></i>充电功率</span>' +
+      '<span style="display:inline-flex;align-items:center;gap:5px"><i style="width:16px;height:3px;border-radius:2px;background:#f2c14e;display:inline-block"></i>整机功率</span>' +
+      '<span style="display:inline-flex;align-items:center;gap:5px"><i style="width:16px;height:3px;border-radius:2px;background:#7fd4e8;display:inline-block"></i>充电功率</span>' +
       '</div></div>' +
       '<div class="sec" style="margin-top:12px"><div class="sec-title">这 60 秒</div><div class="detail-grid" id="pwMeta">' +
       '<div class="detail-item"><span class="k">当前整机</span><span class="v" data-pwm="pw">—</span></div>' +
@@ -912,22 +991,22 @@
   function drawPwChart() {
     var c = $('pwChart');
     if (!c) { return; }
-    if (isDischarging()) {
-      var cx = c.getContext('2d');
-      if (cx) { cx.clearRect(0, 0, c.width, c.height); }
-      return;
-    }
+    var cx0 = c.getContext('2d');
     var w = c.clientWidth || 320;
     var h = c.clientHeight || 220;
-    var dpr = window.devicePixelRatio || 1;
+    var dpr = Math.min(window.devicePixelRatio || 1, 2);
     if (c.width !== Math.round(w * dpr) || c.height !== Math.round(h * dpr)) {
       c.width = Math.round(w * dpr);
       c.height = Math.round(h * dpr);
     }
-    var ctx = c.getContext('2d');
+    var ctx = cx0;
     if (!ctx) { return; }
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, w, h);
+
+    if (isDischarging()) { return; }
+
+    var tt = (Date.now() % 600000) / 1000;
 
     var padL = 34, padR = 10, padT = 12, padB = 22;
     var iw = Math.max(10, w - padL - padR);
@@ -945,51 +1024,48 @@
     ctx.textBaseline = 'middle';
     for (var g = 0; g <= 4; g++) {
       var y = padT + ih * g / 4;
-      ctx.strokeStyle = 'rgba(120,160,210,.16)';
+      ctx.strokeStyle = 'rgba(242,193,78,' + (g === 0 ? 0.26 : 0.12) + ')';
       ctx.lineWidth = 1;
       ctx.beginPath();
       ctx.moveTo(padL, y);
       ctx.lineTo(padL + iw, y);
       ctx.stroke();
-      ctx.fillStyle = '#9db1c8';
+      ctx.fillStyle = '#93a6cf';
       ctx.textAlign = 'right';
       ctx.fillText(String(Math.round(maxV * (1 - g / 4))), padL - 6, y);
     }
 
     if (!pwHist.length) {
-      ctx.fillStyle = '#9db1c8';
+      ctx.fillStyle = '#93a6cf';
       ctx.textAlign = 'center';
       ctx.font = '12px -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif';
       ctx.fillText('插上充电器，曲线就会长出来', padL + iw / 2, padT + ih / 2);
       return;
     }
 
+    /* 采样点固定占 120 格（60 秒），从右往左长：点太少了也不拉伸，
+       否则充了几秒的样子看起来像「曲线已经满了」 */
     function xAt(i) { return padL + iw * i / Math.max(1, PW_MAX - 1); }
     function yAt(v) { return padT + ih * (1 - Math.max(0, Math.min(maxV, v)) / maxV); }
 
-    function drawLine(key, color, width, fill) {
+    function pathOf(key, from, to) {
       ctx.beginPath();
-      for (var i = 0; i < pwHist.length; i++) {
+      for (var i = from; i <= to; i++) {
         var x = xAt(i);
         var y = yAt(pwHist[i][key]);
-        if (i === 0) { ctx.moveTo(x, y); } else { ctx.lineTo(x, y); }
+        if (i === from) { ctx.moveTo(x, y); } else { ctx.lineTo(x, y); }
       }
-      if (fill) {
-        var grad = ctx.createLinearGradient(0, padT, 0, padT + ih);
-        grad.addColorStop(0, 'rgba(43,127,255,.20)');
-        grad.addColorStop(1, 'rgba(43,127,255,0)');
-        ctx.lineTo(xAt(pwHist.length - 1), padT + ih);
-        ctx.lineTo(xAt(0), padT + ih);
-        ctx.closePath();
-        ctx.fillStyle = grad;
-        ctx.fill();
-      }
+    }
+    function areaOf(key) {
       ctx.beginPath();
-      for (var j = 0; j < pwHist.length; j++) {
-        var xx = xAt(j);
-        var yy = yAt(pwHist[j][key]);
-        if (j === 0) { ctx.moveTo(xx, yy); } else { ctx.lineTo(xx, yy); }
-      }
+      ctx.moveTo(xAt(0), yAt(pwHist[0][key]));
+      for (var i = 1; i < pwHist.length; i++) { ctx.lineTo(xAt(i), yAt(pwHist[i][key])); }
+      ctx.lineTo(xAt(pwHist.length - 1), padT + ih);
+      ctx.lineTo(xAt(0), padT + ih);
+      ctx.closePath();
+    }
+    function lineOf(key, color, width) {
+      pathOf(key, 0, pwHist.length - 1);
       ctx.setLineDash([]);
       ctx.lineWidth = width;
       ctx.lineJoin = 'round';
@@ -998,21 +1074,56 @@
       ctx.stroke();
     }
 
-    drawLine('pin', '#7c5cff', 1.8, false);
-    drawLine('pw', '#2b7fff', 2.4, true);
+    /* 整机功率：金 → 湖蓝 → 鸢尾紫，横向随呼吸缓缓流动的区域 */
+    areaOf('pw');
+    var gx = ctx.createLinearGradient(padL, 0, padL + iw, 0);
+    var ph = (Math.sin(tt * 0.6) + 1) / 2;
+    gx.addColorStop(0, 'rgba(242,193,78,0.045)');
+    gx.addColorStop(0.25 + ph * 0.25, 'rgba(242,193,78,0.20)');
+    gx.addColorStop(0.75 + ph * 0.12, 'rgba(127,212,232,0.13)');
+    gx.addColorStop(1, 'rgba(157,140,240,0.05)');
+    ctx.fillStyle = gx;
+    ctx.fill();
+
+    /* 充电功率线（青）+ 整机功率线（金），各带一点呼吸光晕 */
+    ctx.globalAlpha = 0.5 + 0.3 * ph;
+    lineOf('pin', 'rgba(127,212,232,0.9)', 1.8);
+    ctx.globalAlpha = 0.55 + 0.35 * (1 - ph);
+    lineOf('pw', 'rgba(242,193,78,0.95)', 2.6);
+    ctx.globalAlpha = 1;
 
     var lastIdx = pwHist.length - 1;
-    [[lastIdx, 'pin', '#7c5cff'], [lastIdx, 'pw', '#2b7fff']].forEach(function (p) {
+
+    /* 当前点：外扩呼吸光圈，暗示「还在长」 */
+    var pulse = 1 + 0.35 * Math.sin(tt * 3.2);
+    var pts = [[lastIdx, 'pin', '#7fd4e8'], [lastIdx, 'pw', '#f2c14e']];
+    for (var pi = 0; pi < pts.length; pi++) {
+      var px = xAt(pts[pi][0]);
+      var py = yAt(pwHist[pts[pi][0]][pts[pi][1]]);
       ctx.beginPath();
-      ctx.arc(xAt(p[0]), yAt(pwHist[p[0]][p[1]]), 3, 0, Math.PI * 2);
-      ctx.fillStyle = '#fff';
+      ctx.arc(px, py, 6.5 * pulse, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(247,240,218,0.10)';
+      ctx.fill();
+      ctx.beginPath();
+      ctx.arc(px, py, 3, 0, Math.PI * 2);
+      ctx.fillStyle = '#fff6dd';
       ctx.fill();
       ctx.lineWidth = 2;
-      ctx.strokeStyle = p[2];
+      ctx.strokeStyle = pts[pi][2];
       ctx.stroke();
-    });
+    }
 
-    ctx.fillStyle = '#9db1c8';
+    /* 右边「现在」处的竖向扫描线 */
+    ctx.globalAlpha = 0.25;
+    ctx.strokeStyle = '#f2c14e';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(padL + iw, padT);
+    ctx.lineTo(padL + iw, padT + ih);
+    ctx.stroke();
+    ctx.globalAlpha = 1;
+
+    ctx.fillStyle = '#93a6cf';
     ctx.font = '10px -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif';
     ctx.textAlign = 'left';
     ctx.fillText('−60s', padL, h - 8);
@@ -1422,6 +1533,15 @@
         else { closeAll(); }
       });
     }
+
+    document.addEventListener('keydown', function (e) {
+      if (!sheetStack.length) { return; }
+      var k = e.key || '';
+      if (k === 'Escape' || k === 'Esc' || e.keyCode === 27 || k === 'Backspace' || e.keyCode === 4) {
+        e.preventDefault();
+        backKey();
+      }
+    });
 
     bgmInit();
     refresh(true).catch(function () {});
