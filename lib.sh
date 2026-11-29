@@ -384,12 +384,28 @@ proto_online() {
 # 权威判据 = PowerManagerService 的 mWakefulness（详见 HANDOFF/reports/亮屏熄屏判定方法-20261021.md）
 #   Awake / Dreaming -> on
 #   Asleep / Dozing / DozingSuspend -> off   （Dozing = AOD，按熄屏处理）
-# 读 dumpsys 约 30ms，daemon 每 3s 一次，开销可忽略；失败返回 unknown，由调用方决定回退
+# ★ v2.3 性能：WebUI 每 0.5 秒调一次 status，每调一次都跑 dumpsys power 太重
+#   （dumpsys 会拉起 binder 往返，200~400ms，是 WebUI 卡顿的大头）。
+#   这里加 1.5 秒缓存：开关屏状态不可能在 1.5 秒内反复变化而需要更细粒度。
+SCREEN_CACHE=${SCREEN_CACHE:-/data/adb/iqoo_gt.screen}
 screen_state() {
+    _now=$(date +%s)
+    if [ -f "$SCREEN_CACHE" ]; then
+        _ct=""; _cv=""
+        read -r _ct _cv < "$SCREEN_CACHE" 2>/dev/null
+        case "$_ct" in ''|*[!0-9]*) _ct=0 ;; esac
+        _age=$(( _now - _ct ))
+        if [ "$_age" -ge 0 ] && [ "$_age" -lt 2 ] && [ -n "$_cv" ]; then
+            echo "$_cv"
+            [ "$_cv" = "on" ] && return 0
+            [ "$_cv" = "off" ] && return 1
+            return 2
+        fi
+    fi
     w=$(timeout 3 dumpsys power 2>/dev/null | sed -n 's/.*mWakefulness=\([A-Za-z]*\).*/\1/p' | head -n1)
     case "$w" in
-        Awake|Dreaming) echo on; return 0 ;;
-        Asleep|Dozing|DozingSuspend) echo off; return 1 ;;
+        Awake|Dreaming) printf '%s on\n' "$_now" > "$SCREEN_CACHE" 2>/dev/null; echo on; return 0 ;;
+        Asleep|Dozing|DozingSuspend) printf '%s off\n' "$_now" > "$SCREEN_CACHE" 2>/dev/null; echo off; return 1 ;;
     esac
     echo unknown; return 2
 }
