@@ -1,0 +1,590 @@
+#!/system/bin/sh
+# ============================================================
+#  charging_control
+#  Copyright (c) 2026 [Mr.Xie/@藍莓]
+#  License: GPLv3 + 禁止商业售卖/禁止加密闭源
+#  本项目完全免费，如果你花钱购买了此模块，说明你被骗了！
+# ============================================================
+# ============================================================
+#  charging_control 守护进程
+#  每 3 秒一个控制拍：
+#    读温度/电量/电流 → 按档位决定「充电目标」或「转直驱」
+#  直驱 = 接管厂家保持电量通道 pmic-votable/KEEP_CHG_SOC
+#         （force_val=当前电量 + force_active=1；实测电池电流归零、SOC 冻结）
+#  官方设置项 smart_charge_upper_value 只在释放/恢复时还原原厂值，**不再是**直驱手段
+#  充电目标 = pmic-votable/DCHG_FCC 的 force_val（电池侧 mA）
+#  所有控制都是「可逆」的：退出/异常/切原厂 一律释放
+# ============================================================
+MODDIR=${0%/*}
+. "$MODDIR/lib.sh"
+
+ensure_conf
+ORIG=$(orig_upper)
+
+# 通用通道（2026-11-09 新增，其它厂商机型）：记录限流节点的原始值，释放/退出时还原
+if [ -n "$GEN_PWR" ] && [ -w "$GEN_PWR" ]; then
+    _pnow=$(rd "$GEN_PWR")
+    case "$_pnow" in ''|*[!0-9]*) _pnow="" ;; esac
+    if [ -n "$_pnow" ]; then
+        if [ "$(state_get GEN_PWR_PATH)" != "$GEN_PWR" ] || [ -z "$(state_get GEN_PWR_ORIG)" ]; then
+            state_set GEN_PWR_ORIG "$_pnow"
+            state_set GEN_PWR_PATH "$GEN_PWR"
+            log "记下手机原来的限流值，退出时会还原"
+        fi
+    fi
+fi
+ensure_votable >/dev/null 2>&1
+if [ ! -d "$DCHG" ] && [ -z "$GEN_PWR" ]; then
+    log "这台手机找不到能控制充电的地方，暂时管不了充电"
+fi
+
+# ---- 单实例 ----
+if [ -f "$PIDF" ]; then
+    OLD=$(cat "$PIDF" 2>/dev/null)
+    if [ -n "$OLD" ] && kill -0 "$OLD" 2>/dev/null; then
+        echo "already running (pid $OLD)"
+        exit 0
+    fi
+fi
+echo $$ > "$PIDF"
+
+# ---- 启动自愈：清理「上一次被软重启/被杀死」可能留下的残留 ----
+#   · force / keep（votable 状态在**内核**里）不会随用户空间重启重置 ⇒ 先无条件释放
+#   · 若状态文件显示"直驱中"是残留 ⇒ 也把官方充电上限还原，否则会一直充不进电
+force_off
+keep_off
+proto_off
+if [ "$(state_get DIRECT)" = "1" ]; then
+    upper_set "$ORIG"
+    state_set DIRECT 0
+    log "上次退出没清干净，已自动放开停充，上限恢复为 $ORIG"
+fi
+
+DIRECT=0
+PROTO_TOUCHED=0
+TICK=0
+APPLIED=""
+RAMP_CUR=""
+SCR_RAW_LAST=""
+SCR_EFF=""
+SCR_SINCE=0
+
+# 只有底层 keep/停充通道写入并回读成功，才允许对外报告 DIRECT=1。
+enter_direct() {
+    keep_on "$SOC" || { log "暂停充电没成功，这轮先不限制（电量 $SOC%）"; return 1; }
+    upper_set "$ORIG"
+    DIRECT=1
+    state_set DIRECT 1
+    force_off
+    APPLIED=""
+    RAMP_CUR=""
+    return 0
+}
+
+CLEANED=0
+cleanup() {
+    [ "$CLEANED" = "1" ] && return 0
+    CLEANED=1
+    keep_off
+    force_off
+    proto_off
+    upper_set "$ORIG"
+    state_set DIRECT 0
+    rm -f "$PIDF"
+    log "保护已退出，所有限制已放开，上限恢复为 $ORIG"
+}
+trap 'cleanup; exit 0' TERM INT HUP
+# 崩溃 / 脚本错误退出时同样释放内核里的 keep/force（SIGKILL 无法捕获，由下次启动自愈）
+trap 'cleanup' EXIT
+
+[ -f "$CSV" ] || echo "t,mode,ev,soc,tbat,vbat_mV,ibat_mA,pw_W,in_W,direct,set_ma,natural_ma,upper,screen,sched,temp_real" > "$CSV"
+
+log "保护已启动，手机原厂充电上限 ${ORIG:-未知}"
+
+# 增强层（温度伪装/风扇/温控服务，全部默认关）：由开关决定，这里只负责启动与巡检
+if [ -f "$MODDIR/ext/enhance.sh" ]; then
+    ( sh "$MODDIR/ext/enhance.sh" start >/dev/null 2>&1 & )
+fi
+
+# ---------------- 策略（AI「创造」模式的产出）----------------
+#  文件 = /data/adb/iqoo_gt.policies.json（网页端写入）
+#  过滤 = bin/jq + policies.jq（只筛选，不执行）→ 每行一个 action（TSV）
+#  执行 = apply_action 白名单 case；绝不 eval 任何来自 AI 的字符串
+POLICY_RELOAD=0
+POLICY_RAMP=""
+POLICY_ACT=/data/adb/iqoo_gt.actions.tmp
+trap 'POLICY_RELOAD=1' USR1
+
+# jq 是否就绪只在启动时验一次（每 3 秒 fork 一个 jq 只为跑 --version 太浪费）
+# 用户中途下载/修好 jq 后，策略应用会触发 USR1，届时再复查一次（见主循环）
+JQ_OK=0
+if jq_ready; then
+    JQ_OK=1
+    log "设置解析功能已就绪"
+elif [ -e "$JQ" ]; then
+    log "设置解析组件损坏了，请在网页里重新下载"
+else
+    log "设置解析组件还没装，用到时会自动下载"
+fi
+
+apply_action() {
+    case "$1" in
+        set_power_cap)
+            case "$2" in ''|*[!0-9]*) return 0 ;; esac
+            _w=$2; [ "$_w" -gt 200 ] && _w=200
+            if [ "$_w" -eq 0 ]; then
+                PWR=0; FMAX=0; RAMP_CUR=""; APPLIED=""; force_off
+            else
+                PWR=$_w; FMAX=0; RAMP_CUR=""
+            fi ;;
+        set_temp_wall)
+            case "$2" in ''|*[!0-9]*) ;; *) _u=$2; [ "$_u" -gt 800 ] && _u=800; T_UP=$_u ;; esac
+            case "$3" in ''|*[!0-9]*) ;; *) _d=$3; [ "$_d" -gt 800 ] && _d=800; T_DOWN=$_d ;; esac ;;
+        set_screen_params)
+            if [ "$SCR" = "off" ]; then _p=$5; _u=$6; _d=$7
+            else _p=$2; _u=$3; _d=$4; fi
+            case "$_p" in ''|*[!0-9]*) ;; *) [ "$_p" -gt 200 ] && _p=200; PWR=$_p; RAMP_CUR="" ;; esac
+            case "$_u" in ''|*[!0-9]*) ;; *) [ "$_u" -gt 800 ] && _u=800; T_UP=$_u ;; esac
+            case "$_d" in ''|*[!0-9]*) ;; *) [ "$_d" -gt 800 ] && _d=800; T_DOWN=$_d ;; esac ;;
+        set_force_max)
+            case "$2" in true|1) FMAX=1; PWR=0; RAMP_CUR="" ;; *) FMAX=0 ;; esac ;;
+        set_protocol_mask)
+            case "$2" in ''|*[!0-9]*) ;; *) _p=$2; [ "$_p" -gt 63 ] && _p=63; PMASK=$_p ;; esac ;;
+        set_ramp_step)
+            case "$2" in ''|*[!0-9]*) ;; *) _s=$2; [ "$_s" -gt 5000 ] && _s=5000; POLICY_RAMP=$_s ;; esac ;;
+        enter_direct)
+            if enter_direct; then
+                POLICY_DIRECT=1
+                log "按设置暂停充电（电量 ${SOC}%）"
+            else
+                POLICY_DIRECT=0
+                log "想暂停充电，但没成功"
+            fi ;;
+        release)
+            keep_off; force_off; proto_off; upper_set "$ORIG"
+            DIRECT=0; POLICY_DIRECT=0; state_set DIRECT 0
+            APPLIED=""; RAMP_CUR=""
+            log "按设置交回手机自己充电" ;;
+        schedule_charge)
+            # 按「到 by_time 充到 target_soc」换算电流上限，交给主循环按功率目标收敛
+            _ts=$2; _bt=$3; _mw=$4
+            case "$_ts" in ''|*[!0-9]*) return 0 ;; esac
+            [ "$_ts" -gt 100 ] && return 0
+            case "$_bt" in ??:??) ;; *) return 0 ;; esac
+            _rem=$(awk -v t="$_bt" -v n="$(date +%H:%M:%S)" 'BEGIN{
+                split(t,a,":"); split(n,b,":");
+                d=(a[1]*3600+a[2]*60)-(b[1]*3600+b[2]*60+b[3]);
+                if(d<=0)d+=86400; printf "%d",d }' 2>/dev/null)
+            case "$_rem" in ''|*[!0-9]*|0) return 0 ;; esac
+            _d=$(( _ts - ${SOC:-0} ))
+            [ "$_d" -gt 0 ] || return 0
+            _cap=$(rd "$BAT/charge_full")
+            case "$_cap" in ''|*[!0-9]*) _cap=0 ;; esac
+            [ "$_cap" -gt 100000 ] && _cap=$(( _cap / 1000 ))
+            # 容量读不到/明显不合理 ⇒ 放弃本条策略（宁可不充，也不按瞎猜的容量算电流）
+            if [ "$_cap" -lt 1000 ] || [ "$_cap" -gt 20000 ]; then
+                log "读不到电池容量，定时充电这次先不启用"
+                return 0
+            fi
+            # 36 = 单位换算系数：ΔSOC% × 容量(mAh) × 3.6C/mAh ÷ 100 ÷ 秒 × 1000mA/A
+            #      = ΔSOC × 容量 × 36 ÷ 剩余秒
+            _ma=$(( _d * _cap * 36 / _rem ))
+            _mx=$(conf_get MAX_FCC 17600)
+            case "$_mx" in ''|*[!0-9]*|0) _mx=17600 ;; esac
+            [ "$_ma" -gt "$_mx" ] && _ma=$_mx
+            # 策略可选字段 max_power_w：换算成 mA 后再封顶（不填 = 只受 MAX_FCC 限制）
+            case "$_mw" in ''|*[!0-9]*) ;; *)
+                if [ "$_mw" -gt 0 ] && [ "$_mw" -le 200 ]; then
+                    _vmw=${VM:-0}; [ "$_vmw" -gt 0 ] || _vmw=4300
+                    _mwma=$(( _mw * 1000000 / _vmw ))
+                    [ "$_ma" -gt "$_mwma" ] && _ma=$_mwma
+                fi ;;
+            esac
+            [ "$_ma" -lt 50 ] && return 0
+            _vm=${VM:-0}; [ "$_vm" -gt 0 ] || _vm=4300
+            PWR=$(( (_ma * _vm + 999999) / 1000000 ))
+            [ "$PWR" -lt 1 ] && PWR=1
+            FMAX=0; RAMP_CUR="" ;;
+        *) log "有条设置看不懂，已跳过" ;;
+    esac
+}
+
+apply_policies() {
+    [ -f "$POLICY_FILE" ] || return 0
+    [ "$JQ_OK" = "1" ] || return 0
+    _fg=""
+    grep -q app_foreground "$POLICY_FILE" 2>/dev/null && _fg=$(timeout 2 dumpsys activity activities 2>/dev/null | grep -m1 -E 'mResumedActivity|topResumedActivity' | sed -n 's/.*u0 \([^ \/]*\).*/\1/p')
+    _now=$(date +%H:%M)
+    # jq 失败不能静默：策略 JSON 语法错 / policies.jq 有 bug 时，用户会以为策略已生效。
+    # 同一个错误只记一次（用 state 里的上一次错误串去重，避免每 3 秒刷日志）。
+    if ! "$JQ" -r --argjson soc "${SOC:-0}" --argjson temp "${TB:-0}" --argjson uon "${UON:-0}" \
+        --arg screen "$SCR" --arg time "$_now" --arg fg "${_fg:-}" \
+        -f "$MODDIR/policies.jq" "$POLICY_FILE" > "$POLICY_ACT" 2> "$POLICY_ACT.err"; then
+        _emsg=$(head -c 160 "$POLICY_ACT.err" 2>/dev/null | tr '\n' ' ' | tr '|' '/')
+        rm -f "$POLICY_ACT.err" "$POLICY_ACT"
+        if [ -n "$_emsg" ] && [ "$_emsg" != "$(state_get POLICY_ERR)" ]; then
+            log "自定义设置读不懂，已跳过"
+            state_set POLICY_ERR "$_emsg"
+        fi
+        return 0
+    fi
+    rm -f "$POLICY_ACT.err"
+    [ -n "$(state_get POLICY_ERR)" ] && state_set POLICY_ERR ""
+    [ -s "$POLICY_ACT" ] || { rm -f "$POLICY_ACT"; return 0; }
+    # 分隔符用 |（不能是 tab：IFS 空白会折叠连续空字段 ⇒ 列错位）
+    # ⚠ 依赖：policies.jq 每行只输出一个 action；apply_action 内部用的 _d/_p/_s 等
+    #   会污染本循环的同名变量（shell 无 local），但每次 read 会重新覆盖，所以单行单 action 是安全的。
+    while IFS='|' read -r _t _a _b _c _d _e _f _g _h _i _j _k _l _m _n _o; do
+        case "$_t" in
+            ''|'#') continue ;;
+            set_power_cap)     apply_action set_power_cap "$_a" ;;
+            set_temp_wall)     apply_action set_temp_wall "$_b" "$_c" ;;
+            set_screen_params) apply_action set_screen_params "$_i" "$_j" "$_k" "$_l" "$_m" "$_n" ;;
+            set_force_max)     apply_action set_force_max "$_h" ;;
+            set_protocol_mask) apply_action set_protocol_mask "$_d" ;;
+            set_ramp_step)     apply_action set_ramp_step "$_e" ;;
+            schedule_charge)   apply_action schedule_charge "$_f" "$_g" "$_o" ;;
+            enter_direct|release) apply_action "$_t" ;;
+            *) log "有条设置不能执行，已跳过" ;;
+        esac
+    done < "$POLICY_ACT"
+    rm -f "$POLICY_ACT"
+}
+
+while :; do
+    ensure_conf
+    MODE=$(conf_get MODE 4)
+    case "$MODE" in 1|2|3|4) ;; *) MODE=4 ;; esac
+
+    # ---- 不公平调度开关 ----
+    FAIR=$(conf_get FAIR_SCHED 1)
+    case "$FAIR" in 0|1) ;; *) FAIR=1 ;; esac
+
+    # ---- 亮/熄屏：raw = 立即（温度墙安全用）；eff = 延迟后（功率调度用）----
+    SCR=$(screen_state)
+    if [ "$SCR" = "unknown" ]; then SCR=${SCR_RAW_LAST:-on}; fi
+    NOW=$(date +%s)
+    if [ "$SCR" != "$SCR_RAW_LAST" ]; then
+        SCR_RAW_LAST="$SCR"
+        SCR_SINCE="$NOW"
+        state_set SCHED_SINCE "$NOW"
+        log "屏幕状态：$([ "$SCR" = off ] && echo 熄屏 || echo 亮屏)"
+    fi
+    if [ -z "$SCR_EFF" ]; then
+        SCR_EFF="$SCR"
+        state_set SCHED "$SCR_EFF"
+    fi
+    if [ "$FAIR" = "0" ]; then
+        # 关闭不公平调度：两态同一套参数、立即生效、不做延迟/慢抬
+        SCR_EFF="$SCR"
+    else
+        OFF_DELAY=$(conf_get SCHED_OFF_DELAY 60)
+        ON_DELAY=$(conf_get SCHED_ON_DELAY 20)
+        case "$OFF_DELAY" in ''|*[!0-9]*) OFF_DELAY=60 ;; esac
+        case "$ON_DELAY"  in ''|*[!0-9]*) ON_DELAY=20  ;; esac
+        case "$SCR" in
+            off) [ $((NOW - SCR_SINCE)) -ge "$OFF_DELAY" ] && SCR_EFF=off ;;
+            on)  [ $((NOW - SCR_SINCE)) -ge "$ON_DELAY" ]  && SCR_EFF=on  ;;
+        esac
+    fi
+    if [ "$SCR_EFF" != "$(state_get SCHED)" ]; then
+        state_set SCHED "$SCR_EFF"
+        log "按屏幕状态调整充电：$([ "$SCR_EFF" = off ] && echo 熄屏慢充 || echo 亮屏正常充)"
+    fi
+
+    # 各档参数（温度墙用 raw 立即切换；功率目标用 eff，带延迟）
+    if [ "$FAIR" = "1" ]; then
+        case "$MODE" in
+            1) if [ "$SCR" = "off" ]; then
+                   T_UP=$(conf_get LOW_T_UP_OFF 360); T_DOWN=$(conf_get LOW_T_DOWN_OFF 340)
+               else
+                   T_UP=$(conf_get LOW_T_UP 360); T_DOWN=$(conf_get LOW_T_DOWN 340)
+               fi
+               if [ "$SCR_EFF" = "off" ]; then PWR=$(conf_get LOW_PWR_W_OFF 40); else PWR=$(conf_get LOW_PWR_W 20); fi
+               FMAX=0 ;;
+            2) if [ "$SCR" = "off" ]; then
+                   T_UP=$(conf_get EXT_T_UP 450); T_DOWN=$(conf_get EXT_T_DOWN 420)
+               else
+                   T_UP=$(conf_get EXT_T_UP_ON 420); T_DOWN=$(conf_get EXT_T_DOWN_ON 400)
+               fi
+               PWR=0; FMAX=1 ;;
+            3) if [ "$SCR" = "off" ]; then
+                   T_UP=$(conf_get CUS_T_UP_OFF 400); T_DOWN=$(conf_get CUS_T_DOWN_OFF 380)
+               else
+                   T_UP=$(conf_get CUS_T_UP 400); T_DOWN=$(conf_get CUS_T_DOWN 380)
+               fi
+               if [ "$SCR_EFF" = "off" ]; then PWR=$(conf_get CUS_PWR_W_OFF 50); else PWR=$(conf_get CUS_PWR_W 45); fi
+               FMAX=$(conf_get CUS_FORCE_MAX 1) ;;
+            *) T_UP=0; T_DOWN=0; PWR=0; FMAX=0 ;;
+        esac
+    else
+        case "$MODE" in
+            1) T_UP=$(conf_get LOW_T_UP 360); T_DOWN=$(conf_get LOW_T_DOWN 340)
+               PWR=$(conf_get LOW_PWR_W 20); FMAX=0 ;;
+            2) T_UP=$(conf_get EXT_T_UP 450); T_DOWN=$(conf_get EXT_T_DOWN 420)
+               PWR=0; FMAX=1 ;;
+            3) T_UP=$(conf_get CUS_T_UP 400); T_DOWN=$(conf_get CUS_T_DOWN 380)
+               PWR=$(conf_get CUS_PWR_W 45); FMAX=$(conf_get CUS_FORCE_MAX 1) ;;
+            *) T_UP=0; T_DOWN=0; PWR=0; FMAX=0 ;;
+        esac
+    fi
+    HARD=$(conf_get HARD_T 470)
+    PMASK=$(conf_get PROTO_MASK 0)
+    case "$T_UP"    in ''|*[!0-9]*) T_UP=0 ;; esac
+    case "$T_DOWN"  in ''|*[!0-9]*) T_DOWN=0 ;; esac
+    case "$PWR"     in ''|*[!0-9]*) PWR=0 ;; esac
+    case "$HARD"    in ''|*[!0-9]*) HARD=470 ;; esac
+    case "$PMASK"   in ''|*[!0-9]*) PMASK=0 ;; esac
+    [ "$PMASK" -gt 63 ] && PMASK=63
+    # 硬上限不允许被关掉/调到离谱：<300(含旧版的 0) 视为 470，>600 夹到 600
+    if [ "$HARD" -lt 300 ]; then HARD=470; elif [ "$HARD" -gt 600 ]; then HARD=600; fi
+    # 迟滞保护：恢复线必须低于转直驱线，否则每拍来回切换
+    if [ "$T_UP" -gt 0 ] && [ "$T_DOWN" -ge "$T_UP" ]; then T_DOWN=$(( T_UP - 20 )); fi
+
+    TICK=$(( TICK + 1 ))
+    if [ $(( TICK % 10 )) -eq 0 ]; then
+        [ -d "$DCHG" ] || ensure_votable >/dev/null 2>&1
+        [ -f "$MODDIR/ext/enhance.sh" ] && ( sh "$MODDIR/ext/enhance.sh" watch >/dev/null 2>&1 & )
+    fi
+
+    read_all
+    EV="IDLE"; SET=""
+
+    # ================= iQOO GT 增强层：温度诚信号保护 =================
+    # tpoff（温度伪装）运行时会把 $BAT/temp 写成伪造值。若不处理，下面所有温度墙
+    # 判断都基于假数据 ⇒ HARD_T 永久失效 ⇒ 这是最危险的"假保护"。
+    # 因此：EXT_TPOFF_ACTIVE=1 时，改用 thermal_zone 实体传感器读数覆盖 TB。
+    # 读不到真实温度时不覆盖、并记一次日志（此时退化为"原厂温度保护 + 伪装"，
+    # 用户需自行承担风险；不会静默假装一切正常）。
+    if [ "$(state_get EXT_TPOFF_ACTIVE)" = "1" ]; then
+        _rt=$(real_temp)
+        case "$_rt" in
+            ''|*[!0-9]*)
+                TB=""  # 真实温度不可验证时，禁止继续使用被伪装的 battery/temp
+                if [ "$(state_get RT_WARNED)" != "1" ]; then
+                    log "开着温度伪装但读不到真实温度，先暂停控电以防过热"
+                    state_set RT_WARNED 1
+                fi ;;
+            *)
+                [ "$(state_get RT_WARNED)" = "1" ] && state_set RT_WARNED 0
+                [ "$_rt" -gt "${TB:-0}" ] && TB="$_rt"
+                TEMP_REAL=1 ;;
+        esac
+    else
+        [ "$(state_get RT_WARNED)" = "1" ] && state_set RT_WARNED 0
+        TEMP_REAL=0
+    fi
+    # =================================================================
+
+    case "$TB" in
+        ''|*[!0-9]*) TEMP_VALID=0 ;;
+        *)
+            # 电池温度按 0.1℃ 计，超出合理范围的数字同样视为传感器异常。
+            if [ "${#TB}" -gt 4 ] || [ "$TB" -gt 1200 ]; then
+                TEMP_VALID=0
+            else
+                TEMP_VALID=1
+                [ "$(state_get TEMP_WARNED)" = "1" ] && state_set TEMP_WARNED 0
+            fi ;;
+    esac
+
+    NAT=0   # 每拍重置（0 = 本拍没算/未知）：否则极致档、直驱、未插电等分支不加 NAT=$(natural_fcc)，
+            # CSV 的 natural_ma 列会残留上一拍的旧值，分析时会读错
+    if [ -z "$SOC" ] && [ "$(state_get SOC_WARNED)" != "1" ]; then
+        # v1.0.3：文案与实际行为对齐。keep_on 在 SOC 无效时是「直接跳过本拍」，
+        # 不再有任何 50% 兜底（兜底会在电量未知时误压电流，比不动作更危险）。
+        log "读不到电量，这轮先不接管停充"
+        state_set SOC_WARNED 1
+    fi
+    POLICY_RAMP=""
+    POLICY_DIRECT=0
+
+    # ---- 策略（AI 创造模式）：硬上限优先、原厂档/未插电不应用 ----
+    if [ "$POLICY_RELOAD" = "1" ]; then
+        POLICY_RELOAD=0
+        # 用户可能刚下载好了 jq：重载时复查一次（平时不每拍 fork）
+        if [ "$JQ_OK" = "0" ] && jq_ready; then
+            JQ_OK=1
+            log "设置解析功能已就绪"
+        fi
+        log "收到刷新，重新读取设置"
+    fi
+    if [ "$MODE" != "4" ] && [ "$UON" = "1" ] && [ "$TEMP_VALID" = "1" ] && { [ "$HARD" -le 0 ] || [ "$TB" -lt "$HARD" ]; }; then
+        apply_policies
+    fi
+
+    # ---- 充电协议位图（与温度逻辑无关的静态偏好：非原厂档 + 实际插电时才施加）----
+    #   只在值有变化时写一次，避免每 3 秒重复写 debugfs。
+    if [ "$MODE" != "4" ] && [ "$UON" = "1" ]; then
+        CURP=$(rd "$PROTO")
+        if [ "$PMASK" -eq 0 ]; then
+            if [ "$PROTO_TOUCHED" = "1" ]; then
+                proto_off; PROTO_TOUCHED=0; log "快充协议已交回手机"
+            fi
+        else
+            WANT="0x$(printf '%x' "$PMASK")"
+            if [ "$CURP" != "$WANT" ]; then
+                proto_on "$PMASK" && PROTO_TOUCHED=1
+                log "快充协议已按设置切换"
+            fi
+        fi
+    fi
+
+    if [ "$MODE" = "4" ]; then
+        # ---------------- 原厂档：彻底不干预 ----------------
+        if [ "$DIRECT" = "1" ]; then
+            keep_off; upper_set "$ORIG"; DIRECT=0; state_set DIRECT 0; EV="STOCK_RELEASE"
+        fi
+        if [ -n "$APPLIED" ] || [ "$PROTO_TOUCHED" = "1" ] || [ "$(rd $DCHG/force_active)" = "1" ] || [ "$(rd $KEEPSOC/force_active)" = "1" ]; then
+            keep_off; force_off; proto_off; PROTO_TOUCHED=0; EV="STOCK_RELEASE"
+        fi
+        APPLIED=""
+        RAMP_CUR=""
+    else
+        if [ "$UON" != "1" ]; then
+            # ---------------- 未插电：释放一切 ----------------
+            if [ "$DIRECT" = "1" ]; then
+                keep_off; upper_set "$ORIG"; DIRECT=0; state_set DIRECT 0
+            fi
+            keep_off; force_off; APPLIED=""; RAMP_CUR=""
+            EV="UNPLUGGED"
+        elif [ "$TEMP_VALID" != "1" ]; then
+            # 温度未知不能当作 0℃：释放模块控制权，交还原厂温控/充电策略。
+            keep_off; force_off; upper_set "$ORIG"
+            DIRECT=0; state_set DIRECT 0
+            APPLIED=""; RAMP_CUR=""
+            EV="TEMP_INVALID"
+            if [ "$(state_get TEMP_WARNED)" != "1" ]; then
+                log "读不到电池温度，先交回手机温控，恢复后自动继续"
+                state_set TEMP_WARNED 1
+            fi
+        elif [ "$HARD" -gt 0 ] && [ "$TB" -ge "$HARD" ]; then
+            # ---------------- 全局硬上限：立刻转直驱 ----------------
+            if [ "$DIRECT" != "1" ]; then
+                if enter_direct; then
+                    EV="HARD_DIRECT"; log "温度偏高（${TB}），已暂停充电降温（电量 ${SOC}%）"
+                else
+                    EV="DIRECT_FAIL"
+                fi
+            else
+                EV="HARD_DIRECT"
+            fi
+        elif [ "$DIRECT" = "1" ]; then
+            # ---------------- 直驱中：等温度降下来再恢复充电 ----------------
+            #  ★★ 2026-10-16 修（v1.2.4）：这里必须【自检并补写】keep！——
+            #     keep 是内核态，可能被外部清掉：网页端「一键交还官方」= ctl.sh release、
+            #     重装时的 ctl.sh stop、内核重置… 而守护内存里的 DIRECT 还是 1
+            #     ⇒ 会一直停在 DIRECT_HOLD 却其实没直驱
+            #     （实机现象：模块自报 direct=1，内核 keep=0/0，电池在 3.3A 充电）
+            if [ "$POLICY_DIRECT" != "1" ] && [ "${TB:-0}" -le "$T_DOWN" ] && [ "${TB:-0}" -lt "$HARD" ]; then
+                keep_off; upper_set "$ORIG"; DIRECT=0; state_set DIRECT 0
+                RAMP_CUR=""
+                EV="RESUME"
+                log "温度降到 ${TB}，已恢复充电"
+            elif [ "$(rd $KEEPSOC/force_active)" != "1" ]; then
+                if keep_on "$SOC"; then
+                    state_set DIRECT 1
+                    EV="DIRECT_REARM"
+                    log "停充被别人放开了，已重新接管（电量 ${SOC}%）"
+                else
+                    DIRECT=0; state_set DIRECT 0
+                    EV="DIRECT_FAIL"
+                    log "重新接管停充没成功"
+                fi
+            else
+                EV="DIRECT_HOLD"
+            fi
+        else
+            # ---------------- 充电中：判温度墙 + 功率/电流目标 ----------------
+            # 防御：若内核里还残留着直驱的 keep（例如上次守护被强杀），先释放
+            [ "$(rd $KEEPSOC/force_active)" = "1" ] && { keep_off; log "发现上次残留的停充接管，已自动放开"; }
+            if [ "${TB:-0}" -ge "$T_UP" ]; then
+                if enter_direct; then
+                    EV="ENTER_DIRECT"
+                    log "温度到 ${TB}，已暂停充电降温（电量 ${SOC}%）"
+                else
+                    EV="DIRECT_FAIL"
+                fi
+            else
+                if [ "$FMAX" = "1" ]; then
+                    SET=$(conf_get MAX_FCC 17600)
+                    case "$SET" in ''|*[!0-9]*) SET=17600 ;; esac
+                    EV="CHARGE_MAX"
+                    RAMP_CUR=""
+                elif [ "$PWR" -le 0 ]; then
+                    # 功率上限 = 0 ⇒ 【不限制电流】：模块完全不写 force，只保留温度墙
+                    # （注意：绝不能当成"上限 0mA"，那会等于停止充电）
+                    SET=""; EV="NO_CAP"; RAMP_CUR=""
+                    if [ -n "$APPLIED" ] || [ "$(rd $DCHG/force_active)" = "1" ]; then
+                        force_off; APPLIED=""
+                    fi
+                else
+                    NAT=$(natural_fcc)
+                    case "$NAT" in ''|*[!0-9]*) NAT=0 ;; esac
+                    [ "$VM" -gt 0 ] || VM=4300
+                    MAXFCC=$(conf_get MAX_FCC 17600)
+                    case "$MAXFCC" in ''|*[!0-9]*|0) MAXFCC=17600 ;; esac
+                    CAP=$(( PWR * 1000000 / VM ))
+                    [ "$CAP" -gt "$MAXFCC" ] && CAP=$MAXFCC
+                    BOOST_SOC=$(conf_get BOOST_MAX_SOC 0)
+                    case "$BOOST_SOC" in ''|*[!0-9]*) BOOST_SOC=0 ;; esac
+                    if [ "$NAT" -gt 0 ] || [ -n "$GEN_PWR" ]; then
+                        # ★ 2026-10-21：默认【抬到 CAP】，不再与厂家目标取 min
+                        #   旧逻辑 min(CAP,NAT) 会被厂家动态目标（2700~7400mA）拖住，
+                        #   实测设 40W 只有 29W。BOOST_MAX_SOC>0 时到线回落为厂家渐降。
+                        if [ "$NAT" -le 0 ]; then
+                            # 通用通道（本机没有 DCHG_FCC）：没有厂家目标，直接按目标功率
+                            TGT=$CAP; EV="CHARGE_CAP"
+                        elif [ "$BOOST_SOC" -gt 0 ] && [ "${SOC:-0}" -ge "$BOOST_SOC" ]; then
+                            if [ "$CAP" -lt "$NAT" ]; then TGT=$CAP; else TGT=$NAT; fi
+                            EV="CHARGE_TAPER"
+                        else
+                            TGT=$CAP; EV="CHARGE_CAP"
+                        fi
+                        # 慢抬 / 慢降：每拍最多走 RAMP_STEP_MA，避免亮熄屏切换时功率阶跃
+                        STEP=${POLICY_RAMP:-$(conf_get RAMP_STEP_MA 500)}
+                        case "$STEP" in ''|*[!0-9]*) STEP=500 ;; esac
+                        if [ "$FAIR" = "1" ] && [ -n "$RAMP_CUR" ] && [ "$STEP" -gt 0 ] && [ "$RAMP_CUR" -ne "$TGT" ]; then
+                            D=$(( TGT - RAMP_CUR ))
+                            if [ "$D" -gt "$STEP" ]; then
+                                RAMP_CUR=$(( RAMP_CUR + STEP ))
+                            elif [ "$D" -lt "-$STEP" ]; then
+                                RAMP_CUR=$(( RAMP_CUR - STEP ))
+                            else
+                                RAMP_CUR=$TGT
+                            fi
+                            EV="CHARGE_RAMP"
+                        else
+                            RAMP_CUR=$TGT
+                        fi
+                        SET=$RAMP_CUR
+                    else
+                        SET=""; EV="CHARGE_WAIT"
+                    fi
+                fi
+                if [ -n "$SET" ]; then
+                    if [ "$SET" != "$APPLIED" ] || { [ -d "$DCHG" ] && [ "$(rd $DCHG/force_active)" != "1" ]; }; then
+                        if force_on "$SET"; then
+                            APPLIED="$SET"
+                        else
+                            APPLIED=""
+                            EV="LIMIT_WRITE_FAIL"
+                            force_off
+                            if [ "$(state_get LIMIT_WARNED)" != "1" ]; then
+                                log "限流没写进去，下一轮再试"
+                                state_set LIMIT_WARNED 1
+                            fi
+                        fi
+                    fi
+                fi
+            fi
+        fi
+    fi
+
+    # ---------------- 记录 ----------------
+    echo "$(date '+%H:%M:%S'),$MODE,$EV,$SOC,$TB,$VM,$IM,$PW,$PWI,$DIRECT,$SET,$NAT,$(upper_cur),$SCR,$SCR_EFF,${TEMP_REAL:-0}" >> "$CSV"
+    SZ=$(wc -c < "$CSV" 2>/dev/null)
+    if [ "${SZ:-0}" -gt 1048576 ]; then mv -f "$CSV" "$CSV.1" 2>/dev/null; fi
+
+    sleep 3
+done
