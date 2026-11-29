@@ -3,15 +3,19 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta name="theme-color" content="#f4f8ff">
-<title>Vivo iQOO充电管理 · 温度伪装</title>
+<meta name="theme-color" content="#0a1030">
+<title>Vivo iQOO充电管理 · 温度伪装 · 星月夜</title>
 <link rel="stylesheet" href="theme.css">
 </head>
 <body>
 
+<!-- 星月夜背景 v2.2：
+     canvas 负责「整个天空」——旋涡笔触、柏树、村庄、月亮、星辰、流星全部画在同一张画布上，
+     避免多层 CSS 半透明叠在一起导致的糊、发灰、错位。 -->
 <div class="bg" aria-hidden="true">
-  <i class="orb o1"></i><i class="orb o2"></i><i class="orb o3"></i>
-  <div class="grid"></div>
+  <canvas id="sky"></canvas>
+  <div class="vignette"></div>
+  <div class="grain"></div>
 </div>
 
 <div id="app">
@@ -20,7 +24,7 @@
       <span class="logo">V</span>
       <div class="brandtxt">
         <h1>Vivo iQOO充电管理</h1>
-        <p class="sub">温度伪装 · 快充保护</p>
+        <p class="sub">温度伪装 · 快充保护 · 星月夜</p>
       </div>
     </div>
     <div class="topright">
@@ -30,7 +34,7 @@
   </header>
 
   <main id="home">
-    <section class="hero card" data-glass>
+    <section class="hero card">
       <div class="hero-head">
         <span id="statusTag" class="pill pill-wait">读取中…</span>
         <span class="hero-hint">每 0.5 秒刷新</span>
@@ -38,6 +42,13 @@
 
       <div class="ringwrap">
         <svg class="ring" viewBox="0 0 120 120" aria-hidden="true">
+          <defs>
+            <linearGradient id="ringGrad" x1="0" y1="0" x2="1" y2="1">
+              <stop offset="0" stop-color="#fff3c4"></stop>
+              <stop offset="0.5" stop-color="#f2c14e"></stop>
+              <stop offset="1" stop-color="#e08a2c"></stop>
+            </linearGradient>
+          </defs>
           <circle class="ring-bg" cx="60" cy="60" r="52"></circle>
           <circle id="ringFg" class="ring-fg" cx="60" cy="60" r="52"></circle>
         </svg>
@@ -66,7 +77,7 @@
     </section>
 
     <section class="tiles" aria-label="主要功能">
-      <button class="tile t-mode" data-panel="mode" data-glass>
+      <button class="tile t-mode" data-panel="mode">
         <span class="tile-ico">
           <svg viewBox="0 0 24 24"><path d="M13 2 4.5 13.5H11l-1 8.5 8.5-12H12l1-8Z"/></svg>
         </span>
@@ -74,7 +85,7 @@
         <span class="chev">›</span>
       </button>
 
-      <button class="tile t-tp" data-panel="tp" data-glass>
+      <button class="tile t-tp" data-panel="tp">
         <span class="tile-ico">
           <svg viewBox="0 0 24 24"><path d="M12 3a3 3 0 0 0-3 3v7.1a5.5 5.5 0 1 0 6 0V6a3 3 0 0 0-3-3Z"/><path d="M12 8v7"/></svg>
         </span>
@@ -82,7 +93,7 @@
         <span class="chev">›</span>
       </button>
 
-      <button class="tile t-chart" data-panel="chart" data-glass>
+      <button class="tile t-chart" data-panel="chart">
         <span class="tile-ico">
           <svg viewBox="0 0 24 24"><path d="M4 19V5"/><path d="M4 19h16"/><path d="m7 15 4-4 3 2 5-6"/></svg>
         </span>
@@ -90,7 +101,7 @@
         <span class="chev">›</span>
       </button>
 
-      <button class="tile t-tools" data-panel="tools" data-glass>
+      <button class="tile t-tools" data-panel="tools">
         <span class="tile-ico">
           <svg viewBox="0 0 24 24"><path d="M4 7h10"/><path d="M18 7h2"/><circle cx="16" cy="7" r="2"/><path d="M4 17h2"/><path d="M10 17h10"/><circle cx="8" cy="17" r="2"/></svg>
         </span>
@@ -99,11 +110,11 @@
       </button>
     </section>
 
-    <button id="quickRelease" class="release-strip" data-glass>一键交还手机（停止全部干预）</button>
+    <button id="quickRelease" class="release-strip">一键交还手机（停止全部干预）</button>
 
     <footer class="foot">
-      <p>Vivo iQOO充电管理、温度伪装</p>
-      <p class="tiny">v1.3.2 · 雪花</p>
+      <p>Vivo iQOO充电管理、温度伪装 · 星月夜主题</p>
+      <p class="tiny">v2.2 · 雪花</p>
     </footer>
   </main>
 </div>
@@ -133,7 +144,8 @@
 })();
 </script>
 <script src="bgm.js"></script>
-<script src="glass.js"></script>
 <script src="app.js"></script>
+<!-- 星月夜动态背景 v2.2：独立文件，它出问题也不会影响上面的业务逻辑 -->
+<script src="sky.js"></script>
 </body>
 </html>
