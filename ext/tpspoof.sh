@@ -205,7 +205,8 @@ umount_node() {
         umount "$_p" 2>/dev/null || umount -l "$_p" 2>/dev/null
         _i=$(( _i + 1 ))
     done
-    unmark_mounted "$_p"
+    # 还挂着就保留记录，下次重试；现在删掉会让这个挂载永远失联
+    is_mounted "$_p" || unmark_mounted "$_p"
 }
 
 # ---------------- 伪装源文件 ----------------
@@ -399,13 +400,22 @@ set_active() {
 
 # ---------------- 还原 ----------------
 restore_all() {
+    _left=0
     if [ -f "$MOUNTED" ]; then
         while IFS='|' read -r _p _s; do
             [ -n "$_p" ] || continue
             umount_node "$_p"
         done < "$MOUNTED"
+        while IFS='|' read -r _p _s; do
+            [ -n "$_p" ] || continue
+            is_mounted "$_p" && _left=1
+        done < "$MOUNTED"
     fi
-    rm -f "$MOUNTED" "$NODEF" "$ST" "$REALC" 2>/dev/null
+    if [ "$_left" = "0" ]; then
+        rm -f "$MOUNTED" "$NODEF" "$ST" "$REALC" 2>/dev/null
+    else
+        rm -f "$NODEF" "$ST" "$REALC" 2>/dev/null
+    fi
     if [ -f "$ORIG" ]; then
         while IFS='|' read -r _p _v _m; do
             case "$_p" in "$SYS"/*) ;; *) continue ;; esac
@@ -414,12 +424,14 @@ restore_all() {
                 printf '%s\n' "$_v" > "$_p" 2>/dev/null
             fi
         done < "$ORIG"
-        rm -f "$ORIG" 2>/dev/null
+        [ "$_left" = "0" ] && rm -f "$ORIG" 2>/dev/null
     fi
-    if is_mounted "$TPFS"; then
-        umount "$TPFS" 2>/dev/null || umount -l "$TPFS" 2>/dev/null
+    if [ "$_left" = "0" ]; then
+        if is_mounted "$TPFS"; then
+            umount "$TPFS" 2>/dev/null || umount -l "$TPFS" 2>/dev/null
+        fi
+        rm -rf "$TPFS" 2>/dev/null
     fi
-    rm -rf "$TPFS" 2>/dev/null
     set_active 0
 }
 
@@ -466,16 +478,22 @@ do_start() {
 }
 
 do_stop() {
+    _had=0
     if pid_alive; then
+        _had=1
         _p=$(cat "$PIDF" 2>/dev/null)
         kill -TERM "$_p" 2>/dev/null
-        sleep 1
+        _w=0
+        while kill -0 "$_p" 2>/dev/null && [ "$_w" -lt 10 ]; do sleep 0.5; _w=$(( _w + 1 )); done
         kill -0 "$_p" 2>/dev/null && kill -9 "$_p" 2>/dev/null
     fi
     rm -f "$PIDF" 2>/dev/null
-    restore_all
-    # 关闭后也重新统计一遍：面板仍要能看到每一路的真实温度
-    apply_all >/dev/null 2>&1
+    # 守护进程活着时，挂载在它的命名空间里，必须让它自己的 trap 去卸载；
+    # 这里再 restore_all 会把 $MOUNTED 抢删掉，导致真正的挂载永远卸不掉。
+    if [ "$_had" = "0" ]; then
+        restore_all
+        apply_all >/dev/null 2>&1
+    fi
     set_active 0
     log "温度伪装已关闭，温度已还原"
 }
