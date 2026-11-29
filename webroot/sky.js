@@ -70,10 +70,14 @@
   var meteorT = 4;
   var reduced = false;
 
-  var GOLD = '242,193,78';
-  var CYAN = '127,212,232';
-  var VIOLET = '196,183,255';
-  var IVORY = '247,240,218';
+  /* v2.5：星空配色跟着 UI 一起降饱和。
+     旧版 GOLD(242,193,78) / CYAN(127,212,232) / VIOLET(196,183,255) 都是高饱和霓虹色，
+     在深色背景上非常抢眼，和「低调、手作感」的目标冲突。
+     现在整体压低饱和度、往暖灰方向偏，只保留梵高原画里那种「浑浊但有光」的质感。 */
+  var GOLD = '216,180,106';
+  var CYAN = '143,184,196';
+  var VIOLET = '170,158,196';
+  var IVORY = '245,238,220';
   var TINTS = [IVORY, GOLD, CYAN, VIOLET];
   var BRUSH = [GOLD, CYAN, VIOLET, IVORY];
 
@@ -130,7 +134,10 @@
     /* 星辰 */
     stars = [];
     bigStars = [];
-    var n = Math.round(W * H / 7600);
+    /* v2.5：星星数量从 7600 一档降到 9800 一档，密度略降。
+       原来近 90 颗星在 UI 后面同时呼吸，视觉上很吵；
+       减少一些之后，天空更「安静」，前景卡片才是主角。 */
+    var n = Math.round(W * H / 9800);
     if (n < 40) { n = 40; }
     if (n > 86) { n = 86; }
     for (i = 0; i < n; i++) {
