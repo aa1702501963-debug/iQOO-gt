@@ -144,6 +144,22 @@ vcheck() {   # $1=键 $2=值；合法返回 0，非法打印原因并返回 1
     return 0
 }
 
+# 新版 ctl.sh status 已经把完整 JSON 放在 {ok:1, ...} 里；
+# 旧版 call_ctl 会再包一层 {"ok":1,"data":{...}}，前端 parse 后
+# 拿到的是外层对象，读 o.pw / o.mode 全是 undefined（界面一片「—」）。
+# 这里统一：已经是 {"ok":...} 就直接透传，否则才补包装。
+pass_status() {
+    _j=$(sh "$CTL" status 2>/dev/null)
+    case "$_j" in
+        '') out_err "ctl 无输出（可能需要 root 权限）"; return ;;
+    esac
+    case "$_j" in
+        *'"ok"'*) printf '%s' "$_j" ;;
+        '{'*)     printf '{"ok":1,"data":%s}' "$_j" ;;
+        *)        out_err "状态输出不是 JSON" ;;
+    esac
+}
+
 # 调用 ctl.sh，失败也必须回合法 JSON
 call_ctl() {
     _r=$(sh "$CTL" "$@" 2>/dev/null)
@@ -184,7 +200,7 @@ fi
 
 case "$ACT" in
     status)
-        call_ctl status
+        pass_status
         ;;
     ping)
         printf '{"ok":1,"pong":1,"ts":%s}' "$(date +%s 2>/dev/null || echo 0)"
@@ -248,9 +264,11 @@ case "$ACT" in
             _v=$(qget "$QS" "$_k")
             [ -n "$_v" ] || continue
             _e=$(vcheck "$_k" "$_v") || { out_err "$_e"; exit 0; }
-            _pairs="$_pairs $_k=$_v"
+            _pairs="$_pairs$_k=$_v "
         done
         [ -n "$_pairs" ] || { out_err "没有要保存的参数"; exit 0; }
+        # 注意：$_pairs 故意不加引号，让 shell 按空格拆成多个 KEY=VALUE 参数；
+        # 旧实现前置空格 + 依赖分词，某些 shell 下会把整个串当成一个参数传给 ctl.sh
         _r=$(sh "$CTL" saveparams $_pairs 2>/dev/null)
         write_then_status "${_r:-（无返回）}"; exit 0
         ;;
@@ -314,7 +332,7 @@ case "$ACT" in
         ;;
     device)
         # 纯设备信息（不依赖 root）
-        call_ctl status
+        pass_status
         ;;
     *)
         out_err "未知 act: $ACT"
