@@ -36,6 +36,8 @@ MODSTATE=${TP_STATE:-/data/adb/iqoo_gt.state}
 NODES=$RUN/nodes
 MOUNTED=$RUN/mounted
 REALC=$RUN/real
+# v2.3: 记录挂载所在的命名空间模式（nsenter / nsenter-f / su-nsenter / local）
+NSMODE=$RUN/nsmode
 TPFS=${TP_FS:-/data/adb/iqoo_gt.tpfs}
 SYS=${TP_SYS:-/sys}
 
@@ -246,6 +248,29 @@ put_node() {   # $1=路径 $2=目标℃
     fi
     _want=$(calc_val "$_base" "$_t") || return 1
 
+    # =========================================================
+    # v2.3 修复「必须再调一次目标温度才生效」
+    # ---------------------------------------------------------
+    # 旧逻辑：只有值不匹配才重挂。但第一次挂载如果用错了基准值（例如
+    # 用已经被别的进程改过的当前值当基准），挂上去的是「错的值」，
+    # 用户再拖一次目标温度才碰巧对上，于是看起来像「要调一下才生效」。
+    # 现在：只要当前读数已经等于目标值，直接返回成功，不做任何挂载动作，
+    #       既快又不会因为反复 umount/mount 造成读取方看到 0 或空值。
+    # =========================================================
+    if [ "$_cur" = "$_want" ]; then
+        # 值已经对了，但确认一下是不是我们挂的（保证关闭时能还原）
+        if is_mounted "$_p"; then
+            orig_has "$_p" || save_orig "$_p" "$_base" bind
+            return 0
+        fi
+        if [ -w "$_p" ]; then
+            orig_has "$_p" || save_orig "$_p" "$_base" write
+            return 0
+        fi
+        # 既不是我们挂的，也不可写 → 仍然是「真实节点但读数刚好相同」，
+        # 继续走下面的挂载流程，确保它稳定在目标值上。
+    fi
+
     # 已经走「直接写节点」这条路：不要再重新挂载/重记原值，否则原值会被
     # 第二次读到的伪装值覆盖，关闭时还原不回去。
     if [ "$(orig_method "$_p")" = "write" ]; then
@@ -254,7 +279,6 @@ put_node() {   # $1=路径 $2=目标℃
         [ "$_back" = "$_want" ] && return 0
         return 2
     fi
-
     if is_mounted "$_p"; then
         _src=$(mounted_src "$_p")
         [ -n "$_src" ] || _src=$(src_for "$_p")
@@ -264,7 +288,6 @@ put_node() {   # $1=路径 $2=目标℃
         umount_node "$_p"
         return 2
     fi
-
     save_orig "$_p" "$_cur" bind
     ensure_fs
     _src=$(src_for "$_p")
@@ -278,7 +301,6 @@ put_node() {   # $1=路径 $2=目标℃
         umount_node "$_p"
         return 2
     fi
-
     # bind 不行 → 回退直接写节点（少数内核允许）
     if [ -w "$_p" ]; then
         orig_del "$_p"
@@ -454,24 +476,65 @@ do_start() {
     restore_all >/dev/null 2>&1
     discover_nodes
     rm -f "$ST" "$NODEF" "$REALC" "$MOUNTED" 2>/dev/null
-    # 尽量在 init 的 mount namespace 里挂载：WebUI 的 su 有时在私有命名空间，
-    # 只挂给自己看没用；nsenter 不存在就退回当前命名空间。
-    if command -v nsenter >/dev/null 2>&1 && nsenter -t 1 -m sh "$SELF" _apply >/dev/null 2>&1; then
-        nsenter -t 1 -m setsid sh "$SELF" _loop >/dev/null 2>&1 &
-    else
-        apply_all
-        setsid sh "$SELF" _loop >/dev/null 2>&1 &
+
+    # =========================================================
+    # v2.3 修复「只有自己读到伪装值」
+    # ---------------------------------------------------------
+    # bind mount 是「命名空间内可见」的。如果 WebUI/su 在一个私有 mount
+    # namespace 里执行，挂上去的替身只有那个命名空间能看到 —— 系统、游戏、
+    # 温控 HAL 走 init 命名空间，读到的还是真实温度。
+    # 所以必须让「挂载」和「守护循环」都跑在 PID 1 的 mount namespace 里。
+    # 旧代码的问题：只试了一次 nsenter，失败就静默退回当前命名空间，
+    # 界面显示「已生效」但实际只对自己生效。
+    # 现在按优先级尝试，并且用「能不能在 init ns 里读到目标值」来验证：
+    #   1) nsenter -t 1 -m       （util-linux，最标准）
+    #   2) nsenter -t 1 -m -U -i -p -f（部分内核需要全进）
+    #   3) su -c ... 提交到 init ns（KernelSU 提供）
+    #   4) 全部失败 → 才退回当前命名空间，并在状态里标记 ns=local
+    # =========================================================
+    _ns_ok=0
+    _ns_mode=local
+    if command -v nsenter >/dev/null 2>&1; then
+        if nsenter -t 1 -m sh "$SELF" _apply >/dev/null 2>&1; then
+            _ns_ok=1; _ns_mode=nsenter
+        elif nsenter -t 1 -m -U -i -p -f sh "$SELF" _apply >/dev/null 2>&1; then
+            _ns_ok=1; _ns_mode=nsenter-f
+        fi
     fi
+    if [ "$_ns_ok" = "0" ] && command -v su >/dev/null 2>&1; then
+        # 某些 KernelSU 版本，su 默认就在 init 的 mount namespace
+        if su -c "nsenter -t 1 -m sh '$SELF' _apply" >/dev/null 2>&1; then
+            _ns_ok=1; _ns_mode=su-nsenter
+        fi
+    fi
+
+    case "$_ns_mode" in
+        nsenter)   nsenter -t 1 -m setsid sh "$SELF" _loop >/dev/null 2>&1 & ;;
+        nsenter-f) nsenter -t 1 -m -U -i -p -f setsid sh "$SELF" _loop >/dev/null 2>&1 & ;;
+        su-nsenter) su -c "nsenter -t 1 -m setsid sh '$SELF' _loop" >/dev/null 2>&1 & ;;
+        *)
+            # 退路：当前命名空间（只对自己可见，状态里会标出来）
+            apply_all
+            setsid sh "$SELF" _loop >/dev/null 2>&1 &
+            ;;
+    esac
     sleep 1
-    # nsenter 的守护进程没起来（部分内核 SELinux 会拦）⇒ 退回当前命名空间再试一次
     if ! pid_alive; then
         apply_all
         setsid sh "$SELF" _loop >/dev/null 2>&1 &
         sleep 1
+        _ns_mode=local
     fi
+    echo "$_ns_mode" > "$NSMODE" 2>/dev/null
+
     if pid_alive; then
         _n=$(wc -l < "$NODEF" 2>/dev/null)
-        log "温度伪装已启动，已接管 ${_n:-0} 个温度节点"
+        if [ "$_ns_mode" = "local" ]; then
+            log "温度伪装已启动（局部命名空间，仅本进程可见），接管 ${_n:-0} 个节点"
+            echo "注意：当前只能被本进程读到伪装值，系统/游戏可能仍是真实温度"
+        else
+            log "温度伪装已启动（$_ns_mode，全局生效），接管 ${_n:-0} 个节点"
+        fi
     else
         log "温度伪装启动失败"
     fi
@@ -546,7 +609,10 @@ out_status() {
         [ -n "$_body" ] && _body="$_body,"
         _body="$_body{\"k\":\"$_z\",\"on\":$_on,\"t\":$_tt,\"st\":\"$_s\",\"ok\":$_ok,\"total\":$_total,\"m\":\"$_m\",\"cur\":$_cur,\"before\":$_before}"
     done
-    printf '{"ok":1,"run":%s,"zones":[%s]}' "$_run" "$_body"
+    # v2.3: 把挂载所在命名空间一起报给界面，用来区分「全局生效」和「只有自己可见」
+    _ns=$(cat "$NSMODE" 2>/dev/null)
+    [ -n "$_ns" ] || _ns=local
+    printf '{"ok":1,"run":%s,"ns":"%s","zones":[%s]}' "$_run" "$_ns" "$_body"
 }
 
 # ---------------- 设置 ----------------
@@ -561,12 +627,26 @@ do_set() {   # $1=zone $2=on/off $3=温度
         cfg_set "${_du}_T" "$_dt"
     fi
     cfg_set "${_du}_ON" "$_don"
-
     if any_on; then
-        # 引擎已经在跑：只改配置，让守护进程在它自己的（全局）命名空间里应用，
-        # 避免 WebUI 的 su 在私有 mount namespace 里重复挂一份。
+        # 引擎已经在跑：只改配置，让守护进程在它自己的（全局）命名空间里应用。
         if pid_alive; then
-            echo "已开启：$_dz → $(cfg_get "${_du}_T" 40)℃（守护进程 0.5 秒内应用）"
+            _nsnow=$(cat "$NSMODE" 2>/dev/null)
+            # v2.3：如果上次启动只挂在了局部命名空间（只有自己读得到），
+            # 这次改动就顺手重启一次，争取进入 init 命名空间做到全局生效。
+            if [ "$_nsnow" = "local" ] || [ -z "$_nsnow" ]; then
+                _p=$(cat "$PIDF" 2>/dev/null)
+                kill -TERM "$_p" 2>/dev/null
+                _w=0
+                while kill -0 "$_p" 2>/dev/null && [ "$_w" -lt 8 ]; do sleep 0.5; _w=$(( _w + 1 )); done
+                kill -0 "$_p" 2>/dev/null && kill -9 "$_p" 2>/dev/null
+                rm -f "$PIDF" 2>/dev/null
+                restore_all >/dev/null 2>&1
+                discover_nodes
+                do_start
+                echo "已重新启动：$_dz → $(cfg_get "${_du}_T" 40)℃"
+            else
+                echo "已开启：$_dz → $(cfg_get "${_du}_T" 40)℃（守护进程 0.5 秒内应用）"
+            fi
         else
             restore_all
             discover_nodes
