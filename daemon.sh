@@ -344,13 +344,38 @@ while :; do
     if [ "$T_UP" -gt 0 ] && [ "$T_DOWN" -ge "$T_UP" ]; then T_DOWN=$(( T_UP - 20 )); fi
 
     TICK=$(( TICK + 1 ))
-    if [ $(( TICK % 10 )) -eq 0 ]; then
+    # =========================================================
+    # v2.5：温度伪装的「全局拉起」巡检
+    # ---------------------------------------------------------
+    # 这里有两条触发：
+    #   ① 每 2 拍（约 6 秒）常规保活巡检 —— 原来每 10 拍（30 秒）太慢，
+    #      WebUI 点了开关要等半分钟才生效，体验上就是「要再点一次」。
+    #   ② 发现 pending 标记就立刻巡检 —— WebUI 不是靠信号通知的
+    #      （USR1 已经被策略重载占用），而是落一个标记文件，这里看到就跑。
+    # daemon 在全局 mount ns，由它调 enhance.sh watch 起的 tpspoof
+    # 自然就在全局命名空间，不需要 nsenter / su --mount-master。
+    # =========================================================
+    _need_watch=0
+    [ $(( TICK % 2 )) -eq 0 ] && _need_watch=1
+    [ -f "$MODDIR/ext/../run/pending" ] && _need_watch=1
+    [ -f "/data/adb/modules/iqoo_gt/run/pending" ] && _need_watch=1
+    [ -f "/data/adb/modules_update/iqoo_gt/run/pending" ] && _need_watch=1
+    if [ "$_need_watch" = "1" ]; then
         [ -d "$DCHG" ] || ensure_votable >/dev/null 2>&1
         [ -f "$MODDIR/ext/enhance.sh" ] && ( sh "$MODDIR/ext/enhance.sh" watch >/dev/null 2>&1 & )
     fi
 
     read_all
     EV="IDLE"; SET=""
+
+    # ★ v2.4：维护快照需要的两个慢变字段（不 fork）
+    case "$MODE" in
+        1) MODE_NAME="低温慢充" ;;
+        2) MODE_NAME="极速快充" ;;
+        3) MODE_NAME="自己调" ;;
+        *) MODE_NAME="交给手机" ;;
+    esac
+    DM=1
 
     # ---- 低温档防“憋停”：限流太小/充电器不接受时，BMS 会直接停充 ----
     # 连续 4 拍（约 12 秒）插着电却没在充电、电量又不高，就先放开限流 30 秒，
@@ -610,5 +635,21 @@ while :; do
     SZ=$(wc -c < "$CSV" 2>/dev/null)
     if [ "${SZ:-0}" -gt 1048576 ]; then mv -f "$CSV" "$CSV.1" 2>/dev/null; fi
 
-    sleep 3
+    # ================================================================
+    # ★ v2.4：控制拍结束后，用 0.5 秒粒度做「状态快照」内循环。
+    # ----------------------------------------------------------------
+    # 为什么这么写：
+    #   - 控制逻辑本身 3 秒一拍就够（温度墙有迟滞，功率调整也不需要更快）。
+    #   - 但 WebUI 要 0.5 秒刷新一次读数。旧做法是前端每 0.5 秒 fork 一个 sh
+    #     跑 ctl.sh status，单次 300ms+，是界面卡顿的最大固定开销。
+    #   - 现在改成：这里用 6 个 0.5 秒的小循环，每拍只做 read + printf，
+    #     不 fork 任何进程，把整块读数写进 $SNAP；前端只 cat 这个文件。
+    #   - 代价：控制拍的间隔仍然是 3 秒（6 × 0.5），行为完全不变。
+    # ================================================================
+    _snap_i=0
+    while [ "$_snap_i" -lt 6 ]; do
+        sleep 0.5
+        snapshot_write "$(date +%s)"
+        _snap_i=$(( _snap_i + 1 ))
+    done
 done
