@@ -1,6 +1,6 @@
 {
-  "version": "v1.3.2",
-  "versionCode": 10032,
-  "zipUrl": "https://github.com/aa1702501963-debug/iQOO-gt/releases/latest/download/iqoo_gt_v1.3.2.zip",
-  "changelog": "全新液态玻璃界面：卡片、按钮与面板加入边缘折射和磨砂质感，设备不支持时自动降级为普通样式。"
+  "version": "v2.2",
+  "versionCode": 20200,
+  "zipUrl": "https://github.com/aa1702501963-debug/iQOO-gt/releases/latest/download/iqoo_gt_v2.2.zip",
+  "changelog": "WebUI v2.2：动态《星月夜》主题重做——旋涡、流场笔触、星辰、流星、月亮、柏树、窗火炊烟全部由 canvas 绘制并持续流动；修复柏树/村庄被合成器糊成黑条、画布边缘露底、天空看似静止；功率曲线改为连贯呼吸绘制并修复区域填充路径错乱；切换档位后「当前」标记即时正确；温度伪装开关不再因一次失败卡死，滑块拖动不再被轮询拉回；日志面板改为慢轮询，不再疯狂刷 shell。"
 }
