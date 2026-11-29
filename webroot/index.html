@@ -44,16 +44,17 @@
         <svg class="ring" viewBox="0 0 120 120" aria-hidden="true">
           <defs>
             <linearGradient id="ringGrad" x1="0" y1="0" x2="1" y2="1">
-              <stop offset="0" stop-color="#fff3c4"></stop>
-              <stop offset="0.5" stop-color="#f2c14e"></stop>
-              <stop offset="1" stop-color="#e08a2c"></stop>
+              <!-- v2.5：从「亮金→橙」的高饱和渐变，改成「浅象牙→哑光金」的低反差渐变 -->
+              <stop offset="0" stop-color="#f5e6c0"></stop>
+              <stop offset="0.55" stop-color="#d8b46a"></stop>
+              <stop offset="1" stop-color="#b08f52"></stop>
             </linearGradient>
           </defs>
           <circle class="ring-bg" cx="60" cy="60" r="52"></circle>
           <circle id="ringFg" class="ring-fg" cx="60" cy="60" r="52"></circle>
         </svg>
         <div class="ring-center">
-          <div class="ring-pw"><b id="vPw">—</b><i>W</i></div>
+          <div class="ring-pw"><b id="vPw">—</b><i>W</i><em id="vPwApprox" class="approx" hidden title="本机读不到充电口电流，这里用电池侧功率估算">≈</em></div>
           <span>充电功率</span>
         </div>
       </div>
@@ -79,31 +80,32 @@
     <section class="tiles" aria-label="主要功能">
       <button class="tile t-mode" data-panel="mode">
         <span class="tile-ico">
-          <svg viewBox="0 0 24 24"><path d="M13 2 4.5 13.5H11l-1 8.5 8.5-12H12l1-8Z"/></svg>
+          <!-- 闪电：两笔折线，不用实心块 -->
+          <svg viewBox="0 0 24 24"><path d="M13 3 6.5 13H11l-.8 8L17.5 11H12.6L13 3Z"/></svg>
         </span>
         <span class="tile-txt"><b>充电模式</b><small id="tileModeSub">交给手机</small></span>
         <span class="chev">›</span>
       </button>
-
       <button class="tile t-tp" data-panel="tp">
         <span class="tile-ico">
-          <svg viewBox="0 0 24 24"><path d="M12 3a3 3 0 0 0-3 3v7.1a5.5 5.5 0 1 0 6 0V6a3 3 0 0 0-3-3Z"/><path d="M12 8v7"/></svg>
+          <!-- 温度计：细管 + 水银柱，去掉外圈装饰 -->
+          <svg viewBox="0 0 24 24"><path d="M10.5 4.5a1.5 1.5 0 0 1 3 0v8.2a4.2 4.2 0 1 1-3 0V4.5Z"/><path d="M12 12.6v3.6"/></svg>
         </span>
         <span class="tile-txt"><b>温度伪装</b><small id="tileTpSub">未开启</small></span>
         <span class="chev">›</span>
       </button>
-
       <button class="tile t-chart" data-panel="chart">
         <span class="tile-ico">
-          <svg viewBox="0 0 24 24"><path d="M4 19V5"/><path d="M4 19h16"/><path d="m7 15 4-4 3 2 5-6"/></svg>
+          <!-- 曲线：一条折线 + 基线，不用箭头装饰 -->
+          <svg viewBox="0 0 24 24"><path d="M4 19h16"/><path d="M6.5 15.5 10 11l3.2 2.4L19 7"/></svg>
         </span>
         <span class="tile-txt"><b>功率曲线</b><small id="tilePwSub">还没有数据</small></span>
         <span class="chev">›</span>
       </button>
-
       <button class="tile t-tools" data-panel="tools">
         <span class="tile-ico">
-          <svg viewBox="0 0 24 24"><path d="M4 7h10"/><path d="M18 7h2"/><circle cx="16" cy="7" r="2"/><path d="M4 17h2"/><path d="M10 17h10"/><circle cx="8" cy="17" r="2"/></svg>
+          <!-- 调节：两条滑轨 + 圆点，比双拨杆更简洁 -->
+          <svg viewBox="0 0 24 24"><path d="M4 8h6"/><path d="M14 8h6"/><circle cx="12" cy="8" r="2"/><path d="M4 16h10"/><path d="M18 16h2"/><circle cx="16" cy="16" r="2"/></svg>
         </span>
         <span class="tile-txt"><b>高级工具</b><small id="tileToolsSub">守护 · 风扇 · 日志</small></span>
         <span class="chev">›</span>
@@ -114,7 +116,7 @@
 
     <footer class="foot">
       <p>Vivo iQOO充电管理、温度伪装 · 星月夜主题</p>
-      <p class="tiny">v2.3 · 雪花</p>
+      <p class="tiny">v2.5 · 雪花</p>
     </footer>
   </main>
 </div>
