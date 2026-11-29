@@ -3,379 +3,120 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>iQOO GT · 充电管家</title>
+<meta name="theme-color" content="#f4f8ff">
+<title>Vivo iQOO充电管理 · 温度伪装</title>
 <link rel="stylesheet" href="theme.css">
 </head>
 <body>
 
-<!-- 背景粒子流 -->
-<canvas id="fx" aria-hidden="true"></canvas>
-<div class="grid-bg" aria-hidden="true"></div>
+<div class="bg" aria-hidden="true">
+  <i class="orb o1"></i><i class="orb o2"></i><i class="orb o3"></i>
+  <div class="grid"></div>
+</div>
 
 <div id="app">
-
   <header class="topbar">
     <div class="brand">
-      <span class="logo">GT</span>
+      <span class="logo">V</span>
       <div class="brandtxt">
-        <h1>iQOO GT 充电管家</h1>
-        <p class="sub">快充保护 · 温度管理</p>
+        <h1>Vivo iQOO充电管理</h1>
+        <p class="sub">温度伪装 · 快充保护</p>
       </div>
     </div>
     <div class="topright">
       <span id="linkDot" class="dot dot-wait" title="连接状态"></span>
       <button id="btnBgm" class="iconbtn bgmbtn" title="背景音乐：开">♪</button>
-      <button id="btnRefresh" class="iconbtn" title="刷新">↻</button>
     </div>
   </header>
 
-  <!-- ============ 实时状态 ============ -->
-  <section class="card hero">
-    <div class="cardhead">
-      <h2>现在的情况</h2>
-      <span id="statusTag" class="tag">—</span>
-    </div>
-
-    <div class="probe">
-      <div class="probe-num">
-        <b id="vSoc">—</b><i>%</i>
-        <span class="probe-lbl">剩余电量</span>
+  <main id="home">
+    <section class="hero card">
+      <div class="hero-head">
+        <span id="statusTag" class="pill pill-wait">读取中…</span>
+        <span class="hero-hint">每 0.5 秒刷新</span>
       </div>
-      <div class="probe-num">
-        <b id="vTemp">—</b><i>℃</i>
-        <span class="probe-lbl">电池温度</span>
+
+      <div class="ringwrap">
+        <svg class="ring" viewBox="0 0 120 120" aria-hidden="true">
+          <circle class="ring-bg" cx="60" cy="60" r="52"></circle>
+          <circle id="ringFg" class="ring-fg" cx="60" cy="60" r="52"></circle>
+        </svg>
+        <div class="ring-center">
+          <div class="ring-pw"><b id="vPw">—</b><i>W</i></div>
+          <span>当前功率</span>
+        </div>
       </div>
-      <div class="probe-num accent">
-        <b id="vPw">—</b><i>W</i>
-        <span class="probe-lbl" id="lblPw">充电功率</span>
+
+      <div class="statgrid">
+        <div class="stat"><b id="vSoc">—</b><span>剩余电量 <i>%</i></span></div>
+        <div class="stat"><b id="vTemp">—</b><span>电池温度 <i>℃</i></span></div>
+        <div class="stat"><b id="vIbat">—</b><span>电池电流 <i>mA</i></span></div>
+        <div class="stat"><b id="vVbat">—</b><span>电池电压 <i>V</i></span></div>
       </div>
-      <div class="probe-num">
-        <b id="vIbat">—</b><i>mA</i>
-        <span class="probe-lbl" id="lblIbat">充电电流</span>
+
+      <div class="hero-foot" id="effLine">正在读取当前策略…</div>
+
+      <div class="chips">
+        <span class="chip"><i>上限</i><b id="vUpper">—</b></span>
+        <span class="chip"><i>屏幕</i><b id="vScr">—</b></span>
+        <span class="chip"><i>真实温度</i><b id="vRtemp">—</b></span>
+        <span class="chip"><i>保护进程</i><b id="dmTxt">—</b></span>
       </div>
-    </div>
 
-    <div class="minigrid">
-      <div class="mini"><span class="k">电池电压</span><span class="v" id="vVbat">—</span></div>
-      <div class="mini"><span class="k">屏幕状态</span><span class="v" id="vScr">—</span></div>
-      <div class="mini wide"><span class="k">系统充电上限</span><span class="v" id="vUpper">—</span></div>
-      <div class="mini"><span class="k">真实温度源</span><span class="v" id="vRtemp">—</span></div>
-      <div class="mini"><span class="k">保护进程</span><span class="v" id="dmTxt">—</span></div>
-    </div>
+      <div id="warnBox" class="warnbox" hidden></div>
+    </section>
 
-    <div class="warn" id="warnBox" hidden></div>
-  </section>
+    <section class="tiles" aria-label="主要功能">
+      <button class="tile t-mode" data-panel="mode">
+        <span class="tile-ico">
+          <svg viewBox="0 0 24 24"><path d="M13 2 4.5 13.5H11l-1 8.5 8.5-12H12l1-8Z"/></svg>
+        </span>
+        <span class="tile-txt"><b>充电模式</b><small id="tileModeSub">交给手机</small></span>
+        <span class="chev">›</span>
+      </button>
 
-  <!-- ============ 功率曲线 ============ -->
-  <section class="card">
-    <div class="cardhead">
-      <h2>充电功率曲线</h2>
-      <span class="hint" id="pwMeta">每 0.5 秒刷新</span>
-    </div>
-    <div class="chartwrap">
-      <canvas id="pwChart"></canvas>
-    </div>
-    <div class="chartlegend">
-      <span><i class="lg lg-pw"></i>电池实际功率</span>
-      <span><i class="lg lg-in"></i>充电器输入功率</span>
-    </div>
-  </section>
+      <button class="tile t-tp" data-panel="tp">
+        <span class="tile-ico">
+          <svg viewBox="0 0 24 24"><path d="M12 3a3 3 0 0 0-3 3v7.1a5.5 5.5 0 1 0 6 0V6a3 3 0 0 0-3-3Z"/><path d="M12 8v7"/></svg>
+        </span>
+        <span class="tile-txt"><b>温度伪装</b><small id="tileTpSub">未开启</small></span>
+        <span class="chev">›</span>
+      </button>
 
-  <!-- ============ 充电档位 ============ -->
-  <section class="card">
-    <div class="cardhead">
-      <h2>充电模式</h2>
-      <span class="hint">点一下立刻切换</span>
-    </div>
-    <div class="modes" id="modes">
-      <button class="mode" data-m="1"><b>慢充护电池</b><i>温度低、充得慢</i></button>
-      <button class="mode" data-m="2"><b>极速快充</b><i>能多快就多快</i></button>
-      <button class="mode" data-m="3"><b>自己调</b><i>用下面填的参数</i></button>
-      <button class="mode" data-m="4"><b>交给手机</b><i>完全不干预</i></button>
-    </div>
-    <div class="effrow">
-      <span>正在生效：</span>
-      <b id="effT">—</b><span>℃ 停充温度</span>
-      <em>·</em>
-      <b id="effP">—</b><span>W 功率上限</span>
-    </div>
-  </section>
+      <button class="tile t-chart" data-panel="chart">
+        <span class="tile-ico">
+          <svg viewBox="0 0 24 24"><path d="M4 19V5"/><path d="M4 19h16"/><path d="m7 15 4-4 3 2 5-6"/></svg>
+        </span>
+        <span class="tile-txt"><b>功率曲线</b><small id="tilePwSub">还没有数据</small></span>
+        <span class="chev">›</span>
+      </button>
 
-  <!-- ============ 自控参数 ============ -->
-  <section class="card">
-    <div class="cardhead">
-      <h2>自己调参数</h2>
-      <span class="hint">保存后自动切到「自己调」模式</span>
-    </div>
+      <button class="tile t-tools" data-panel="tools">
+        <span class="tile-ico">
+          <svg viewBox="0 0 24 24"><path d="M4 7h10"/><path d="M18 7h2"/><circle cx="16" cy="7" r="2"/><path d="M4 17h2"/><path d="M10 17h10"/><circle cx="8" cy="17" r="2"/></svg>
+        </span>
+        <span class="tile-txt"><b>高级工具</b><small id="tileToolsSub">守护 · 风扇 · 日志</small></span>
+        <span class="chev">›</span>
+      </button>
+    </section>
 
-    <div class="pgroup">
-      <p class="ptitle">温度保护 <span>（填的是电池温度，单位 ℃）</span></p>
+    <button id="quickRelease" class="release-strip">一键交还手机（停止全部干预）</button>
 
-      <label class="prow">
-        <div class="plabel">
-          <b>最高保护温度</b>
-          <small>（电池热到这个温度，任何模式都会暂停充电，是最保险的一道闸；建议 45~55℃）</small>
-        </div>
-        <div class="pinput">
-          <input type="number" id="fHardT" step="0.5" min="30" max="60" inputmode="decimal">
-          <span class="u">℃</span>
-        </div>
-      </label>
-
-      <label class="prow">
-        <div class="plabel">
-          <b>「自己调」停充温度</b>
-          <small>（电池到这个温度就暂停充电，凉下来再继续；建议 38~48℃）</small>
-        </div>
-        <div class="pinput">
-          <input type="number" id="fCusTUp" step="0.5" min="20" max="60" inputmode="decimal">
-          <span class="u">℃</span>
-        </div>
-      </label>
-
-      <label class="prow">
-        <div class="plabel">
-          <b>「自己调」恢复充电温度</b>
-          <small>（温度降到这里就继续充，要比上面那个低 2℃ 以上；建议 35~45℃）</small>
-        </div>
-        <div class="pinput">
-          <input type="number" id="fCusTDown" step="0.5" min="20" max="59" inputmode="decimal">
-          <span class="u">℃</span>
-        </div>
-      </label>
-    </div>
-
-    <div class="pgroup">
-      <p class="ptitle">充电速度 <span>（数字越大充得越快，发热也越高）</span></p>
-
-      <label class="prow">
-        <div class="plabel">
-          <b>充电功率上限</b>
-          <small>（最多允许多少瓦充电，填 0 表示不限制功率；建议 20~80W）</small>
-        </div>
-        <div class="pinput">
-          <input type="number" id="fCusPwr" step="1" min="0" max="150" inputmode="numeric">
-          <span class="u">W</span>
-        </div>
-      </label>
-
-      <label class="prow">
-        <div class="plabel">
-          <b>最大充电电流</b>
-          <small>（电流越大充得越快，原厂一般 6000~10000mA，不建议超过 10000）</small>
-        </div>
-        <div class="pinput">
-          <input type="number" id="fMaxFcc" step="100" min="500" max="20000" inputmode="numeric">
-          <span class="u">mA</span>
-        </div>
-      </label>
-
-      <label class="prow">
-        <div class="plabel">
-          <b>电流爬升速度</b>
-          <small>（每 3 秒允许多加多少电流，调小更平顺不烫手；建议 300~1000mA）</small>
-        </div>
-        <div class="pinput">
-          <input type="number" id="fRamp" step="50" min="0" max="2000" inputmode="numeric">
-          <span class="u">mA</span>
-        </div>
-      </label>
-    </div>
-
-    <div class="pgroup">
-      <p class="ptitle">省电时机 <span>（屏幕灭了以后多久开始降功率）</span></p>
-
-      <label class="prow">
-        <div class="plabel">
-          <b>熄屏后多久切省电</b>
-          <small>（熄屏后等这么多秒再降功率，避免看视频时忽快忽慢；建议 30~120 秒）</small>
-        </div>
-        <div class="pinput">
-          <input type="number" id="fSchedOff" step="5" min="0" max="600" inputmode="numeric">
-          <span class="u">秒</span>
-        </div>
-      </label>
-    </div>
-
-    <div class="btnrow">
-      <button id="btnSaveP" class="btn btn-primary">保存并立即生效</button>
-      <button id="btnResetP" class="btn">恢复当前值</button>
-    </div>
-    <p class="hint pfoot">保存会写入配置并重启保护进程，1~3 秒后上面的「正在生效」会更新成新数值。</p>
-  </section>
-
-  <!-- ============ 温度伪装 ============ -->
-  <section class="card">
-    <div class="cardhead">
-      <h2>温度伪装</h2>
-      <span class="hint" id="tpSummary">未开启</span>
-    </div>
-    <p class="desc">让系统和游戏看到一个「更凉快」的温度，从而少降频、少限制充电。<b>只改给系统看的数值，不会真的降温</b>，请自己留意手感温度。</p>
-    <button id="btnTpPanel" class="btn btn-wide btn-ghost">打开温度伪装面板</button>
-  </section>
-
-  <!-- ============ 保护进程与附加功能 ============ -->
-  <section class="card">
-    <div class="cardhead"><h2>保护进程与附加功能</h2></div>
-
-    <div class="switchrow">
-      <div class="sw">
-        <b>充电保护进程</b>
-        <small>持续盯着温度和功率，按你的设置自动调节</small>
-      </div>
-      <div class="btnrow-inline">
-        <button class="btn btn-sm" id="btnDmOn">开启</button>
-        <button class="btn btn-sm" id="btnDmOff">关闭</button>
-      </div>
-    </div>
-
-    <div class="switchrow">
-      <div class="sw">
-        <b>风扇增强</b>
-        <small>手机有风扇硬件时才有效，没有会自动跳过</small>
-      </div>
-      <div class="btnrow-inline">
-        <button class="btn btn-sm" id="btnFanOn">开启</button>
-        <button class="btn btn-sm" id="btnFanOff">关闭</button>
-      </div>
-    </div>
-
-    <button id="btnRelease" class="btn btn-danger btn-wide">一键交还手机（停止一切干预）</button>
-  </section>
-
-  <!-- ============ 设备信息 ============ -->
-  <section class="card devcard">
-    <div class="devhead">
-      <div class="devtitle">
-        <h2 id="devName">读取中…</h2>
-        <p class="devsub"><span id="devBrand">—</span> · <span id="devDevice">—</span></p>
-      </div>
-      <span id="platBadge" class="badge badge-plat">—</span>
-    </div>
-    <div class="devgrid">
-      <div class="devitem"><span class="k">芯片型号</span><span class="v" id="devSoc">—</span></div>
-      <div class="devitem"><span class="k">平台</span><span class="v" id="devPlat">—</span></div>
-      <div class="devitem"><span class="k">配置档</span><span class="v" id="devProfile">—</span></div>
-      <div class="devitem"><span class="k">设备代号</span><span class="v" id="devCode">—</span></div>
-    </div>
-    <div class="profilestat" id="profileStat">
-      <div class="ps ps-add"><b id="psAdd">0</b><i>新增</i></div>
-      <div class="ps ps-upd"><b id="psUpd">0</b><i>更新</i></div>
-      <div class="ps ps-keep"><b id="psKeep">0</b><i>保留自改</i></div>
-    </div>
-    <p class="psnote" id="psNote">安装时按本机平台自动套用保守参数档。</p>
-    <div class="caps" id="caps">
-      <span class="cap" id="capDirect" title="直充通道是否可用">直充通道</span>
-      <span class="cap" id="capKeep" title="停充控制是否接管">停充控制</span>
-      <span class="cap" id="capProto" title="充电协议">快充协议</span>
-      <span class="cap" id="capTemp" title="是否有额外温度来源">温度来源</span>
-      <span class="cap" id="capFan" title="是否有风扇硬件">风扇</span>
-    </div>
-  </section>
-
-  <!-- ============ 日志 ============ -->
-  <section class="card">
-    <div class="cardhead">
-      <h2>运行日志</h2>
-      <div class="btnrow-inline">
-        <button id="btnLog" class="btn btn-sm">刷新</button>
-        <button id="btnLogClear" class="btn btn-sm">清空</button>
-      </div>
-    </div>
-    <pre id="logBox" class="logbox">点「刷新」查看最近发生了什么</pre>
-  </section>
-
-  <footer class="foot">
-    <p>iQOO GT v1.1.2 · 雪花</p>
-  </footer>
+    <footer class="foot">
+      <p>Vivo iQOO充电管理、温度伪装</p>
+      <p class="tiny">v1.2.0 · 雪花</p>
+    </footer>
+  </main>
 </div>
 
-<!-- ============ 温度伪装二级面板 ============ -->
-<div id="tpPanel" class="sheet-mask" hidden>
-  <div class="sheet">
-    <div class="sheet-head">
-      <div>
-        <h3>温度伪装</h3>
-        <p>拖动滑块，设定「想让系统看到的温度」</p>
-      </div>
-      <button id="btnTpClose" class="iconbtn">✕</button>
-    </div>
-
-    <div class="sheet-body">
-      <div class="tp-row" data-z="batt">
-        <div class="tp-top">
-          <div class="tp-name"><b>电池温度</b><small>最影响充电速度的一路</small></div>
-          <label class="switch"><input type="checkbox" id="tpSw_batt"><i></i></label>
-        </div>
-        <div class="tp-ctrl">
-          <input type="range" id="tpRg_batt" min="25" max="45" step="1">
-          <span class="tp-val"><b id="tpVal_batt">38</b>℃</span>
-        </div>
-        <p class="tp-st" id="tpSt_batt">未开启</p>
-      </div>
-
-      <div class="tp-row" data-z="cpu">
-        <div class="tp-top">
-          <div class="tp-name"><b>处理器温度</b><small>手机大脑，热了会降频卡顿</small></div>
-          <label class="switch"><input type="checkbox" id="tpSw_cpu"><i></i></label>
-        </div>
-        <div class="tp-ctrl">
-          <input type="range" id="tpRg_cpu" min="30" max="65" step="1">
-          <span class="tp-val"><b id="tpVal_cpu">45</b>℃</span>
-        </div>
-        <p class="tp-st" id="tpSt_cpu">未开启</p>
-      </div>
-
-      <div class="tp-row" data-z="gpu">
-        <div class="tp-top">
-          <div class="tp-name"><b>图形芯片温度</b><small>管画面，热了游戏会掉帧</small></div>
-          <label class="switch"><input type="checkbox" id="tpSw_gpu"><i></i></label>
-        </div>
-        <div class="tp-ctrl">
-          <input type="range" id="tpRg_gpu" min="30" max="65" step="1">
-          <span class="tp-val"><b id="tpVal_gpu">45</b>℃</span>
-        </div>
-        <p class="tp-st" id="tpSt_gpu">未开启</p>
-      </div>
-
-      <div class="tp-row" data-z="ddr">
-        <div class="tp-top">
-          <div class="tp-name"><b>运行内存温度</b><small>管后台能开多少个应用</small></div>
-          <label class="switch"><input type="checkbox" id="tpSw_ddr"><i></i></label>
-        </div>
-        <div class="tp-ctrl">
-          <input type="range" id="tpRg_ddr" min="30" max="65" step="1">
-          <span class="tp-val"><b id="tpVal_ddr">45</b>℃</span>
-        </div>
-        <p class="tp-st" id="tpSt_ddr">未开启</p>
-      </div>
-
-      <div class="tp-row" data-z="cam">
-        <div class="tp-top">
-          <div class="tp-name"><b>摄像头温度</b><small>拍照录像时的发热限制</small></div>
-          <label class="switch"><input type="checkbox" id="tpSw_cam"><i></i></label>
-        </div>
-        <div class="tp-ctrl">
-          <input type="range" id="tpRg_cam" min="30" max="65" step="1">
-          <span class="tp-val"><b id="tpVal_cam">45</b>℃</span>
-        </div>
-        <p class="tp-st" id="tpSt_cam">未开启</p>
-      </div>
-
-      <p class="tp-note">每一项写完都会立刻读回校验：显示「已生效」才是真的改成功；显示「本机不让改」说明这个温度节点是只读的，模块不会硬写。</p>
-    </div>
-
-    <div class="sheet-foot">
-      <button id="btnTpAllOff" class="btn btn-danger">全部关闭并还原</button>
-      <button id="btnTpDone" class="btn btn-primary">完成</button>
-    </div>
-  </div>
+<div id="sheetMask" class="sheet-mask" hidden>
+  <div id="sheetStack" class="sheet-stack"></div>
 </div>
 
 <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
-<!-- 背景音乐：打开界面自动播放，右上角 ♪ 可随时关掉 -->
-<audio id="bgm" src="bgm.mp3" loop preload="auto"></audio>
+<!-- 背景音乐：内嵌在 bgm.js 里，避开 WebView 对 mp3 的 MIME / 路径限制 -->
+<audio id="bgm" loop preload="auto" playsinline webkit-playsinline></audio>
 
 <script>
 /* 模块根目录探测：不同管理器/版本注入位置不同，这里统一兜底 */
@@ -392,6 +133,7 @@
   } catch (e) { /* ignore */ }
 })();
 </script>
+<script src="bgm.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

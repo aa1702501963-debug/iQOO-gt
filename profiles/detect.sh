@@ -1,6 +1,6 @@
 #!/system/bin/sh
 # ============================================================
-#  iQOO GT —— 平台检测库（platform detection）
+#  Vivo iQOO充电管理、温度伪装 —— 平台检测库（platform detection）
 #  作者：雪花
 #
 #  设计目标：**不针对任何单一机型**

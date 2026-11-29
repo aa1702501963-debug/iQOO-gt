@@ -1,13 +1,16 @@
 /* =============================================================
- * iQOO GT WebUI 前端（v1.1.0 白色科技风）
+ * Vivo iQOO充电管理、温度伪装 —— WebUI 前端
  * 作者：雪花
- * 数据全部来自 api.sh → ctl.sh status 的 JSON 快照
- * 原则：字段缺失一律降级显示「—」，绝不白屏
+ * 结构：首页 4 个大按钮 → 二级列表 → 三级详情 → 四级节点/高级
+ * 刷新：状态 / 温度面板 / 日志 全部 0.5 秒
  * ============================================================= */
 (function () {
   'use strict';
 
   var $ = function (id) { return document.getElementById(id); };
+  var APP_NAME = 'Vivo iQOO充电管理';
+  var APP_FULL = 'Vivo iQOO充电管理、温度伪装';
+  var APP_VER = 'v1.2.0';
 
   /* ---------------- KSU / APatch 桥接探测 ---------------- */
   var KSU = null;
@@ -32,13 +35,17 @@
 
   var API = 'api.sh';
   var last = null;
-  var timer = null;
+  var tpLast = null;
+  var statusTimer = null;
+  var tpTimer = null;
+  var logTimer = null;
   var pwHist = [];
   var PW_MAX = 120;
-  var chargingNow = false;   // 当前是否在充电：没充电时曲线冻结，不再往左推
-  var pollBusy = false;      // 上一次状态查询还没回来就不再发，避免慢机器上请求堆积
+  var chargingNow = false;
+  var pollBusy = false;
+  var sheetStack = [];
 
-  /* ---------------- 工具 ---------------- */
+  /* ---------------- 基础工具 ---------------- */
   function qs(params) {
     var a = [];
     for (var k in params) {
@@ -74,9 +81,11 @@
       var bases = [];
       try { if (typeof MODDIR !== 'undefined' && MODDIR) { bases.push(MODDIR); } } catch (e) {}
       try { if (window.MODDIR) { bases.push(window.MODDIR); } } catch (e) {}
+      if (window.__IQOO_CANDS) {
+        for (var ci = 0; ci < window.__IQOO_CANDS.length; ci++) { bases.push(window.__IQOO_CANDS[ci]); }
+      }
       bases.push('/data/adb/modules/iqoo_gt');
       bases.push('/data/adb/modules_update/iqoo_gt');
-      bases.push('/data/adb/modules/iqoo_gt/webroot/..');
 
       var cands = [];
       var seen = {};
@@ -176,6 +185,11 @@
     if (el) { el.textContent = txt(v, d); }
   }
 
+  function setHTML(id, v) {
+    var el = $(id);
+    if (el) { el.innerHTML = v; }
+  }
+
   function cls(el, name, on) {
     if (!el) { return; }
     if (on) { el.classList.add(name); } else { el.classList.remove(name); }
@@ -194,889 +208,1131 @@
     });
   }
 
-  /* ---------------- 平台名称 ---------------- */
+  function toast(msg, isErr) {
+    var t = $('toast');
+    if (!t) { return; }
+    t.textContent = String(msg);
+    t.className = 'toast show' + (isErr ? ' err' : '');
+    clearTimeout(toast._t);
+    toast._t = setTimeout(function () { t.className = 'toast'; }, 3000);
+  }
+
+  function f1(v) {
+    var n = Number(v);
+    return isFinite(n) ? n.toFixed(1) : '—';
+  }
+
+  function tempC(v) {
+    var n = Number(v);
+    if (!isFinite(n) || n < 0) { return '—'; }
+    return (n / 10).toFixed(1);
+  }
+
+  /* ---------------- 文案 ---------------- */
   var PLAT_LABEL = {
     qcom: '高通骁龙', mtk: '联发科天玑', exynos: '三星 Exynos',
     kirin: '华为麒麟', unisoc: '紫光展锐',
     unknown: '通用保守', generic: '通用保守'
   };
-  var PLAT_CLASS = {
-    qcom: 'p-qcom', mtk: 'p-mtk', exynos: 'p-exynos',
-    kirin: 'p-kirin', unisoc: 'p-unisoc',
-    unknown: 'p-generic', generic: 'p-generic'
+  var MODE_META = {
+    1: { name: '低温慢充', desc: '35W 左右，温度低、充得稳', ico: '❄', tag: '稳' },
+    2: { name: '极速快充', desc: '不锁功率，温度到线才停', ico: '⚡', tag: '快' },
+    3: { name: '自己调', desc: '功率、停充温度都按你的来', ico: '⚙', tag: '自定义' },
+    4: { name: '交给手机', desc: '完全不干预，原厂策略', ico: '↩', tag: '原厂' }
   };
+  var TP_META = [
+    { k: 'batt', name: '电池温度', desc: '最影响充电速度的一路' },
+    { k: 'cpu', name: '处理器温度', desc: '大核一热就锁频、掉帧' },
+    { k: 'gpu', name: '图形芯片温度', desc: '管画面，热了游戏掉帧' },
+    { k: 'ddr', name: '运行内存温度', desc: '管后台能开多少个应用' },
+    { k: 'cam', name: '摄像头温度', desc: '录像、直播容易过热' }
+  ];
+  var TP_ZONE = {};
+  for (var _z = 0; _z < TP_META.length; _z++) { TP_ZONE[TP_META[_z].k] = TP_META[_z]; }
 
-  /* ---------------- 设备信息 ---------------- */
-  function renderDevice(o) {
-    var plat = txt(o.plat, 'unknown');
-    var platName = txt(o.platName, PLAT_LABEL[plat] || '未知平台');
+  /* ---------------- 首页 ---------------- */
+  function renderHome(o) {
+    var pw = num(o.pw, 0);
+    setText('vPw', f1(pw));
+    setText('vSoc', num(o.soc, -1) >= 0 ? num(o.soc, 0) : '—');
+    setText('vTemp', tempC(o.temp));
+    setText('vIbat', num(o.ibat, 0) ? Math.abs(num(o.ibat, 0)) : '0');
+    var vb = num(o.vbat, 0);
+    setText('vVbat', vb > 0 ? (vb / 1000).toFixed(2) : '—');
 
-    var brand = txt(o.brand, '');
-    var model = txt(o.model, '');
-    var device = txt(o.device, '');
-    var title;
-    if (brand && model) { title = brand + ' ' + model; }
-    else if (model) { title = model; }
-    else if (device) { title = device; }
-    else { title = '未知设备'; }
+    var ratio = Math.max(0, Math.min(1, pw / 100));
+    var ring = $('ringFg');
+    if (ring) { ring.style.strokeDashoffset = String(326.7 * (1 - ratio)); }
 
-    setText('devName', title);
-    setText('devBrand', brand || '未知品牌');
-    setText('devDevice', device);
-    setText('devSoc', o.socModel);
-    setText('devPlat', platName);
-    setText('devProfile', o.profile);
-    setText('devCode', device);
-
-    var badge = $('platBadge');
-    if (badge) {
-      badge.textContent = platName;
-      badge.className = 'badge badge-plat ' + (PLAT_CLASS[plat] || 'p-generic');
+    var st = String(o.status || '');
+    var tag = $('statusTag');
+    if (tag) {
+      if (st === 'Charging') { tag.className = 'pill pill-ok'; tag.textContent = '正在充电'; }
+      else if (st === 'Full') { tag.className = 'pill'; tag.textContent = '已充满'; }
+      else if (st === 'Discharging') { tag.className = 'pill pill-warn'; tag.textContent = '正在放电'; }
+      else { tag.className = 'pill pill-wait'; tag.textContent = st || '待机'; }
     }
 
-    var a = num(o.profileAdded, 0);
-    var u = num(o.profileUpdated, 0);
-    var k = num(o.profileKept, 0);
-    setText('psAdd', a);
-    setText('psUpd', u);
-    setText('psKeep', k);
+    var up = num(o.upper, 0);
+    var orig = num(o.origUpper, 0);
+    setText('vUpper', up > 0 ? (up + '%' + (orig > 0 && up !== orig ? ' / ' + orig + '%' : '')) : '—');
+    setText('vScr', num(o.screen, -1) === 1 ? '亮屏' : num(o.screen, -1) === 0 ? '熄屏' : '—');
+    setText('vRtemp', tempC(o.realTemp));
+    setText('dmTxt', num(o.daemon, 0) === 1 ? '运行中' : '已停止');
 
-    var note = $('psNote');
-    if (note) {
-      if (a === 0 && u === 0 && k === 0) {
-        note.textContent = '安装时按本机平台自动套用保守参数档。';
-      } else {
-        note.textContent = '配置档已按本机平台套用：新增 ' + a + ' 项、更新 ' + u + ' 项、保留你自己的 ' + k + ' 项。';
-      }
+    var effT = num(o.effTUp, 0);
+    var effP = num(o.effPwrCap, 0);
+    setHTML('effLine', '正在生效：<b>' + (effT > 0 ? (effT / 10).toFixed(0) + '℃' : '不限') +
+      '</b> 停充 · <b>' + (effP > 0 ? effP + 'W' : '不限') + '</b> 功率上限');
+
+    var m = num(o.mode, 4);
+    var mm = MODE_META[m] || MODE_META[4];
+    setText('tileModeSub', mm.name + (m === 1 ? ' · ' + (num(o.effPwrCap, 35)) + 'W' : ''));
+    setText('tilePwSub', pw > 0.2 ? (f1(pw) + ' W') : '还没有数据');
+    setText('tileTpSub', tpSummary());
+    setText('tileToolsSub', num(o.daemon, 0) === 1 ? '守护中' : '未运行');
+
+    var warns = [];
+    if (num(o.tpoffActive, 0) === 1 && num(o.realTemp, -1) >= 0) {
+      warns.push('温度伪装开着：界面读数已伪装，控温仍按真实温度 ' + tempC(o.realTemp) + '℃ 判断。');
     }
-
-    cls($('capDirect'), 'on', num(o.direct, 0) === 1);
-    cls($('capKeep'), 'on', String(o.keepSoc || '').split('/')[0] === '1');
-    cls($('capProto'), 'on', num(o.protoMask, 0) > 0);
-    cls($('capTemp'), 'on', num(o.realTemp, -1) >= 0);
-    cls($('capFan'), 'on', num(o.fanOk, 0) === 1);
+    if (num(o.direct, 0) === 1) { warns.push('温度到线，模块已暂停充电降温；温度降下来会自动恢复。'); }
+    if (num(o.daemon, 1) !== 1) { warns.push('保护进程没在运行，温度保护不会生效；去「高级工具」启动。'); }
+    var wb = $('warnBox');
+    if (wb) {
+      if (warns.length) { wb.innerHTML = warns.join('<br>'); wb.hidden = false; }
+      else { wb.hidden = true; }
+    }
   }
 
-  /* ---------------- 功率曲线 ---------------- */
-  /* 判断「到底在不在充电」：
-     优先看系统状态；状态读不到（Unknown）时用电流/功率兜底，
-     避免有的机型 status 恒为 Unknown 导致曲线永远不动。 */
-  function isCharging(o) {
-    var st = String(o.status || '');
-    if (st === 'Charging') { return true; }
-    if (st === 'Full' || st === 'Discharging' || st === 'Not charging') { return false; }
-    return num(o.ibat, 0) > 100 || num(o.pw, 0) > 0.3;
+  function tpSummary() {
+    if (!tpLast || tpLast.ok !== 1 || !tpLast.zones) { return '未开启'; }
+    var n = 0;
+    for (var i = 0; i < tpLast.zones.length; i++) {
+      if (num(tpLast.zones[i].on, 0) === 1) { n++; }
+    }
+    return n ? ('已开 ' + n + ' 项') : '未开启';
   }
 
   function recordPw(o) {
-    pwHist.push({ t: Date.now(), pw: num(o.pw, 0), pin: num(o.pwin, 0) });
+    var pw = num(o.pw, 0);
+    var st = String(o.status || '');
+    var charging = (st === 'Charging' || st === 'Full' || pw > 0.5);
+    if (!charging) { chargingNow = false; return; }
+    chargingNow = true;
+    pwHist.push({ t: Date.now(), pw: pw, pin: num(o.pwin, 0) });
     while (pwHist.length > PW_MAX) { pwHist.shift(); }
   }
 
-  function niceCeil(v) {
-    if (v <= 5) { return 5; }
-    var step = v <= 15 ? 5 : v <= 40 ? 10 : v <= 100 ? 20 : 50;
-    return Math.ceil(v / step) * step;
-  }
-
-  function drawPwChart() {
-    var canvas = $('pwChart');
-    if (!canvas) { return; }
-    var wrap = canvas.parentElement;
-    var w = wrap.clientWidth, h = wrap.clientHeight;
-    if (w <= 0 || h <= 0) { return; }
-    var dpr = window.devicePixelRatio || 1;
-    var needW = Math.round(w * dpr), needH = Math.round(h * dpr);
-    var ctx = canvas.getContext('2d');
-    if (!ctx) { return; }
-    /* 每 0.5 秒重建画布会闪、也费电，只在尺寸变化时改一次 */
-    if (canvas.width !== needW || canvas.height !== needH) {
-      canvas.width = needW;
-      canvas.height = needH;
-    }
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.clearRect(0, 0, w, h);
-
-    var padL = 34, padR = 10, padT = 12, padB = 18;
-    var iw = w - padL - padR, ih = h - padT - padB;
-
-    if (!pwHist.length) {
-      ctx.fillStyle = '#7e97b6';
-      ctx.font = '12px sans-serif';
-      ctx.textAlign = 'center';
-      ctx.fillText('还没有数据，插上充电器就会自动记录', w / 2, h / 2);
-      var m0 = $('pwMeta');
-      if (m0) { m0.textContent = '插上充电器后开始记录'; }
-      return;
-    }
-
-    var maxV = 0, i;
-    for (i = 0; i < pwHist.length; i++) {
-      if (pwHist[i].pw > maxV) { maxV = pwHist[i].pw; }
-      if (pwHist[i].pin > maxV) { maxV = pwHist[i].pin; }
-    }
-    var yMax = niceCeil(maxV) || 5;
-    yMax = Math.ceil(yMax / 5) * 5;   // 让五个刻度都是整数
-
-    ctx.strokeStyle = 'rgba(140,175,220,.38)';
-    ctx.fillStyle = '#7e97b6';
-    ctx.lineWidth = 1;
-    ctx.font = '10px sans-serif';
-    var rows = 5, g;
-    for (g = 0; g <= rows; g++) {
-      var gy = padT + ih - ih * g / rows;
-      ctx.beginPath();
-      ctx.moveTo(padL, gy);
-      ctx.lineTo(w - padR, gy);
-      ctx.stroke();
-      ctx.textAlign = 'right';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(Math.round(yMax * g / rows) + '', padL - 6, gy);
-    }
-
-    var n = pwHist.length;
-    function xAt(slot) { return padL + iw * slot / (PW_MAX - 1); }
-    function yAt(v) { return padT + ih - ih * Math.min(v, yMax) / yMax; }
-
-    /* 功率线下方的渐变填充 */
-    var grad = ctx.createLinearGradient(0, padT, 0, padT + ih);
-    grad.addColorStop(0, 'rgba(43,127,255,.20)');
-    grad.addColorStop(1, 'rgba(43,127,255,0)');
-    ctx.beginPath();
-    ctx.moveTo(xAt(PW_MAX - n), yAt(pwHist[0].pw));
-    for (i = 1; i < n; i++) { ctx.lineTo(xAt(PW_MAX - n + i), yAt(pwHist[i].pw)); }
-    ctx.lineTo(xAt(PW_MAX - 1), padT + ih);
-    ctx.lineTo(xAt(PW_MAX - n), padT + ih);
-    ctx.closePath();
-    ctx.fillStyle = grad;
-    ctx.fill();
-
-    function line(key, color, width, dash) {
-      ctx.strokeStyle = color;
-      ctx.lineWidth = width;
-      ctx.setLineDash(dash || []);
-      ctx.beginPath();
-      for (var k = 0; k < n; k++) {
-        var px = xAt(PW_MAX - n + k);
-        var py = yAt(pwHist[k][key]);
-        if (k === 0) { ctx.moveTo(px, py); } else { ctx.lineTo(px, py); }
-      }
-      ctx.stroke();
-      ctx.setLineDash([]);
-    }
-
-    line('pin', '#7c5cff', 1.5, [4, 3]);
-    line('pw', '#2b7fff', 2.2, []);
-
-    var lastPt = pwHist[n - 1];
-    ctx.fillStyle = '#fff';
-    ctx.strokeStyle = '#2b7fff';
-    ctx.lineWidth = 2.4;
-    ctx.beginPath();
-    ctx.arc(xAt(PW_MAX - 1), yAt(lastPt.pw), 3.4, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
-
-    function fmt(ts) {
-      var d = new Date(ts);
-      function p(x) { return (x < 10 ? '0' : '') + x; }
-      return p(d.getHours()) + ':' + p(d.getMinutes()) + ':' + p(d.getSeconds());
-    }
-    ctx.fillStyle = '#7e97b6';
-    ctx.font = '10px sans-serif';
-    ctx.textBaseline = 'alphabetic';
-    ctx.textAlign = 'left';
-    ctx.fillText(fmt(pwHist[0].t), padL, h - 5);
-    ctx.textAlign = 'right';
-    ctx.fillText(fmt(lastPt.t), w - padR, h - 5);
-
-    var meta = $('pwMeta');
-    if (meta) {
-      var peak = 0;
-      for (var q = 0; q < pwHist.length; q++) { if (pwHist[q].pw > peak) { peak = pwHist[q].pw; } }
-      meta.textContent = chargingNow
-        ? ('现在 ' + lastPt.pw.toFixed(1) + 'W · 最高 ' + peak.toFixed(1) + 'W')
-        : '没在充电，曲线已暂停';
-    }
-  }
-
-  /* ---------------- 实时数值 ---------------- */
-  function renderLive(o) {
-    var soc = num(o.soc, 0);
-    var tRaw = num(o.temp, 0);
-    var rTemp = num(o.realTemp, -1);
-
-    var charging = isCharging(o);
-
-    setText('vSoc', num(o.soc, -1) >= 0 ? soc : '—');
-    setText('vTemp', tRaw > 0 ? (tRaw / 10).toFixed(1) : '—');
-    setText('vPw', num(o.pw, 0).toFixed(1));
-    setText('vIbat', num(o.ibat, 0));
-    /* 没充电时这两个数其实是放电数据，标题得跟着换，否则会看错 */
-    setText('lblPw', charging ? '充电功率' : '放电功率');
-    setText('lblIbat', charging ? '充电电流' : '电池电流');
-    setText('vVbat', num(o.vbat, 0) > 0 ? ((num(o.vbat, 0) / 1000).toFixed(2) + ' V') : '—');
-    var scr = txt(o.screen, '');
-    setText('vScr', scr === 'off' ? '熄屏' : scr === 'on' ? '亮屏' : '读不到');
-
-    var upper = txt(o.upper);
-    var orig = txt(o.origUpper);
-    if (!orig) { setText('vUpper', upper); }
-    else { setText('vUpper', upper === orig ? (upper + ' 原厂') : (upper + ' / 原厂 ' + orig)); }
-    setText('vRtemp', rTemp >= 0 ? ((rTemp / 10).toFixed(1) + ' ℃') : '不可读');
-
-    var tag = $('statusTag');
-    if (tag) {
-      var st = txt(o.status, 'Unknown');
-      var stName = st === 'Charging' ? '正在充电'
-        : st === 'Discharging' ? '正在放电'
-        : st === 'Full' ? '已充满'
-        : st === 'Not charging' ? '没在充电'
-        : (st === 'Unknown' || !st) ? '状态未知'
-        : st;
-      tag.textContent = stName;
-      tag.className = 'tag ' + (st === 'Charging' ? 't-ok'
-        : st === 'Discharging' ? 't-mute'
-        : st === 'Full' ? 't-warn' : 't-mute');
-    }
-
-    var effT = num(o.effTUp, 0), effP = num(o.effPwrCap, 0);
-    setText('effT', effT > 0 ? (effT / 10).toFixed(1) : '不限');
-    setText('effP', effP > 0 ? effP : '不限');
-
-    setText('dmTxt', num(o.daemon, 0) === 1 ? '运行中' : '没在运行');
-
-    var wasCharging = chargingNow;
-    chargingNow = charging;
-    if (chargingNow) {
-      /* 隔了 15 秒以上才重新插上：上一段是上一次充电的，清掉重新记，
-         否则中间拔电的空档会被画成一条“连续充电”的假曲线 */
-      if (!wasCharging && pwHist.length &&
-          Date.now() - pwHist[pwHist.length - 1].t > 15000) {
-        pwHist = [];
-      }
-      recordPw(o);                      /* 没充电就不加点，曲线保持不动 */
-    }
-    drawPwChart();
-    renderWarns(o, rTemp);
-  }
-
-  function renderWarns(o, rTemp) {
-    var warns = [];
-    if (num(o.tpoffActive, 0) === 1) {
-      warns.push('温度伪装开着：系统看到的温度是假的，手机原生高温保护可能失效，别长时间满载。');
-    }
-    if (num(o.stale, 0) === 1) {
-      warns.push('发现有没清干净的接管（保护进程没跑但还在限制充电），建议点「一键交还手机」。');
-    }
-    if (num(o.daemon, 0) === 0 && num(o.mode, 4) !== 4) {
-      warns.push('保护进程没在跑，参数不会被持续维持。');
-    }
-    if (rTemp >= 0 && num(o.hardT, 0) > 0 && rTemp >= num(o.hardT, 0)) {
-      warns.push('电池真实温度已经到最高保护温度，充电正在被压住。');
-    }
-    /* 只有「模块想停充（direct=1）但节点没真的接管（directReal=0）」才是故障。
-       正常充电时 direct/directReal 本来就是 0，旧条件会每充一次电都误报。 */
-    if (num(o.mode, 4) !== 4 && num(o.direct, 0) === 1 && num(o.directReal, 0) === 0) {
-      warns.push('该停充的时候没停下来，这台机器的停充节点可能不匹配。');
-    }
-
-    var box = $('warnBox');
-    if (!box) { return; }
-    if (warns.length) {
-      box.hidden = false;
-      box.innerHTML = warns.map(function (w) {
-        return '<div class="w"><span class="wi">⚠</span><span>' + escapeHtml(w) + '</span></div>';
-      }).join('');
-    } else {
-      box.hidden = true;
-      box.innerHTML = '';
-    }
-  }
-
-  /* ---------------- 档位 ---------------- */
-  function renderModes(o) {
-    var m = num(o.mode, 0);
-    var btns = document.querySelectorAll('#modes .mode');
-    for (var i = 0; i < btns.length; i++) {
-      cls(btns[i], 'active', num(btns[i].getAttribute('data-m'), -1) === m);
-    }
-  }
-
-  /* ---------------- 参数回填 ---------------- */
-  function fillParams(o) {
-    var map = {
-      fHardT: num(o.hardT, 0) / 10,
-      fCusTUp: num(o.cusTUp, 0) / 10,
-      fCusTDown: num(o.cusTDown, 0) / 10,
-      fCusPwr: num(o.cusPwr, 0),
-      fMaxFcc: num(o.maxFcc, 0),
-      fRamp: num(o.rampStep, 0),
-      fSchedOff: num(o.schedOffDelay, 0)
-    };
-    for (var id in map) {
-      if (map.hasOwnProperty(id)) {
-        var el = $(id);
-        if (el && document.activeElement !== el) {
-          el.value = (id === 'fHardT' || id === 'fCusTUp' || id === 'fCusTDown')
-            ? map[id].toFixed(1) : String(Math.round(map[id]));
-        }
-      }
-    }
-  }
-
-  /* ---------------- 主刷新 ---------------- */
-  function refresh(silent, fill) {
+  /* ---------------- 状态请求 ---------------- */
+  function refresh(silent) {
+    if (pollBusy) { return Promise.resolve(); }
+    pollBusy = true;
+    link(2);
     return call({ act: 'status' }).then(function (o) {
-      if (!o || o.ok !== 1) { throw new Error((o && o.err) || '后端返回异常'); }
+      pollBusy = false;
+      if (!o || o.ok !== 1) { throw new Error((o && o.msg) || '状态接口没有返回 ok'); }
       last = o;
       link(1);
-      renderDevice(o);
-      renderLive(o);
-      renderModes(o);
-      /* 只有首次进入、手动刷新、保存后回读才覆盖输入框；
-         0.5 秒的自动轮询不碰输入框，否则用户打字会被冲掉 */
-      if (fill) { fillParams(o); }
+      recordPw(o);
+      renderHome(o);
+      refreshOpen();
       return o;
     }).catch(function (e) {
+      pollBusy = false;
       link(0);
-      if (!silent) { toast('读取失败：' + e.message, true); }
+      if (!silent) { toast(e.message || String(e), true); }
       throw e;
     });
   }
 
-  /* ---------------- 轻提示 ---------------- */
-  var toastTimer = null;
-  function toast(msg, isErr) {
-    var t = $('toast');
-    if (!t) { return; }
-    t.textContent = msg;
-    t.className = 'toast show' + (isErr ? ' err' : '');
-    if (toastTimer) { clearTimeout(toastTimer); }
-    toastTimer = setTimeout(function () {
-      t.className = 'toast' + (isErr ? ' err' : '');
-    }, 2600);
+  function loadTp(silent) {
+    return call({ act: 'tpget' }).then(function (o) {
+      if (o && o.ok === 1) { renderTp(o); }
+      return o;
+    }).catch(function (e) {
+      if (!silent) { toast('温度状态读取失败：' + (e.message || e), true); }
+      throw e;
+    });
+  }
+
+  function loadLog() {
+    return call({ act: 'log', n: 200 }).then(function (o) {
+      if (!o || o.ok !== 1) { return; }
+      var box = $('logBox');
+      var text = String(o.log !== undefined && o.log !== null ? o.log : (o.data || ''));
+      if (box) {
+        var atBottom = box.scrollTop + box.clientHeight >= box.scrollHeight - 24;
+        box.textContent = text || '（还没有日志）';
+        if (atBottom) { box.scrollTop = box.scrollHeight; }
+      }
+    }).catch(function () { /* 日志失败不打扰 */ });
+  }
+
+  /* ---------------- 温度伪装 ---------------- */
+  function zoneOf(k) {
+    if (!tpLast || !tpLast.zones) { return null; }
+    for (var i = 0; i < tpLast.zones.length; i++) {
+      if (tpLast.zones[i].k === k) { return tpLast.zones[i]; }
+    }
+    return null;
+  }
+
+  function mLabel(m) {
+    if (m === 'bind') { return '读取层伪装'; }
+    if (m === 'write') { return '直接写节点'; }
+    if (m === 'ro') { return '只读，未生效'; }
+    return '未接管';
+  }
+
+  function stInfo(z) {
+    if (!z || num(z.on, 0) !== 1) { return { t: '未开启', c: '' }; }
+    var ok = num(z.ok, 0), total = num(z.total, 0);
+    if (z.st === 'ok') { return { t: '已生效 · ' + mLabel(z.m) + ' · ' + ok + '/' + total + ' 节点', c: 'ok' }; }
+    if (z.st === 'part') { return { t: '部分生效 · ' + ok + '/' + total + ' 节点' + (z.m === 'write' ? '（内核只读）' : ''), c: 'part' }; }
+    if (z.st === 'ro') { return { t: '本机只读，未生效', c: 'ro' }; }
+    return { t: '已开启，但没接管到节点', c: 'ro' };
+  }
+
+  function tpRowsHTML() {
+    var h = '';
+    for (var i = 0; i < TP_META.length; i++) {
+      var meta = TP_META[i];
+      var z = zoneOf(meta.k);
+      var on = z && num(z.on, 0) === 1;
+      var t = z ? num(z.t, 38) : 38;
+      var cur = (z && num(z.cur, -1) > 0) ? tempC(z.cur) : '—';
+      var si = stInfo(z);
+      h += '<div class="tp-card" data-z="' + meta.k + '">' +
+        '<div class="tp-head"><div class="tp-name"><b>' + meta.name + '</b><small>' + meta.desc + '</small></div>' +
+        '<label class="switch"><input type="checkbox" data-tpsw="' + meta.k + '"' + (on ? ' checked' : '') + '><i></i></label></div>' +
+        '<div class="tp-live"><span class="now">系统 <b data-tp-cur="' + meta.k + '"' + (on ? ' class="fake"' : '') + '>' + cur + '</b>℃</span>' +
+        '<span class="target">目标 <b data-tp-tgt="' + meta.k + '">' + t + '</b>℃</span></div>' +
+        '<div class="tp-status ' + si.c + '" data-tp-st="' + meta.k + '">' + si.t + '</div>' +
+        '</div>';
+    }
+    return h;
+  }
+
+  function renderTp(o) {
+    if (!o || o.ok !== 1) { return; }
+    tpLast = o;
+    setText('tileTpSub', tpSummary());
+    for (var i = 0; i < TP_META.length; i++) {
+      var k = TP_META[i].k;
+      var z = zoneOf(k);
+      var on = z && num(z.on, 0) === 1;
+      var cur = (z && num(z.cur, -1) > 0) ? tempC(z.cur) : '—';
+      var si = stInfo(z);
+      document.querySelectorAll('[data-tp-cur="' + k + '"]').forEach(function (el) {
+        el.textContent = cur;
+        cls(el, 'fake', !!on);
+      });
+      document.querySelectorAll('[data-tp-tgt="' + k + '"]').forEach(function (el) {
+        el.textContent = z ? num(z.t, 38) : 38;
+      });
+      document.querySelectorAll('[data-tp-st="' + k + '"]').forEach(function (el) {
+        el.textContent = si.t;
+        el.className = 'tp-status ' + si.c;
+      });
+      document.querySelectorAll('[data-tpsw="' + k + '"]').forEach(function (el) {
+        el.checked = !!on;
+      });
+      document.querySelectorAll('[data-zcur="' + k + '"]').forEach(function (el) { el.textContent = cur; });
+      document.querySelectorAll('[data-zbefore="' + k + '"]').forEach(function (el) {
+        el.textContent = z && num(z.before, -1) >= 0 ? tempC(z.before) : '—';
+      });
+      document.querySelectorAll('[data-znodes="' + k + '"]').forEach(function (el) {
+        el.textContent = z ? (num(z.ok, 0) + ' / ' + num(z.total, 0)) : '—';
+      });
+      document.querySelectorAll('[data-zmethod="' + k + '"]').forEach(function (el) { el.textContent = mLabel(z && z.m); });
+      document.querySelectorAll('[data-zstate="' + k + '"]').forEach(function (el) { el.textContent = si.t; });
+      document.querySelectorAll('[data-ztotal="' + k + '"]').forEach(function (el) { el.textContent = z ? num(z.total, 0) : 0; });
+      document.querySelectorAll('[data-zok="' + k + '"]').forEach(function (el) { el.textContent = z ? num(z.ok, 0) : 0; });
+      document.querySelectorAll('[data-zrange="' + k + '"]').forEach(function (el) {
+        if (document.activeElement !== el) { el.value = z ? num(z.t, 38) : 38; }
+      });
+      document.querySelectorAll('[data-zval="' + k + '"]').forEach(function (el) { el.textContent = z ? num(z.t, 38) : 38; });
+    }
+  }
+
+  var tpChain = Promise.resolve();
+  function setTp(k, on, t) {
+    tpChain = tpChain.then(function () {
+      return call({ act: 'tpset', z: k, on: on ? 1 : 0, t: t });
+    }).then(function (o) {
+      if (o && o.ok === 1) {
+        if (o.data && o.data.zones) { renderTp(o.data); } else { loadTp(true); }
+        toast(on ? (TP_ZONE[k].name + '伪装已开启') : (TP_ZONE[k].name + '伪装已关闭'), false);
+      } else {
+        toast((o && o.msg) || '设置失败', true);
+      }
+      return o;
+    }).catch(function (e) {
+      toast('设置失败：' + (e.message || e), true);
+      return null;
+    });
+    return tpChain;
+  }
+
+  /* ---------------- 面板骨架 ---------------- */
+  function sheetHead(title, sub) {
+    return '<div class="sheet-head">' +
+      '<button class="iconbtn back" data-sheet-act="back" aria-label="返回">‹</button>' +
+      '<div class="grow"><h3 class="sheet-title">' + escapeHtml(title) + '</h3>' +
+      (sub ? '<p class="sheet-sub">' + escapeHtml(sub) + '</p>' : '') + '</div>' +
+      '<button class="iconbtn close" data-sheet-act="close" aria-label="关闭">✕</button></div>';
+  }
+
+  function openSheet(name, title, sub, body, foot, onMount) {
+    var mask = $('sheetMask');
+    var stack = $('sheetStack');
+    if (!mask || !stack) { return null; }
+    mask.hidden = false;
+    document.body.classList.add('sheet-open');
+    document.body.style.overflow = 'hidden';
+    var el = document.createElement('div');
+    el.className = 'sheet';
+    el.dataset.name = name;
+    el.innerHTML = sheetHead(title, sub) +
+      '<div class="sheet-body">' + body + '</div>' +
+      (foot ? '<div class="sheet-foot">' + foot + '</div>' : '');
+    if (sheetStack.length) { sheetStack[sheetStack.length - 1].el.classList.add('lower'); }
+    stack.appendChild(el);
+    sheetStack.push({ name: name, el: el });
+    if (typeof onMount === 'function') { onMount(el); }
+    syncTimers();
+    return el;
+  }
+
+  function closeTop() {
+    var item = sheetStack.pop();
+    if (!item) { return; }
+    var el = item.el;
+    if (sheetStack.length) { sheetStack[sheetStack.length - 1].el.classList.remove('lower'); }
+    el.classList.add('leaving');
+    setTimeout(function () {
+      if (el.parentNode) { el.parentNode.removeChild(el); }
+    }, 200);
+    if (!sheetStack.length) {
+      var mask = $('sheetMask');
+      if (mask) { mask.hidden = true; }
+      document.body.classList.remove('sheet-open');
+      document.body.style.overflow = '';
+    }
+    syncTimers();
+    refreshOpen();
+  }
+
+  function closeAll() {
+    var stack = $('sheetStack');
+    if (stack) { stack.innerHTML = ''; }
+    sheetStack = [];
+    var mask = $('sheetMask');
+    if (mask) { mask.hidden = true; }
+    document.body.classList.remove('sheet-open');
+    document.body.style.overflow = '';
+    syncTimers();
+  }
+
+  function hasSheet(name) {
+    for (var i = 0; i < sheetStack.length; i++) {
+      if (sheetStack[i].name === name) { return true; }
+    }
+    return false;
+  }
+
+  function topSheet() {
+    return sheetStack.length ? sheetStack[sheetStack.length - 1] : null;
+  }
+
+  function syncTimers() {
+    if (hasSheet('tp')) {
+      if (!tpTimer) { tpTimer = setInterval(function () { loadTp(true); }, 500); }
+    } else if (tpTimer) {
+      clearInterval(tpTimer); tpTimer = null;
+    }
+    if (hasSheet('log')) {
+      if (!logTimer) { logTimer = setInterval(loadLog, 500); }
+    } else if (logTimer) {
+      clearInterval(logTimer); logTimer = null;
+    }
+  }
+
+  function refreshOpen() {
+    var top = topSheet();
+    if (!top) { return; }
+    if (top.name === 'mode') { updateModeSheet(top.el); }
+    else if (top.name === 'modeDetail') { updateModeDetail(top.el); }
+    else if (top.name === 'tp') { if (tpLast) { renderTp(tpLast); } }
+    else if (top.name === 'tpZone' || top.name === 'tpNodes') { if (tpLast) { renderTp(tpLast); } }
+    else if (top.name === 'chart') { drawPwChart(); updateChartMeta(); }
+    else if (top.name === 'tools') { updateToolsSheet(top.el); }
+  }
+
+  /* ---------------- 充电模式 ---------------- */
+  function modeCardsHTML() {
+    var cur = last ? num(last.mode, 4) : 4;
+    var h = '';
+    for (var m = 1; m <= 4; m++) {
+      var meta = MODE_META[m];
+      var on = m === cur;
+      h += '<button class="modecard' + (on ? ' active' : '') + '" data-m="' + m + '">' +
+        '<span class="mode-ico">' + meta.ico + '</span>' +
+        '<span class="mode-txt"><b>' + meta.name + '</b><small>' + meta.desc + '</small></span>' +
+        '<span class="mode-tag">' + (on ? '当前' : meta.tag) + '</span></button>';
+    }
+    return h;
+  }
+
+  function updateModeSheet(el) {
+    if (!el) { return; }
+    var cur = last ? num(last.mode, 4) : 4;
+    el.querySelectorAll('.modecard').forEach(function (card) {
+      var on = num(card.dataset.m, 0) === cur;
+      cls(card, 'active', on);
+      var tag = card.querySelector('.mode-tag');
+      if (tag) { tag.textContent = on ? '当前' : (MODE_META[num(card.dataset.m, 4)] || {}).tag; }
+    });
+  }
+
+  function openModePanel() {
+    var body = '<div class="sec"><div class="sec-title">选一个充电档位</div>' +
+      modeCardsHTML() +
+      '<div class="note">点一下立刻切换，带「当前」标记的是正在用的档位。切完可以继续进详情看实际生效值。</div></div>';
+    var foot = '<button id="btnAdvParams" class="btn btn-ghost">高级参数</button>' +
+      '<button id="btnModeClose" class="btn btn-primary">完成</button>';
+    openSheet('mode', '充电模式', '点一下立刻切换', body, foot, function (el) {
+      el.querySelectorAll('.modecard').forEach(function (card) {
+        card.addEventListener('click', function () {
+          var m = num(card.dataset.m, 4);
+          if (last && num(last.mode, 4) === m) { openModeDetail(m); return; }
+          setMode(m);
+        });
+      });
+      var b = el.querySelector('#btnAdvParams'); if (b) { b.onclick = openParams; }
+      var c = el.querySelector('#btnModeClose'); if (c) { c.onclick = closeAll; }
+    });
+  }
+
+  function setMode(m) {
+    toast('正在切到「' + (MODE_META[m] || MODE_META[4]).name + '」…');
+    call({ act: 'mode', v: m }).then(function (o) {
+      if (!o || o.ok !== 1) { throw new Error((o && o.msg) || '切换失败'); }
+      toast('已切到「' + (MODE_META[m] || MODE_META[4]).name + '」' + (o.msg ? ' · ' + o.msg : ''));
+      return refresh(true);
+    }).then(function () {
+      openModeDetail(m);
+    }).catch(function (e) {
+      toast(e.message || String(e), true);
+    });
+  }
+
+  function openModeDetail(m) {
+    var meta = MODE_META[m] || MODE_META[4];
+    var o = last || {};
+    var cur = num(o.mode, 4) === m;
+    var effT = num(o.effTUp, 0), effP = num(o.effPwrCap, 0);
+    var body = '<div class="sec">' +
+      '<div class="modecard active" style="cursor:default"><span class="mode-ico">' + meta.ico + '</span>' +
+      '<span class="mode-txt"><b>' + meta.name + '</b><small>' + meta.desc + '</small></span>' +
+      '<span class="mode-tag">' + (cur ? '当前' : '未启用') + '</span></div>' +
+      '<div class="detail-grid">' +
+      '<div class="detail-item"><span class="k">停充温度</span><span class="v" data-md="tup">' + (effT > 0 ? (effT / 10).toFixed(0) + '<small>℃</small>' : '不限') + '</span></div>' +
+      '<div class="detail-item"><span class="k">恢复温度</span><span class="v" data-md="tdown">' + (num(o.effTDown, 0) > 0 ? (num(o.effTDown, 0) / 10).toFixed(0) + '<small>℃</small>' : '—') + '</span></div>' +
+      '<div class="detail-item"><span class="k">功率上限</span><span class="v" data-md="pwr">' + (effP > 0 ? effP + '<small>W</small>' : '不限') + '</span></div>' +
+      '<div class="detail-item"><span class="k">电流上限</span><span class="v">' + (num(o.maxFcc, 0) > 0 ? num(o.maxFcc, 0) + '<small>mA</small>' : '—') + '</span></div>' +
+      '<div class="detail-item"><span class="k">屏幕策略</span><span class="v">' + (num(o.screen, -1) === 1 ? '亮屏也管' : '熄屏才管') + '</span></div>' +
+      '<div class="detail-item"><span class="k">保护进程</span><span class="v">' + (num(o.daemon, 0) === 1 ? '运行中' : '已停止') + '</span></div>' +
+      '</div>' +
+      (m === 1 ? '<div class="note warn" style="margin-top:10px">低温慢充已经把最低功率抬到 35W 左右，避免充电器误判「充满」直接停充；如果连续 12 秒被限流憋停，会自动放开 30 秒重新握手。</div>' : '') +
+      (m === 2 ? '<div class="note warn" style="margin-top:10px">极速快充不锁功率，靠温度线保护；电池会很热，不建议边充边玩大型游戏。</div>' : '') +
+      (m === 4 ? '<div class="note ok" style="margin-top:10px">交给手机：模块只做温度保护，不主动改充电电流、不写任何充电节点。</div>' : '') +
+      '</div>';
+    var foot = '';
+    if (!cur) { foot += '<button id="mdSwitch" class="btn btn-primary">切到这个档位</button>'; }
+    if (m === 3) { foot += '<button id="mdParams" class="btn btn-ghost">调整参数</button>'; }
+    else if (cur) { foot += '<button id="mdParams" class="btn btn-ghost">高级参数</button>'; }
+    openSheet('modeDetail', meta.name, cur ? '当前正在使用' : '还没有启用', body, foot, function (el) {
+      var sw = el.querySelector('#mdSwitch');
+      if (sw) { sw.onclick = function () { setMode(m); }; }
+      var pp = el.querySelector('#mdParams');
+      if (pp) { pp.onclick = openParams; }
+    });
+  }
+
+  function updateModeDetail(el) {
+    if (!el || !last) { return; }
+    var o = last;
+    var effT = num(o.effTUp, 0), effP = num(o.effPwrCap, 0);
+    var a = el.querySelector('[data-md="tup"]');
+    if (a) { a.innerHTML = effT > 0 ? (effT / 10).toFixed(0) + '<small>℃</small>' : '不限'; }
+    var b = el.querySelector('[data-md="tdown"]');
+    if (b) { b.innerHTML = num(o.effTDown, 0) > 0 ? (num(o.effTDown, 0) / 10).toFixed(0) + '<small>℃</small>' : '—'; }
+    var c = el.querySelector('[data-md="pwr"]');
+    if (c) { c.innerHTML = effP > 0 ? effP + '<small>W</small>' : '不限'; }
+  }
+
+  /* ---------------- 高级参数 ---------------- */
+  function frow(id, label, hint, unit, val) {
+    return '<div class="frow"><div class="flabel"><b>' + label + '</b><small>' + hint + '</small></div>' +
+      '<div class="finput"><input id="' + id + '" type="number" inputmode="numeric" value="' + escapeHtml(val) + '"><span>' + unit + '</span></div></div>';
+  }
+
+  function openParams() {
+    var o = last || {};
+    var body = '<div class="sec"><div class="sec-title">保护线</div><div class="form">' +
+      frow('pHardT', '硬停温度', '电池到这温度一定停充，最优先', '℃', tempC(o.hardT) === '—' ? '45' : tempC(o.hardT)) +
+      frow('pCusUp', '自定义停充温度', '「自己调」档用的停充线', '℃', tempC(o.cusTUp) === '—' ? '40' : tempC(o.cusTUp)) +
+      frow('pCusDown', '自定义恢复温度', '降回这条线以下才恢复充电', '℃', tempC(o.cusTDown) === '—' ? '37' : tempC(o.cusTDown)) +
+      frow('pCusPwr', '自定义功率上限', '填 0 表示不锁功率', 'W', num(o.cusPwr, 45)) +
+      '</div></div>' +
+      '<div class="sec"><div class="sec-title">充电细节</div><div class="form">' +
+      frow('pMaxFcc', '最大充电电流', '0 表示不改；太小会充得很慢', 'mA', num(o.maxFcc, 0)) +
+      frow('pRamp', '电流爬升步长', '每次调整的幅度，越小越稳', 'mA', num(o.rampStep, 0)) +
+      frow('pSched', '熄屏后延迟', '熄屏多久开始接管', '秒', num(o.schedOffDelay, 60)) +
+      '</div></div>' +
+      '<div class="note">这些是全局兜底参数，四个档位都会参考。改完点保存，0.5 秒内生效；不确定就点「恢复当前值」。</div>';
+    var foot = '<button id="btnResetP" class="btn btn-ghost">恢复当前值</button>' +
+      '<button id="btnSaveP" class="btn btn-primary">保存参数</button>';
+    openSheet('params', '高级参数', '不懂就别乱改，默认值最稳', body, foot, function (el) {
+      var r = el.querySelector('#btnResetP');
+      if (r) { r.onclick = function () { closeTop(); openParams(); }; }
+      var s = el.querySelector('#btnSaveP');
+      if (s) { s.onclick = function () { saveParams(el, s); }; };
+    });
+  }
+
+  function saveParams(el, btn) {
+    var keys = [
+      ['pHardT', 'HARD_T', 10], ['pCusUp', 'CUS_T_UP', 10], ['pCusDown', 'CUS_T_DOWN', 10],
+      ['pCusPwr', 'CUS_PWR_W', 1], ['pMaxFcc', 'MAX_FCC', 1], ['pRamp', 'RAMP_STEP_MA', 1],
+      ['pSched', 'SCHED_OFF_DELAY', 1]
+    ];
+    var p = { act: 'setall' };
+    for (var i = 0; i < keys.length; i++) {
+      var input = el.querySelector('#' + keys[i][0]);
+      if (!input) { continue; }
+      var raw = input.value.trim();
+      if (raw === '') { continue; }
+      var v = Number(raw);
+      if (!isFinite(v)) { toast('「' + keys[i][1] + '」不是有效数字', true); return; }
+      p[keys[i][1]] = Math.round(v * (keys[i][2] === 10 ? 10 : 1));
+    }
+    if (p.HARD_T !== undefined && (p.HARD_T < 350 || p.HARD_T > 600)) { toast('硬停温度请填 35–60℃', true); return; }
+    if (p.CUS_T_UP !== undefined && (p.CUS_T_UP < 300 || p.CUS_T_UP > 550)) { toast('停充温度请填 30–55℃', true); return; }
+    if (p.CUS_T_DOWN !== undefined && p.CUS_T_UP !== undefined && p.CUS_T_DOWN >= p.CUS_T_UP) { toast('恢复温度要低于停充温度', true); return; }
+    if (p.CUS_PWR_W !== undefined && (p.CUS_PWR_W < 0 || p.CUS_PWR_W > 120)) { toast('功率上限请填 0–120W', true); return; }
+    btn.disabled = true;
+    call(p).then(function (o) {
+      btn.disabled = false;
+      if (!o || o.ok !== 1) { throw new Error((o && o.msg) || '保存失败'); }
+      toast('参数已保存');
+      return refresh(true);
+    }).catch(function (e) {
+      btn.disabled = false;
+      toast('保存失败：' + (e.message || e), true);
+    });
   }
 
   /* ---------------- 温度伪装面板 ---------------- */
-  var TP_ZONES = ['batt', 'cpu', 'gpu', 'ddr', 'cam'];
-  var tpLast = null;
-
-  function tpStatusText(z) {
-    if (!z) { return '未开启'; }
-    if (Number(z.on) !== 1) { return '未开启'; }
-    if (z.st === 'ok') {
-      return '已生效：' + z.t + '℃（' + z.ok + ' 个温度节点全部校验通过）';
-    }
-    if (z.st === 'part') {
-      return '部分生效：' + z.ok + '/' + z.total + ' 个节点可写，其余内核只读';
-    }
-    if (z.st === 'ro') {
-      return '本机不让改：找到 ' + z.total + ' 个节点都是只读的';
-    }
-    return '这台机器没找到对应的温度节点';
-  }
-
-  function renderTp(data) {
-    if (!data || !data.zones) { return; }
-    tpLast = data;
-    var activeCnt = 0;
-    for (var i = 0; i < data.zones.length; i++) {
-      var z = data.zones[i];
-      var k = z.k;
-      var sw = $('tpSw_' + k), rg = $('tpRg_' + k), vl = $('tpVal_' + k), st = $('tpSt_' + k);
-      if (sw) { sw.checked = Number(z.on) === 1; }
-      if (rg && document.activeElement !== rg) { rg.value = z.t; }
-      if (vl) { vl.textContent = z.t; }
-      if (st) {
-        st.textContent = tpStatusText(z);
-        st.className = 'tp-st' + (z.st === 'ok' && Number(z.on) === 1 ? ' ok'
-          : z.st === 'part' && Number(z.on) === 1 ? ' part'
-          : z.st === 'ro' && Number(z.on) === 1 ? ' ro' : '');
-      }
-      if (Number(z.on) === 1) { activeCnt++; }
-    }
-    var sum = $('tpSummary');
-    if (sum) {
-      if (!activeCnt) {
-        sum.textContent = '未开启';
-      } else {
-        var okCnt = 0;
-        for (var j = 0; j < data.zones.length; j++) {
-          if (Number(data.zones[j].on) === 1 && data.zones[j].st === 'ok') { okCnt++; }
-        }
-        if (Number(data.run) !== 1) {
-          sum.textContent = '已开 ' + activeCnt + ' 项 · 后台没在跑';
-        } else {
-          sum.textContent = '已开 ' + activeCnt + ' 项 · ' + okCnt + ' 项完全生效';
-        }
-      }
-    }
-  }
-
-  function loadTp() {
-    return call({ act: 'tpget' }).then(function (o) {
-      if (o && o.zones) { renderTp(o); }
-      else if (o && o.err) { toast('读取温度伪装状态失败：' + o.err, true); }
-    }).catch(function (e) {
-      toast('读取温度伪装状态失败：' + e.message, true);
-    });
-  }
-
-  var tpTimers = {};
-  var tpQueue = [];
-  var tpRunning = false;
-
-  function tpPump() {
-    if (tpRunning || !tpQueue.length) { return; }
-    tpRunning = true;
-    var job = tpQueue.shift();
-    call(job.p).then(function (o) {
-      if (o && o.ok === 1) {
-        if (o.data && o.data.zones) { renderTp(o.data); }
-        if (!job.quiet) { toast(o.msg || '已处理'); }
-      } else {
-        toast((o && o.err) || '设置失败', true);
-      }
-    }).catch(function (e) {
-      toast('设置失败：' + e.message, true);
-    }).then(function () {
-      tpRunning = false;
-      tpPump();
-    });
-  }
-
-  /* 连续点几个开关时排队处理：旧实现遇到上一个请求没回来就直接丢弃，
-     会出现“开关是开的、其实没写进去”的假象 */
-  function setTp(zone, on, t, quiet) {
-    var p = { act: 'tpset', z: zone, on: on };
-    if (t !== null && t !== undefined && t !== '') { p.t = t; }
-    tpQueue.push({ p: p, quiet: !!quiet });
-    tpPump();
-  }
-
-  function openSheet() {
-    var p = $('tpPanel');
-    if (p) { p.hidden = false; }
-    /* 面板下面那层不许跟着滑，否则拖滑块会带动整页 */
-    document.body.style.overflow = 'hidden';
-    loadTp();
-  }
-
-  function closeSheet(reload) {
-    var p = $('tpPanel');
-    if (p) { p.hidden = true; }
-    document.body.style.overflow = '';
-    if (reload) { loadTp(); }
-  }
-
-  function bindTpPanel() {
-    var open = $('btnTpPanel');
-    if (open) { open.onclick = openSheet; }
-    var mask = $('tpPanel');
-    if (mask) {
-      mask.addEventListener('click', function (e) {
-        if (e.target === mask) { closeSheet(false); }
+  function openTpPanel() {
+    var body = '<div class="sec"><div class="sec-title">五路温度 · 实时监测</div><div id="tpList">' + tpRowsHTML() + '</div>' +
+      '<div class="note">开关打开后，模块会让系统读到你设定的温度；真实温度仍用于保护，不会把手机烧了。点某一行可以单独调目标值和看接管方式。</div></div>';
+    var foot = '<button id="btnTpAllOff" class="btn btn-danger">全部关闭并还原</button>' +
+      '<button id="btnTpDone" class="btn btn-primary">完成</button>';
+    openSheet('tp', '温度伪装', '让系统只读到你想给的温度', body, foot, function (el) {
+      el.querySelectorAll('[data-tpsw]').forEach(function (cb) {
+        cb.addEventListener('click', function (e) { e.stopPropagation(); });
+        cb.addEventListener('change', function () {
+          var k = cb.getAttribute('data-tpsw');
+          var z = zoneOf(k);
+          setTp(k, cb.checked ? 1 : 0, z ? num(z.t, 38) : 38);
+        });
       });
-    }
-    var close = $('btnTpClose');
-    if (close) { close.onclick = function () { closeSheet(false); }; }
-    var done = $('btnTpDone');
-    if (done) { done.onclick = function () { closeSheet(true); }; }
-    var allOff = $('btnTpAllOff');
-    if (allOff) {
-      allOff.onclick = function () {
-        toast('正在全部关闭…');
-        call({ act: 'tpalloff' }).then(function (o) {
-          if (o && o.data && o.data.zones) { renderTp(o.data); }
-          toast((o && o.msg) || '已全部关闭并还原');
-        }).catch(function (e) { toast('操作失败：' + e.message, true); });
-      };
-    }
-
-    TP_ZONES.forEach(function (z) {
-      var sw = $('tpSw_' + z), rg = $('tpRg_' + z), vl = $('tpVal_' + z);
-      if (sw) {
-        sw.onchange = function () {
-          setTp(z, sw.checked ? 1 : 0, rg ? rg.value : null);
+      el.querySelectorAll('.tp-card').forEach(function (card) {
+        card.addEventListener('click', function (e) {
+          if (e.target.closest('.switch')) { return; }
+          openTpZone(card.getAttribute('data-z'));
+        });
+      });
+      var all = el.querySelector('#btnTpAllOff');
+      if (all) {
+        all.onclick = function () {
+          call({ act: 'tpalloff' }).then(function (o) {
+            if (o && o.ok === 1) { toast('已全部关闭并还原真实温度'); loadTp(true); }
+            else { toast((o && o.msg) || '关闭失败', true); }
+          }).catch(function (e) { toast('关闭失败：' + (e.message || e), true); });
         };
       }
-      if (rg) {
-        rg.oninput = function () { if (vl) { vl.textContent = rg.value; } };
-        rg.onchange = function () {
-          if (tpTimers[z]) { clearTimeout(tpTimers[z]); }
-          tpTimers[z] = setTimeout(function () {
-            var on = sw && sw.checked ? 1 : 0;
-            setTp(z, on, rg.value, true);
-          }, 260);
-        };
-      }
+      var done = el.querySelector('#btnTpDone'); if (done) { done.onclick = closeAll; }
+      loadTp(true);
     });
   }
 
-  /* ---------------- 保存参数 ---------------- */
-  function readNum(id) {
-    var el = $(id);
-    if (!el) { return NaN; }
-    var v = parseFloat(el.value);
-    return isFinite(v) ? v : NaN;
-  }
-
-  function saveParams() {
-    var hardT = readNum('fHardT');
-    var up = readNum('fCusTUp');
-    var down = readNum('fCusTDown');
-    var pwr = readNum('fCusPwr');
-    var fcc = readNum('fMaxFcc');
-    var ramp = readNum('fRamp');
-    var soff = readNum('fSchedOff');
-
-    if (!isFinite(hardT) || hardT < 30 || hardT > 60) { toast('「最高保护温度」请填 30~60℃', true); return; }
-    if (!isFinite(up) || up < 20 || up > 60) { toast('「停充温度」请填 20~60℃', true); return; }
-    if (!isFinite(down) || down < 20 || down > 59) { toast('「恢复充电温度」请填 20~59℃', true); return; }
-    if (down > up - 2) { toast('「恢复充电温度」要比「停充温度」低 2℃ 以上', true); return; }
-    if (!isFinite(pwr) || pwr < 0 || pwr > 150) { toast('「充电功率上限」请填 0~150W', true); return; }
-    if (!isFinite(fcc) || fcc < 500 || fcc > 20000) { toast('「最大充电电流」请填 500~20000mA', true); return; }
-    if (!isFinite(ramp) || ramp < 0 || ramp > 2000) { toast('「电流爬升速度」请填 0~2000mA', true); return; }
-    if (!isFinite(soff) || soff < 0 || soff > 600) { toast('「熄屏后多久切省电」请填 0~600 秒', true); return; }
-
-    var btn = $('btnSaveP');
-    if (btn) { btn.disabled = true; }
-
-    call({
-      act: 'setall',
-      HARD_T: Math.round(hardT * 10),
-      CUS_T_UP: Math.round(up * 10),
-      CUS_T_DOWN: Math.round(down * 10),
-      CUS_PWR_W: Math.round(pwr),
-      MAX_FCC: Math.round(fcc),
-      RAMP_STEP_MA: Math.round(ramp),
-      SCHED_OFF_DELAY: Math.round(soff)
-    }).then(function (o) {
-      if (o && o.ok === 1) {
-        toast(withMsg('已保存，正在生效', o));
-        setTimeout(function () { refresh(true, true).catch(function () {}); }, 1200);
-      } else {
-        toast((o && o.err) || '保存失败', true);
+  function openTpZone(k) {
+    var meta = TP_ZONE[k] || { name: k, desc: '' };
+    var z = zoneOf(k) || { k: k, on: 0, t: 38, st: 'none', m: 'none', ok: 0, total: 0, cur: -1, before: -1 };
+    var on = num(z.on, 0) === 1;
+    var t = num(z.t, 38);
+    var cur = (num(z.cur, -1) > 0) ? tempC(z.cur) : '—';
+    var before = num(z.before, -1) >= 0 ? tempC(z.before) : '—';
+    var si = stInfo(z);
+    var body = '<div class="bigval"><b data-zcur="' + k + '">' + cur + '</b><i>℃</i>' +
+      '<span>系统现在读到的温度</span><div class="from">开启前真实温度：<b data-zbefore="' + k + '">' + before + '</b>℃</div></div>' +
+      '<div class="sec"><div class="sec-title">想让它读到多少度</div>' +
+      '<div class="slider-row"><input type="range" min="25" max="65" step="1" value="' + t + '" data-zrange="' + k + '">' +
+      '<span class="rangeval"><b data-zval="' + k + '">' + t + '</b><small>℃</small></span></div>' +
+      '<div class="note">拖到目标值，松手就生效。设得太低会让系统以为很凉、可能放开充电；设得太高会提前限速。</div></div>' +
+      '<div class="sec"><div class="sec-title">接管情况</div><div class="detail-grid">' +
+      '<div class="detail-item"><span class="k">生效方式</span><span class="v" data-zmethod="' + k + '">' + mLabel(z.m) + '</span></div>' +
+      '<div class="detail-item"><span class="k">已接管节点</span><span class="v" data-znodes="' + k + '">' + num(z.ok, 0) + ' / ' + num(z.total, 0) + '</span></div>' +
+      '<div class="detail-item"><span class="k">目标温度</span><span class="v">' + t + '<small>℃</small></span></div>' +
+      '<div class="detail-item"><span class="k">当前状态</span><span class="v" data-zstate="' + k + '" style="font-size:11.5px;line-height:1.4;white-space:normal">' + si.t + '</span></div>' +
+      '</div></div>' +
+      (z.m === 'ro' ? '<div class="note warn">这一路在当前内核上完全只读，模块没法接管。可以换内核，或只开其他能生效的路。</div>' : '') +
+      (z.m === 'write' ? '<div class="note warn">内核不允许挂载替身，模块退回到「直接写可写节点」。只写进去的那部分会生效，只读节点还是真实值。</div>' : '') +
+      (z.m === 'bind' ? '<div class="note ok">读取层伪装已接管：系统、游戏、温控 HAL 打开这些节点，读到的都是目标值。</div>' : '');
+    var foot = '<button id="tzToggle" class="btn ' + (on ? 'btn-danger' : 'btn-primary') + '">' + (on ? '关闭这一路' : '开启这一路') + '</button>' +
+      '<button id="tzNodes" class="btn btn-ghost">节点详情</button>';
+    openSheet('tpZone', meta.name, meta.desc, body, foot, function (el) {
+      var range = el.querySelector('[data-zrange="' + k + '"]');
+      var val = el.querySelector('[data-zval="' + k + '"]');
+      if (range) {
+        range.addEventListener('input', function () { if (val) { val.textContent = range.value; } });
+        range.addEventListener('change', function () {
+          setTp(k, 1, num(range.value, 38));
+        });
       }
-    }).catch(function (e) {
-      toast('保存失败：' + e.message, true);
-    }).then(function () {
-      if (btn) { btn.disabled = false; }
+      var tg = el.querySelector('#tzToggle');
+      if (tg) {
+        tg.onclick = function () {
+          var zz = zoneOf(k);
+          setTp(k, zz && num(zz.on, 0) === 1 ? 0 : 1, num(range ? range.value : 38, 38));
+        };
+      }
+      var nd = el.querySelector('#tzNodes'); if (nd) { nd.onclick = function () { openTpNodes(k); }; }
+      loadTp(true);
     });
   }
 
-  /* ---------------- 事件绑定 ---------------- */
-  function bind() {
-    var rf = $('btnRefresh');
-    if (rf) { rf.onclick = function () { refresh(false, true).catch(function () {}); }; }
+  function openTpNodes(k) {
+    var meta = TP_ZONE[k] || { name: k, desc: '' };
+    var z = zoneOf(k) || {};
+    var body = '<div class="sec"><div class="sec-title">模块到底改了什么</div>' +
+      '<div class="detail-grid">' +
+      '<div class="detail-item"><span class="k">节点总数</span><span class="v" data-ztotal="' + k + '">' + num(z.total, 0) + '</span></div>' +
+      '<div class="detail-item"><span class="k">成功接管</span><span class="v" data-zok="' + k + '" style="color:var(--ok)">' + num(z.ok, 0) + '</span></div>' +
+      '<div class="detail-item"><span class="k">生效方式</span><span class="v">' + mLabel(z.m) + '</span></div>' +
+      '<div class="detail-item"><span class="k">状态</span><span class="v" style="font-size:12px;line-height:1.45;white-space:normal">' + stInfo(z).t + '</span></div>' +
+      '</div></div>' +
+      '<div class="sec"><div class="sec-title">读取层伪装怎么工作</div>' +
+      '<div class="note">模块在 <b>/data/adb/iqoo_gt.tpfs</b> 里造一个内容可控的同名文件，再用 <b>mount --bind</b> 盖到真实温度节点上。系统、游戏、温控 HAL、监控软件打开原路径时，读到的是替身值；真实温度仍由模块自己读，用来做保护。</div>' +
+      '<div class="note" style="margin-top:8px">如果这里显示「直接写节点」，说明内核不允许 bind mount，只能改可写节点；只读节点会保持真实值，界面不会谎报全部生效。</div></div>' +
+      '<div class="note warn">不建议把目标温度设得比真实温度低太多：系统会以为很凉，可能把充电功率放得很高。建议只低 5–10℃。</div>';
+    var foot = '<button id="nodesRefresh" class="btn btn-ghost">重新检测</button>' +
+      '<button id="nodesBack" class="btn btn-primary">知道了</button>';
+    openSheet('tpNodes', meta.name + ' · 节点', '接管明细', body, foot, function (el) {
+      var r = el.querySelector('#nodesRefresh');
+      if (r) { r.onclick = function () { toast('正在重新检测…'); loadTp(true); }; }
+      var b = el.querySelector('#nodesBack'); if (b) { b.onclick = closeTop; }
+    });
+  }
 
-    var modes = document.querySelectorAll('#modes .mode');
-    for (var i = 0; i < modes.length; i++) {
-      (function (btn) {
-        btn.onclick = function () {
-          var m = btn.getAttribute('data-m');
-          call({ act: 'mode', v: m }).then(function (o) {
-            toast(o.ok === 1 ? withMsg('已切换', o) : (o.err || '切换失败'), o.ok !== 1);
-            return refresh(true);
-          }).catch(function (e) { toast(e.message, true); });
+  /* ---------------- 功率曲线 ---------------- */
+  function chartPanelHTML() {
+    return '<div class="card" style="padding:12px 10px 8px">' +
+      '<canvas id="pwChart" style="width:100%;height:220px;display:block"></canvas>' +
+      '<div style="display:flex;gap:14px;align-items:center;justify-content:center;margin:6px 0 2px;font-size:10.5px;color:var(--fg3)">' +
+      '<span style="display:inline-flex;align-items:center;gap:5px"><i style="width:16px;height:3px;border-radius:2px;background:#2b7fff;display:inline-block"></i>整机功率</span>' +
+      '<span style="display:inline-flex;align-items:center;gap:5px"><i style="width:16px;height:3px;border-radius:2px;background:#7c5cff;display:inline-block"></i>充电功率</span>' +
+      '</div></div>' +
+      '<div class="sec" style="margin-top:12px"><div class="sec-title">这 60 秒</div><div class="detail-grid" id="pwMeta">' +
+      '<div class="detail-item"><span class="k">当前整机</span><span class="v" data-pwm="pw">—</span></div>' +
+      '<div class="detail-item"><span class="k">当前充电</span><span class="v" data-pwm="pin">—</span></div>' +
+      '<div class="detail-item"><span class="k">峰值</span><span class="v" data-pwm="max">—</span></div>' +
+      '<div class="detail-item"><span class="k">采样</span><span class="v">0.5<small>秒</small></span></div>' +
+      '</div></div>' +
+      '<div class="note">没有充电时曲线会冻结，不会往左推空数据。两条线都是实线，颜色区分。</div>';
+  }
+
+  function openChartPanel() {
+    openSheet('chart', '功率曲线', '最近 60 秒 · 0.5 秒一采样', chartPanelHTML(), '<button id="chartClose" class="btn btn-primary">完成</button>', function (el) {
+      var b = el.querySelector('#chartClose'); if (b) { b.onclick = closeAll; }
+      setTimeout(function () { drawPwChart(); updateChartMeta(); }, 30);
+    });
+  }
+
+  function updateChartMeta() {
+    var meta = $('pwMeta');
+    if (!meta) { return; }
+    var lastP = pwHist.length ? pwHist[pwHist.length - 1] : null;
+    var max = 0;
+    for (var i = 0; i < pwHist.length; i++) { if (pwHist[i].pw > max) { max = pwHist[i].pw; } }
+    var a = meta.querySelector('[data-pwm="pw"]');
+    var b = meta.querySelector('[data-pwm="pin"]');
+    var c = meta.querySelector('[data-pwm="max"]');
+    if (a) { a.innerHTML = lastP ? f1(lastP.pw) + '<small>W</small>' : '—'; }
+    if (b) { b.innerHTML = lastP ? f1(lastP.pin) + '<small>W</small>' : '—'; }
+    if (c) { c.innerHTML = max > 0 ? f1(max) + '<small>W</small>' : '—'; }
+  }
+
+  function drawPwChart() {
+    var c = $('pwChart');
+    if (!c) { return; }
+    var w = c.clientWidth || 320;
+    var h = c.clientHeight || 220;
+    var dpr = window.devicePixelRatio || 1;
+    if (c.width !== Math.round(w * dpr) || c.height !== Math.round(h * dpr)) {
+      c.width = Math.round(w * dpr);
+      c.height = Math.round(h * dpr);
+    }
+    var ctx = c.getContext('2d');
+    if (!ctx) { return; }
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, w, h);
+
+    var padL = 34, padR = 10, padT = 12, padB = 22;
+    var iw = Math.max(10, w - padL - padR);
+    var ih = Math.max(10, h - padT - padB);
+
+    var maxV = 60;
+    for (var i = 0; i < pwHist.length; i++) {
+      if (pwHist[i].pw > maxV) { maxV = pwHist[i].pw; }
+      if (pwHist[i].pin > maxV) { maxV = pwHist[i].pin; }
+    }
+    maxV = Math.ceil(maxV / 20) * 20;
+    if (maxV < 40) { maxV = 40; }
+
+    ctx.font = '10px -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif';
+    ctx.textBaseline = 'middle';
+    for (var g = 0; g <= 4; g++) {
+      var y = padT + ih * g / 4;
+      ctx.strokeStyle = 'rgba(120,160,210,.16)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(padL, y);
+      ctx.lineTo(padL + iw, y);
+      ctx.stroke();
+      ctx.fillStyle = '#9db1c8';
+      ctx.textAlign = 'right';
+      ctx.fillText(String(Math.round(maxV * (1 - g / 4))), padL - 6, y);
+    }
+
+    if (!pwHist.length) {
+      ctx.fillStyle = '#9db1c8';
+      ctx.textAlign = 'center';
+      ctx.font = '12px -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif';
+      ctx.fillText('插上充电器，曲线就会长出来', padL + iw / 2, padT + ih / 2);
+      return;
+    }
+
+    function xAt(i) { return padL + iw * i / Math.max(1, PW_MAX - 1); }
+    function yAt(v) { return padT + ih * (1 - Math.max(0, Math.min(maxV, v)) / maxV); }
+
+    function drawLine(key, color, width, fill) {
+      ctx.beginPath();
+      for (var i = 0; i < pwHist.length; i++) {
+        var x = xAt(i);
+        var y = yAt(pwHist[i][key]);
+        if (i === 0) { ctx.moveTo(x, y); } else { ctx.lineTo(x, y); }
+      }
+      if (fill) {
+        var grad = ctx.createLinearGradient(0, padT, 0, padT + ih);
+        grad.addColorStop(0, 'rgba(43,127,255,.20)');
+        grad.addColorStop(1, 'rgba(43,127,255,0)');
+        ctx.lineTo(xAt(pwHist.length - 1), padT + ih);
+        ctx.lineTo(xAt(0), padT + ih);
+        ctx.closePath();
+        ctx.fillStyle = grad;
+        ctx.fill();
+      }
+      ctx.beginPath();
+      for (var j = 0; j < pwHist.length; j++) {
+        var xx = xAt(j);
+        var yy = yAt(pwHist[j][key]);
+        if (j === 0) { ctx.moveTo(xx, yy); } else { ctx.lineTo(xx, yy); }
+      }
+      ctx.setLineDash([]);
+      ctx.lineWidth = width;
+      ctx.lineJoin = 'round';
+      ctx.lineCap = 'round';
+      ctx.strokeStyle = color;
+      ctx.stroke();
+    }
+
+    drawLine('pin', '#7c5cff', 1.8, false);
+    drawLine('pw', '#2b7fff', 2.4, true);
+
+    var lastIdx = pwHist.length - 1;
+    [[lastIdx, 'pin', '#7c5cff'], [lastIdx, 'pw', '#2b7fff']].forEach(function (p) {
+      ctx.beginPath();
+      ctx.arc(xAt(p[0]), yAt(pwHist[p[0]][p[1]]), 3, 0, Math.PI * 2);
+      ctx.fillStyle = '#fff';
+      ctx.fill();
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = p[2];
+      ctx.stroke();
+    });
+
+    ctx.fillStyle = '#9db1c8';
+    ctx.font = '10px -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif';
+    ctx.textAlign = 'left';
+    ctx.fillText('−60s', padL, h - 8);
+    ctx.textAlign = 'right';
+    ctx.fillText('现在', padL + iw, h - 8);
+  }
+
+  /* ---------------- 高级工具 ---------------- */
+  function toolRow(tool, ico, title, sub, right) {
+    return '<button class="row" data-tool="' + tool + '"><span class="row-ico">' + ico + '</span>' +
+      '<span class="row-main"><span class="row-title">' + title + '</span><span class="row-sub" data-tool-sub="' + tool + '">' + sub + '</span></span>' +
+      '<span class="row-right">' + (right || '') + '<span style="font-size:16px;color:#b6c7dc">›</span></span></button>';
+  }
+
+  function openToolsPanel() {
+    var o = last || {};
+    var body = '<div class="sec"><div class="sec-title">保护与设备</div>' +
+      toolRow('daemon', '护', '保护进程', num(o.daemon, 0) === 1 ? '运行中，温度保护正常' : '已停止，温度保护不生效', num(o.daemon, 0) === 1 ? '运行中' : '已停止') +
+      toolRow('fan', '风', '风扇增强', num(o.fanOk, 0) === 1 ? '本机支持，可按需开启' : '本机没有检测到风扇节点', '') +
+      toolRow('params', '调', '高级参数', '停充温度、功率、电流、延迟', '') +
+      '<div class="sec-title" style="margin-top:14px">查看</div>' +
+      toolRow('device', '机', '设备信息', '型号、平台、温控档、屏幕', '') +
+      toolRow('log', '志', '运行日志', '最近 200 行，0.5 秒刷新', '') +
+      toolRow('about', 'i', '关于', APP_FULL + ' · ' + APP_VER, '') +
+      '</div>';
+    var foot = '<button id="toolsRelease" class="btn btn-danger">一键交还手机</button>' +
+      '<button id="toolsDone2" class="btn btn-ghost">完成</button>';
+    openSheet('tools', '高级工具', '守护 · 风扇 · 日志 · 交还', body, foot, function (el) {
+      el.querySelectorAll('[data-tool]').forEach(function (row) {
+        row.addEventListener('click', function () {
+          var t = row.getAttribute('data-tool');
+          if (t === 'daemon') { openDaemonPanel(); }
+          else if (t === 'fan') { openFanPanel(); }
+          else if (t === 'params') { openParams(); }
+          else if (t === 'device') { openDevicePanel(); }
+          else if (t === 'log') { openLogPanel(); }
+          else if (t === 'about') { openAbout(); }
+        });
+      });
+      var rel = el.querySelector('#toolsRelease');
+      if (rel) { rel.onclick = doRelease; }
+      var d = el.querySelector('#toolsDone2'); if (d) { d.onclick = closeAll; }
+    });
+  }
+
+  function updateToolsSheet(el) {
+    if (!el || !last) { return; }
+    var sub = el.querySelector('[data-tool-sub="daemon"]');
+    if (sub) { sub.textContent = num(last.daemon, 0) === 1 ? '运行中，温度保护正常' : '已停止，温度保护不生效'; }
+    var right = el.querySelector('[data-tool="daemon"] .row-right');
+    if (right) { right.firstChild && (right.firstChild.textContent = num(last.daemon, 0) === 1 ? '运行中' : '已停止'); }
+  }
+
+  function openDaemonPanel() {
+    var o = last || {};
+    var on = num(o.daemon, 0) === 1;
+    var body = '<div class="sec"><div class="bigval" style="padding-top:0"><b style="font-size:34px">' + (on ? '运行中' : '已停止') + '</b>' +
+      '<span>保护进程负责读温度、限功率、到线停充</span></div>' +
+      '<div class="detail-grid">' +
+      '<div class="detail-item"><span class="k">当前状态</span><span class="v">' + (on ? '正常守护' : '没有保护') + '</span></div>' +
+      '<div class="detail-item"><span class="k">硬停温度</span><span class="v">' + tempC(o.hardT) + '<small>℃</small></span></div>' +
+      '<div class="detail-item"><span class="k">真实电池温度</span><span class="v">' + tempC(o.realTemp) + '<small>℃</small></span></div>' +
+      '<div class="detail-item"><span class="k">屏幕</span><span class="v">' + (num(o.screen, -1) === 1 ? '亮屏' : '熄屏') + '</span></div>' +
+      '</div><div class="note" style="margin-top:10px">停了保护进程，温度伪装仍然可以单独开关，但到线停充、功率限制都不会执行。</div></div>';
+    var foot = '<button id="dmStart" class="btn btn-primary"' + (on ? ' disabled' : '') + '>启动保护</button>' +
+      '<button id="dmStop" class="btn btn-danger"' + (!on ? ' disabled' : '') + '>停止保护</button>';
+    openSheet('daemon', '保护进程', on ? '正在守护' : '当前没有保护', body, foot, function (el) {
+      var s = el.querySelector('#dmStart');
+      if (s) { s.onclick = function () { daemonCtl('start'); }; }
+      var p = el.querySelector('#dmStop');
+      if (p) { p.onclick = function () { daemonCtl('stop'); }; }
+    });
+  }
+
+  function daemonCtl(v) {
+    call({ act: 'daemon', v: v }).then(function (o) {
+      if (!o || o.ok !== 1) { throw new Error((o && o.msg) || '操作失败'); }
+      toast(v === 'start' ? '保护进程已启动' : '保护进程已停止');
+      closeTop();
+      return refresh(true);
+    }).catch(function (e) { toast(e.message || String(e), true); });
+  }
+
+  function openFanPanel() {
+    var o = last || {};
+    var ok = num(o.fanOk, 0) === 1;
+    var body = '<div class="sec"><div class="bigval" style="padding-top:0"><b style="font-size:34px">' + (ok ? '可用' : '不可用') + '</b>' +
+      '<span>风扇增强会让散热更快，但可能更吵、更费电</span></div>' +
+      (ok ? '<div class="note">有些机器风扇节点是只读的，打开没反应就是内核没给权限，不是模块坏了。</div>' :
+        '<div class="note warn">这台机器没检测到可控风扇节点。散热靠系统温控就够了，不用强行开。</div>') + '</div>';
+    var foot = '<button id="fanOn" class="btn btn-primary"' + (!ok ? ' disabled' : '') + '>打开风扇</button>' +
+      '<button id="fanOff" class="btn btn-ghost"' + (!ok ? ' disabled' : '') + '>交给系统</button>';
+    openSheet('fan', '风扇增强', ok ? '本机支持' : '本机不支持', body, foot, function (el) {
+      var a = el.querySelector('#fanOn');
+      if (a) { a.onclick = function () { fanCtl('on'); }; }
+      var b = el.querySelector('#fanOff');
+      if (b) { b.onclick = function () { fanCtl('auto'); }; }
+    });
+  }
+
+  function fanCtl(v) {
+    call({ act: 'fan', v: v }).then(function (o) {
+      if (!o || o.ok !== 1) { throw new Error((o && o.msg) || '操作失败'); }
+      toast(v === 'on' ? '风扇已打开' : '风扇已交给系统');
+      closeTop();
+      return refresh(true);
+    }).catch(function (e) { toast(e.message || String(e), true); });
+  }
+
+  function openDevicePanel() {
+    var o = last || {};
+    var plat = PLAT_LABEL[o.plat] || txt(o.platName || o.plat, '未知平台');
+    var body = '<div class="sec"><div class="devhead"><div><h2>' + escapeHtml(txt(o.brand, '') + ' ' + txt(o.model, '')).trim() + '</h2>' +
+      '<p>' + escapeHtml(txt(o.device, '')) + ' · ' + escapeHtml(plat) + '</p></div><span class="badge">' + escapeHtml(plat) + '</span></div>' +
+      '<div class="devgrid">' +
+      '<div class="devitem"><span class="k">品牌</span><span class="v">' + escapeHtml(txt(o.brand)) + '</span></div>' +
+      '<div class="devitem"><span class="k">型号</span><span class="v">' + escapeHtml(txt(o.model)) + '</span></div>' +
+      '<div class="devitem"><span class="k">设备代号</span><span class="v">' + escapeHtml(txt(o.device)) + '</span></div>' +
+      '<div class="devitem"><span class="k">芯片平台</span><span class="v">' + escapeHtml(plat) + '</span></div>' +
+      '<div class="devitem"><span class="k">SoC 型号</span><span class="v">' + escapeHtml(txt(o.socModel)) + '</span></div>' +
+      '<div class="devitem"><span class="k">温控档</span><span class="v">' + escapeHtml(txt(o.profile)) + '</span></div>' +
+      '<div class="devitem"><span class="k">屏幕状态</span><span class="v">' + (num(o.screen, -1) === 1 ? '亮屏' : '熄屏') + '</span></div>' +
+      '<div class="devitem"><span class="k">当前档位</span><span class="v">' + (MODE_META[num(o.mode, 4)] || MODE_META[4]).name + '</span></div>' +
+      '</div>' +
+      '<div class="caps"><span class="cap ' + (num(o.daemon, 0) === 1 ? 'on' : '') + '">保护进程</span>' +
+      '<span class="cap ' + (num(o.direct, 0) === 1 ? 'on' : '') + '">到线停充</span>' +
+      '<span class="cap ' + (num(o.fanOk, 0) === 1 ? 'on' : '') + '">风扇节点</span>' +
+      '<span class="cap ' + (num(o.tpoffActive, 0) === 1 ? 'on' : '') + '">温度伪装</span></div></div>';
+    openSheet('device', '设备信息', '模块识别到的硬件', body, '<button id="devDone" class="btn btn-primary">完成</button>', function (el) {
+      var b = el.querySelector('#devDone'); if (b) { b.onclick = closeAll; }
+    });
+  }
+
+  function openLogPanel() {
+    var body = '<div class="sec"><div class="sec-title">运行日志 · 0.5 秒刷新</div>' +
+      '<pre id="logBox" class="logbox">读取中…</pre>' +
+      '<div class="note" style="margin-top:9px">日志里出现「充电被限流憋停了」是低温档的防停充保护在工作，不是报错。</div></div>';
+    var foot = '<button id="logClear" class="btn btn-danger">清空日志</button>' +
+      '<button id="logClose" class="btn btn-primary">完成</button>';
+    openSheet('log', '运行日志', '最近 200 行', body, foot, function (el) {
+      var c = el.querySelector('#logClear');
+      if (c) {
+        c.onclick = function () {
+          call({ act: 'logclear' }).then(function (o) {
+            if (o && o.ok === 1) { toast('日志已清空'); loadLog(); }
+            else { toast((o && o.msg) || '清空失败', true); }
+          }).catch(function (e) { toast('清空失败：' + (e.message || e), true); });
         };
-      })(modes[i]);
-    }
+      }
+      var d = el.querySelector('#logClose'); if (d) { d.onclick = closeAll; }
+      loadLog();
+    });
+  }
 
-    var save = $('btnSaveP');
-    if (save) { save.onclick = saveParams; }
-    var reset = $('btnResetP');
-    if (reset) { reset.onclick = function () { if (last) { fillParams(last); toast('已恢复成当前生效值'); } }; }
+  function openAbout() {
+    var body = '<div class="sec"><div class="devhead"><div><h2>' + APP_FULL + '</h2><p>' + APP_VER + ' · 作者 雪花</p></div><span class="badge">KernelSU</span></div>' +
+      '<div class="note">这是一个运行在 KernelSU / APatch 里的充电管理模块：按温度限制功率、到线停充、可选的温度伪装，以及一个不用装 App 的 WebUI。</div>' +
+      '<div class="note" style="margin-top:8px">温度伪装只改「系统读到的值」，真实温度仍用于保护；不要把目标温度设得比真实温度低太多。</div>' +
+      '<div class="note" style="margin-top:8px">所有界面 0.5 秒刷新；曲线两条都是实线。项目地址：github.com/aa1702501963-debug/iQOO-gt</div></div>';
+    openSheet('about', '关于', APP_VER, body, '<button id="aboutDone" class="btn btn-primary">完成</button>', function (el) {
+      var b = el.querySelector('#aboutDone'); if (b) { b.onclick = closeAll; }
+    });
+  }
 
-    var dmOn = $('btnDmOn');
-    if (dmOn) {
-      dmOn.onclick = function () {
-        call({ act: 'daemon', v: 'start' }).then(function (o) {
-          toast(o.ok === 1 ? withMsg('保护进程已开启', o) : (o.err || '开启失败'), o.ok !== 1);
-          return refresh(true);
-        }).catch(function (e) { toast(e.message, true); });
-      };
-    }
-    var dmOff = $('btnDmOff');
-    if (dmOff) {
-      dmOff.onclick = function () {
-        call({ act: 'daemon', v: 'stop' }).then(function (o) {
-          toast(o.ok === 1 ? withMsg('保护进程已关闭', o) : (o.err || '关闭失败'), o.ok !== 1);
-          return refresh(true);
-        }).catch(function (e) { toast(e.message, true); });
-      };
-    }
+  function doRelease() {
+    if (!window.confirm('确定交还手机？会停止保护进程、关掉温度伪装、还原充电限制。')) { return; }
+    toast('正在交还…');
+    call({ act: 'release' }).then(function (o) {
+      if (!o || o.ok !== 1) { throw new Error((o && o.msg) || '交还失败'); }
+      toast('已交还手机，全部干预已停止');
+      closeAll();
+      return refresh(true);
+    }).catch(function (e) { toast('交还失败：' + (e.message || e), true); });
+  }
 
-    var fOn = $('btnFanOn');
-    if (fOn) {
-      fOn.onclick = function () {
-        call({ act: 'fan', v: 'on' }).then(function (o) {
-          toast(o.ok === 1 ? withMsg('风扇增强已开启', o) : (o.err || '失败'), o.ok !== 1);
-          return refresh(true);
-        }).catch(function (e) { toast(e.message, true); });
-      };
-    }
-    var fOff = $('btnFanOff');
-    if (fOff) {
-      fOff.onclick = function () {
-        call({ act: 'fan', v: 'off' }).then(function (o) {
-          toast(o.ok === 1 ? withMsg('风扇增强已关闭', o) : (o.err || '失败'), o.ok !== 1);
-          return refresh(true);
-        }).catch(function (e) { toast(e.message, true); });
-      };
-    }
-
-    var rel = $('btnRelease');
-    if (rel) {
-      rel.onclick = function () {
-        if (!confirm('会停止保护进程、放开所有限制，把充电完全交还给手机。\n确定吗？')) { return; }
-        rel.disabled = true;
-        call({ act: 'release' }).then(function (o) {
-          toast(o.ok === 1 ? withMsg('已交还手机', o) : (o.err || '失败'), o.ok !== 1);
-          return refresh(true);
-        }).catch(function (e) {
-          toast(e.message, true);
-        }).then(function () { rel.disabled = false; });
-      };
-    }
-
-    var bl = $('btnLog');
-    if (bl) {
-      bl.onclick = function () {
-        bl.disabled = true;
-        call({ act: 'log', n: 200 }).then(function (o) {
-          var box = $('logBox');
-          if (!box) { return; }
-          if (o && o.ok === 1) {
-            box.textContent = (o.data && String(o.data).length) ? o.data : '（暂无记录）';
-            box.scrollTop = box.scrollHeight;
-          } else {
-            box.textContent = '读取失败：' + ((o && o.err) || '未知错误');
-          }
-        }).catch(function (e) {
-          var box = $('logBox');
-          if (box) { box.textContent = '读取失败：' + e.message; }
-        }).then(function () { bl.disabled = false; });
-      };
-    }
-
-    var blc = $('btnLogClear');
-    if (blc) {
-      blc.onclick = function () {
-        if (!confirm('清空全部运行日志？')) { return; }
-        call({ act: 'logclear' }).then(function (o) {
-          var box = $('logBox');
-          if (box) { box.textContent = '日志已清空'; }
-          toast((o && o.msg) || '日志已清空');
-        }).catch(function (e) { toast('清空失败：' + e.message, true); });
-      };
-    }
-
-    bindTpPanel();
+  /* ---------------- 首页打开面板 ---------------- */
+  function openPanel(name) {
+    if (name === 'mode') { openModePanel(); }
+    else if (name === 'tp') { openTpPanel(); }
+    else if (name === 'chart') { openChartPanel(); }
+    else if (name === 'tools') { openToolsPanel(); }
   }
 
   /* ---------------- 背景音乐 ---------------- */
-  var bgmEl = null, bgmBtn = null;
-  var bgmWanted = true;          // 用户想不想要（记在 localStorage）
-  var bgmArmed = false;          // 是否在等第一次点击解锁自动播放
-  var bgmPausedByHide = false;
-  var bgmArmHandlers = [];
+  var bgmEl = null;
+  var bgmBtn = null;
+  var bgmWanted = true;
+  var bgmBlocked = false;
   var bgmHinted = false;
+  var bgmArmed = false;
+  var bgmUrl = null;
 
-  function bgmHint() {
-    if (bgmHinted) { return; }
-    bgmHinted = true;
-    try { toast('浏览器不让自动播放，点一下屏幕就有音乐了'); } catch (e) {}
+  function b64ToBlob(b64) {
+    var bin = atob(b64);
+    var len = bin.length;
+    var u8 = new Uint8Array(len);
+    for (var i = 0; i < len; i++) { u8[i] = bin.charCodeAt(i); }
+    return new Blob([u8], { type: (window.BGM_TYPE || 'audio/mpeg') });
   }
 
   function bgmPaint() {
     if (!bgmBtn) { return; }
-    bgmBtn.classList.toggle('on', bgmWanted);
-    bgmBtn.classList.toggle('off', !bgmWanted);
-    bgmBtn.title = '背景音乐：' + (bgmWanted ? '开' : '关');
-  }
-
-  function bgmTry() {
-    if (!bgmEl || !bgmWanted) { return; }
-    try {
-      bgmEl.volume = 0.35;
-      var p = bgmEl.play();
-      if (p && typeof p.catch === 'function') {
-        /* 浏览器/WebView 拦截有声自动播放：挂一次手势监听，用户第一次点屏幕就响 */
-        p.catch(function () { bgmHint(); bgmArm(); });
-      }
-    } catch (e) {
-      bgmHint();
-      bgmArm();
+    bgmBtn.className = 'iconbtn bgmbtn';
+    if (!bgmWanted) {
+      bgmBtn.classList.add('off');
+      bgmBtn.title = '背景音乐：关（点一下打开）';
+    } else if (bgmBlocked) {
+      bgmBtn.classList.add('blocked');
+      bgmBtn.title = '浏览器拦住了自动播放，点一下开始';
+    } else {
+      bgmBtn.classList.add('on');
+      bgmBtn.title = '背景音乐：开（点一下关闭）';
     }
   }
 
   function bgmDisarm() {
-    for (var i = 0; i < bgmArmHandlers.length; i++) {
-      document.removeEventListener(bgmArmHandlers[i][0], bgmArmHandlers[i][1], true);
-    }
-    bgmArmHandlers = [];
+    if (!bgmArmed) { return; }
     bgmArmed = false;
+    document.removeEventListener('touchend', bgmGesture, true);
+    document.removeEventListener('click', bgmGesture, true);
+    document.removeEventListener('pointerup', bgmGesture, true);
+    document.removeEventListener('keydown', bgmGesture, true);
+  }
+
+  function bgmGesture() {
+    bgmDisarm();
+    if (bgmWanted) { bgmPlay(); }
   }
 
   function bgmArm() {
     if (bgmArmed) { return; }
     bgmArmed = true;
-    var h = function () { bgmDisarm(); bgmTry(); };
-    var evs = ['pointerdown', 'touchstart', 'click', 'keydown'];
-    for (var i = 0; i < evs.length; i++) {
-      document.addEventListener(evs[i], h, true);
-      bgmArmHandlers.push([evs[i], h]);
+    document.addEventListener('touchend', bgmGesture, true);
+    document.addEventListener('click', bgmGesture, true);
+    document.addEventListener('pointerup', bgmGesture, true);
+    document.addEventListener('keydown', bgmGesture, true);
+  }
+
+  function bgmHint() {
+    if (bgmHinted) { return; }
+    bgmHinted = true;
+    toast('浏览器拦住了自动播放，点一下屏幕或右上角 ♪ 就能听');
+  }
+
+  function bgmPlay() {
+    if (!bgmEl || !bgmWanted) { return; }
+    try {
+      bgmEl.muted = false;
+      bgmEl.volume = 0.35;
+      var p = bgmEl.play();
+      if (p && typeof p.catch === 'function') {
+        p.catch(function () {
+          bgmBlocked = true; bgmArm(); bgmPaint(); bgmHint();
+        });
+      }
+    } catch (e) {
+      bgmBlocked = true; bgmArm(); bgmPaint(); bgmHint();
+      return;
     }
+    setTimeout(function () {
+      if (bgmWanted && bgmEl && bgmEl.paused) {
+        bgmBlocked = true; bgmArm(); bgmPaint(); bgmHint();
+      }
+    }, 700);
   }
 
   function bgmInit() {
     bgmEl = $('bgm');
     bgmBtn = $('btnBgm');
+    if (!bgmEl) { return; }
     try {
-      if (localStorage.getItem('iqoo_bgm') === 'off') { bgmWanted = false; }
-    } catch (e) { /* 读不到就按默认开 */ }
-    bgmPaint();
+      var saved = localStorage.getItem('iqoo_bgm');
+      if (saved === '0') { bgmWanted = false; }
+    } catch (e) { /* 忽略 */ }
+
+    var b64 = '';
+    try {
+      if (window.BGM_B64) { b64 = window.BGM_B64; }
+      else if (window.BGM_CHUNKS && window.BGM_CHUNKS.length) { b64 = window.BGM_CHUNKS.join(''); }
+    } catch (e) { b64 = ''; }
+    if (b64) {
+      try {
+        var blob = b64ToBlob(b64);
+        bgmUrl = URL.createObjectURL(blob);
+        bgmEl.src = bgmUrl;
+      } catch (e) {
+        bgmEl.src = 'bgm.mp3';
+      }
+    } else {
+      bgmEl.src = 'bgm.mp3';
+    }
+
+    bgmEl.addEventListener('playing', function () {
+      bgmBlocked = false;
+      bgmDisarm();
+      bgmPaint();
+    });
+    bgmEl.addEventListener('pause', function () {
+      if (bgmWanted && !document.hidden) { bgmPaint(); }
+    });
+    bgmEl.addEventListener('error', function () {
+      if (bgmEl.src && bgmEl.src.indexOf('bgm.mp3') < 0) {
+        try { bgmEl.src = 'bgm.mp3'; bgmPlay(); return; } catch (e) { /* ignore */ }
+      }
+      bgmBlocked = true; bgmPaint();
+    });
 
     if (bgmBtn) {
-      bgmBtn.onclick = function () {
-        bgmWanted = !bgmWanted;
-        try { localStorage.setItem('iqoo_bgm', bgmWanted ? 'on' : 'off'); } catch (e) {}
-        bgmPaint();
-        if (bgmWanted) { bgmTry(); } else if (bgmEl) { bgmEl.pause(); }
-      };
-    }
-
-    if (!bgmEl) { return; }
-    bgmEl.volume = 0.35;
-    bgmEl.addEventListener('canplay', function () { bgmTry(); });
-    bgmTry();
-
-    /* 切到后台先停，回来再续，别在后台一直响 */
-    document.addEventListener('visibilitychange', function () {
-      if (document.hidden) {
-        if (bgmEl && !bgmEl.paused) { bgmPausedByHide = true; bgmEl.pause(); }
-      } else if (bgmPausedByHide && bgmWanted) {
-        bgmPausedByHide = false;
-        bgmTry();
-      }
-    });
-  }
-
-  /* ---------------- 背景粒子流 ---------------- */
-  function initFx() {
-    var c = $('fx');
-    if (!c) { return; }
-    var ctx = c.getContext('2d');
-    var w = 0, h = 0, dpr = 1;
-    var pts = [];
-    var N = 46;
-    var raf = null;
-
-    function resize() {
-      dpr = window.devicePixelRatio || 1;
-      w = window.innerWidth;
-      h = window.innerHeight;
-      c.width = Math.round(w * dpr);
-      c.height = Math.round(h * dpr);
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    }
-
-    function seed() {
-      pts = [];
-      for (var i = 0; i < N; i++) {
-        pts.push({
-          x: Math.random() * w,
-          y: Math.random() * h,
-          vx: (Math.random() - 0.5) * 0.26,
-          vy: (Math.random() - 0.5) * 0.26,
-          r: 1 + Math.random() * 1.6
-        });
-      }
-    }
-
-    function step() {
-      ctx.clearRect(0, 0, w, h);
-      var i, j, a, b, dx, dy, d;
-      for (i = 0; i < pts.length; i++) {
-        a = pts[i];
-        a.x += a.vx; a.y += a.vy;
-        if (a.x < -20) { a.x = w + 20; }
-        if (a.x > w + 20) { a.x = -20; }
-        if (a.y < -20) { a.y = h + 20; }
-        if (a.y > h + 20) { a.y = -20; }
-      }
-      for (i = 0; i < pts.length; i++) {
-        a = pts[i];
-        for (j = i + 1; j < pts.length; j++) {
-          b = pts[j];
-          dx = a.x - b.x; dy = a.y - b.y;
-          d = dx * dx + dy * dy;
-          if (d < 12100) {
-            ctx.strokeStyle = 'rgba(43,127,255,' + (0.14 * (1 - d / 12100)).toFixed(3) + ')';
-            ctx.lineWidth = 1;
-            ctx.beginPath();
-            ctx.moveTo(a.x, a.y);
-            ctx.lineTo(b.x, b.y);
-            ctx.stroke();
-          }
+      bgmBtn.addEventListener('click', function (e) {
+        e.stopPropagation();
+        if (bgmBlocked && bgmWanted) {
+          bgmPlay();
+          return;
         }
-      }
-      for (i = 0; i < pts.length; i++) {
-        a = pts[i];
-        var g = ctx.createRadialGradient(a.x, a.y, 0, a.x, a.y, a.r * 3.4);
-        g.addColorStop(0, 'rgba(43,127,255,.65)');
-        g.addColorStop(1, 'rgba(0,200,255,0)');
-        ctx.fillStyle = g;
-        ctx.beginPath();
-        ctx.arc(a.x, a.y, a.r * 3.4, 0, Math.PI * 2);
-        ctx.fill();
-      }
-      raf = requestAnimationFrame(step);
+        bgmWanted = !bgmWanted;
+        try { localStorage.setItem('iqoo_bgm', bgmWanted ? '1' : '0'); } catch (e2) {}
+        if (bgmWanted) { bgmPlay(); }
+        else { try { bgmEl.pause(); } catch (e3) {} }
+        bgmPaint();
+      });
     }
 
-    var reduce = false;
-    try {
-      reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    } catch (e) { reduce = false; }
-    if (reduce) { c.style.display = 'none'; return; }
-
-    resize();
-    seed();
-    step();
-
-    window.addEventListener('resize', function () { resize(); seed(); });
+    bgmPaint();
+    setTimeout(bgmPlay, 160);
 
     document.addEventListener('visibilitychange', function () {
       if (document.hidden) {
-        if (raf) { cancelAnimationFrame(raf); raf = null; }
-      } else if (!raf) {
-        step();
+        try { bgmEl.pause(); } catch (e) {}
+      } else if (bgmWanted) {
+        bgmPlay();
       }
     });
   }
 
   /* ---------------- 启动 ---------------- */
   function start() {
-    link(2);
-    bind();
-    bgmInit();
-    initFx();
-    refresh(true, true).catch(function () {});
-    loadTp();
-
-    timer = setInterval(function () {
-      if (document.hidden || pollBusy) { return; }
-      pollBusy = true;
-      refresh(true).catch(function () {}).then(function () { pollBusy = false; });
-    }, 500);
-
-    window.addEventListener('resize', function () { drawPwChart(); });
-
-    document.addEventListener('visibilitychange', function () {
-      if (!document.hidden) { refresh(true).catch(function () {}); }
+    document.querySelectorAll('.tile').forEach(function (b) {
+      b.addEventListener('click', function () { openPanel(b.getAttribute('data-panel')); });
     });
+    var qr = $('quickRelease');
+    if (qr) { qr.addEventListener('click', doRelease); }
+
+    var stack = $('sheetStack');
+    if (stack) {
+      stack.addEventListener('click', function (e) {
+        var b = e.target.closest('[data-sheet-act]');
+        if (!b) { return; }
+        if (b.getAttribute('data-sheet-act') === 'back') { closeTop(); }
+        else { closeAll(); }
+      });
+    }
+
+    bgmInit();
+    refresh(true).catch(function () {});
+    loadTp(true).catch(function () {});
+    statusTimer = setInterval(function () { refresh(true).catch(function () {}); }, 500);
+    window.addEventListener('resize', function () { drawPwChart(); });
   }
 
   if (document.readyState === 'loading') {

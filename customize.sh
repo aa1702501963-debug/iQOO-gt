@@ -1,9 +1,9 @@
 #!/system/bin/sh
 # ============================================================
-#  iQOO GT  —— 充电控制与温控策略引擎（整合版）
+#  Vivo iQOO充电管理、温度伪装  —— 充电控制与温控策略引擎（整合版）
 #  作者：雪花
 #  ------------------------------------------------------------
-#  本文件含 GPLv3 上游代码：Copyright (c) 2026 [Mr.Xie/@藍莓]
+#  本文件含 GPLv3 上游代码：Copyright (c) 2026 雪花
 #  许可见 README 与 COPYING；本项目完全免费，花钱买到的都是被骗了。
 # ============================================================
 # 安装时执行（KernelSU / Magisk 用 sh 调用，不依赖可执行位）
@@ -39,7 +39,7 @@ LEGACY_CONF=/data/adb/charging_control.conf
 export MODDIR="$MODPATH" CONF STATE
 
 ui_print "======================================"
-ui_print "   iQOO GT  v$(grep '^version=' "$MODPATH/module.prop" 2>/dev/null | cut -d= -f2 | sed "s/^v//")"
+ui_print "   Vivo iQOO充电管理、温度伪装  v$(grep '^version=' "$MODPATH/module.prop" 2>/dev/null | cut -d= -f2 | sed "s/^v//")"
 ui_print "   作者：雪花"
 ui_print "======================================"
 
@@ -114,6 +114,19 @@ if command -v apply_profile >/dev/null 2>&1; then
 else
     ui_print "- 未加载配置档，使用内置默认值"
 fi
+
+# ---- v1.2.0 低温档默认值迁移：只改仍是旧默认值的项 ----
+_mig=0
+if [ -f "$CONF" ]; then
+    for pair in LOW_PWR_W:20:35 LOW_PWR_W_OFF:40:45 LOW_T_UP:360:400 LOW_T_DOWN:340:370 \
+                LOW_T_UP_OFF:360:400 LOW_T_DOWN_OFF:340:370; do
+        _k=${pair%%:*}; _rest=${pair#*:}; _old=${_rest%%:*}; _new=${_rest##*:}
+        if grep -q "^${_k}=${_old}$" "$CONF" 2>/dev/null; then
+            sed -i "s/^${_k}=${_old}$/${_k}=${_new}/" "$CONF" 2>/dev/null && _mig=1
+        fi
+    done
+fi
+[ "$_mig" = "1" ] && ui_print "- 低温慢充旧默认值已升级：35W / 40℃ 停充 / 37℃ 恢复（你手动改过的值不会被覆盖）"
 
 # ============================================================
 #  ④ 探测本机实际节点（决定功能可用性，仅记录不阻断）
@@ -198,8 +211,8 @@ esac
 ui_print ""
 ui_print "- 默认档位：原厂（不干预任何节点）"
 ui_print "- 增强层：全部关闭（温度伪装/风扇/温控服务需手动开启）"
-ui_print "- 用法：管理器 -> 模块 -> iQOO GT -> 打开「网页端」"
+ui_print "- 用法：管理器 -> 模块 -> Vivo iQOO充电管理、温度伪装 -> 打开「网页端」"
 ui_print "- 终端： sh $MODPATH/ctl.sh status"
 ui_print ""
 ui_print "- 免责：修改充电行为有风险，温度保护失效可能导致电池损坏。"
-ui_print "        作者雪花不对任何硬件损坏承担责任。"
+ui_print "        作者 雪花 不对任何硬件损坏承担责任。"

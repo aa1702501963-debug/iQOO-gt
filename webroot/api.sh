@@ -1,8 +1,8 @@
 #!/system/bin/sh
 # =============================================================
-# iQOO GT WebUI API 后端
+# Vivo iQOO充电管理、温度伪装 WebUI API 后端
 # 作者：雪花
-# 含 GPLv3 上游代码：Copyright (c) 2026 [Mr.Xie/@藍莓]（许可见 COPYING）
+# 含 GPLv3 上游代码：Copyright (c) 2026 雪花（许可见 COPYING）
 # 说明：KernelSU / APatch / Magisk WebUI 统一入口。
 #       仅做参数白名单校验 + 转发 ctl.sh，不做任何写节点动作。
 #       任何异常都返回 JSON，绝不输出裸文本，避免前端解析崩溃。

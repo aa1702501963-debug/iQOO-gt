@@ -1,12 +1,12 @@
 #!/system/bin/sh
 # ============================================================
-#  charging_control
-#  Copyright (c) 2026 [Mr.Xie/@藍莓]
+#  Vivo iQOO充电管理、温度伪装
+#  Copyright (c) 2026 雪花
 #  License: GPLv3 + 禁止商业售卖/禁止加密闭源
 #  本项目完全免费，如果你花钱购买了此模块，说明你被骗了！
 # ============================================================
 # ============================================================
-#  charging_control 控制入口
+#  Vivo iQOO充电管理、温度伪装 控制入口
 #  ctl.sh status                 → 单行 JSON（网页端轮询用）
 #  ctl.sh mode 1|2|3|4           → 切换档位
 #  ctl.sh conf KEY=VALUE [...]   → 改参数（自控档等）
@@ -32,7 +32,7 @@ ensure_conf
 
 mode_name() {
     case "$1" in
-        1) echo "低温" ;;
+        1) echo "低温慢充" ;;
         2) echo "极致" ;;
         3) echo "自控" ;;
         4) echo "原厂" ;;
@@ -203,7 +203,7 @@ case "$1" in
         [ "$REMAIN" -lt 0 ] && REMAIN=0
         # 基础值（亮屏那套）
         case "$MODE" in
-            1) TU=${C_LOW_T_UP:-360};  TD=${C_LOW_T_DOWN:-340}; PCAP=${C_LOW_PWR_W:-20}; FM=0 ;;
+            1) TU=${C_LOW_T_UP:-400};  TD=${C_LOW_T_DOWN:-370}; PCAP=${C_LOW_PWR_W:-35}; FM=0 ;;
             2) TU=${C_EXT_T_UP:-450};  TD=${C_EXT_T_DOWN:-420}; PCAP=0; FM=1 ;;
             3) TU=${C_CUS_T_UP:-400};  TD=${C_CUS_T_DOWN:-380}; PCAP=${C_CUS_PWR_W:-45}; FM=${C_CUS_FORCE_MAX:-1} ;;
             *) TU=0; TD=0; PCAP=0; FM=0 ;;
@@ -211,8 +211,8 @@ case "$1" in
         # 当前档位的“亮屏/熄屏”两套值（网页表单回填用）
         P_ON=$PCAP; P_OFF=$PCAP; TU_ON=$TU; TU_OFF=$TU; TD_ON=$TD; TD_OFF=$TD
         case "$MODE" in
-            1) P_OFF=${C_LOW_PWR_OFF:-40}
-               TU_OFF=${C_LOW_T_UP_OFF:-360}; TD_OFF=${C_LOW_T_DOWN_OFF:-340} ;;
+            1) P_OFF=${C_LOW_PWR_OFF:-45}
+               TU_OFF=${C_LOW_T_UP_OFF:-400}; TD_OFF=${C_LOW_T_DOWN_OFF:-370} ;;
             2) TU_ON=${C_EXT_T_UP_ON:-420}; TD_ON=${C_EXT_T_DOWN_ON:-400}
                P_ON=0; P_OFF=0 ;;
             3) P_OFF=${C_CUS_PWR_OFF:-50}
@@ -284,7 +284,7 @@ case "$1" in
             "${C_CUS_T_UP:-400}" "${C_CUS_T_DOWN:-380}" "${C_CUS_PWR_W:-45}" "${C_CUS_FORCE_MAX:-1}" \
             "$HARD" "$PMASK" "$PLIVE" "$PONLINE" "$STALE" "${ST:-Unknown}" \
             "$SCR" "$EFF_TU" "$EFF_TD" "$EFF_P" \
-            "${C_LOW_PWR_OFF:-40}" "${C_EXT_T_UP_ON:-420}" "${C_EXT_T_DOWN_ON:-400}" \
+            "${C_LOW_PWR_OFF:-45}" "${C_EXT_T_UP_ON:-420}" "${C_EXT_T_DOWN_ON:-400}" \
             "${C_BOOST_SOC:-0}" "${C_MAX_FCC:-17600}" \
             "$SCHED" "$REMAIN" "$SOFF" "$SON" "${C_RAMP:-500}" \
             "$FAIR" "$P_ON" "$P_OFF" "$TU_ON" "$TU_OFF" "$TD_ON" "$TD_OFF" \
@@ -528,7 +528,7 @@ case "$1" in
         ;;
     *)
         cat <<EOF
-charging_control 控制台
+Vivo iQOO充电管理、温度伪装 控制台
   ctl.sh status                单行 JSON 状态
   ctl.sh mode 1|2|3|4          1=低温 2=极致 3=自控 4=原厂
   ctl.sh conf KEY=VALUE ...    例: ctl.sh conf CUS_PWR_W=50 CUS_T_UP=410

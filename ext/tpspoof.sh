@@ -1,15 +1,21 @@
 #!/system/bin/sh
 # ============================================================
-#  iQOO GT —— 分区温度伪装引擎
+#  Vivo iQOO充电管理、温度伪装 —— 分区温度伪装引擎（读取层伪装版）
 #  作者：雪花
 # ------------------------------------------------------------
-#  能伪装哪些部位：电池 / 处理器 / 显卡 / 运行内存 / 摄像头
-#  每一条都做「写入后回读校验」：回读等于写入值才算生效，
-#  只读节点会明确标记为「内核不让改」，绝不谎报成功。
+#  老做法是直接往 /sys 里写温度，但多数内核把这些节点设成只读，
+#  于是出现「1/4 个节点可写」——看起来开了，系统读到的还是真温度。
+#
+#  新做法：先造一个内容可控的小文件，再用 bind mount 把它盖在
+#  真实温度节点上。之后所有进程（系统、游戏、温控 HAL、监控软件）
+#  打开这个路径，读到的都是我们写的值，不需要节点本身可写。
+#  如果内核连 bind mount 都不允许，才回退到原来的「直接写节点」。
 #
 #  配置：/data/adb/iqoo_gt.tpspoof.conf
 #  状态：/data/adb/iqoo_gt.tpspoof.st
-#  原值：/data/adb/iqoo_gt.tpspoof.orig（关闭时按原值还原）
+#  原值：/data/adb/iqoo_gt.tpspoof.orig
+#  节点：ext/run/nodes（zone|path|label）
+#  挂载：ext/run/mounted（path|src）
 #  pid ：ext/run/tpspoof.pid
 # ============================================================
 EXT=$(cd "${0%/*}" 2>/dev/null && pwd)
@@ -22,10 +28,16 @@ mkdir -p "$RUN" 2>/dev/null
 CONF=${TP_CONF:-/data/adb/iqoo_gt.tpspoof.conf}
 ST=${TP_ST:-/data/adb/iqoo_gt.tpspoof.st}
 ORIG=${TP_ORIG:-/data/adb/iqoo_gt.tpspoof.orig}
-NODEF=${TP_NODES:-/data/adb/iqoo_gt.tpspoof.nodes}   # 已被伪造的节点清单：守护据此绕开假温度
+NODEF=${TP_NODES:-/data/adb/iqoo_gt.tpspoof.nodes}
 PIDF=$RUN/tpspoof.pid
 LOG=/data/adb/iqoo_gt.log
-MODSTATE=/data/adb/iqoo_gt.state
+MODSTATE=${TP_STATE:-/data/adb/iqoo_gt.state}
+
+NODES=$RUN/nodes
+MOUNTED=$RUN/mounted
+REALC=$RUN/real
+TPFS=${TP_FS:-/data/adb/iqoo_gt.tpfs}
+SYS=${TP_SYS:-/sys}
 
 ZONES="batt cpu gpu ddr cam"
 
@@ -73,50 +85,54 @@ cfg_set() {   # $1=键 $2=值
 }
 
 # ---------------- 节点发现 ----------------
-BATT_NODES=""; CPU_NODES=""; GPU_NODES=""; DDR_NODES=""; CAM_NODES=""
+canon() { readlink -f "$1" 2>/dev/null || echo "$1"; }
 
 discover_nodes() {
-    BATT_NODES=""
-    if [ -d /sys/class/cms_class ]; then
-        for _n in fixed_temp primary_board_temp main_batt_temp bat_btb_temp; do
-            [ -e "/sys/class/cms_class/$_n" ] && BATT_NODES="$BATT_NODES /sys/class/cms_class/$_n"
-        done
-    fi
-    [ -e /sys/class/power_supply/battery/temp ] && BATT_NODES="$BATT_NODES /sys/class/power_supply/battery/temp"
+    _tmp=$NODES.tmp
+    : > "$_tmp" 2>/dev/null
+    _add() {   # $1=zone $2=路径 $3=说明
+        [ -e "$2" ] || return 0
+        _p=$(canon "$2")
+        [ -r "$_p" ] || return 0
+        grep -qF "|$_p|" "$_tmp" 2>/dev/null && return 0
+        echo "$1|$_p|$3" >> "$_tmp" 2>/dev/null
+    }
+    # 电池：vivo 私有 cms 节点 + 标准 power_supply + 名字像电池的热区
+    for _dn in fixed_temp primary_board_temp main_batt_temp bat_btb_temp; do
+        _add batt "$SYS/class/cms_class/$_dn" "cms:$_dn"
+    done
+    for _b in battery bms batt; do
+        _add batt "$SYS/class/power_supply/$_b/temp" "power_supply:$_b"
+    done
 
-    CPU_NODES=""; GPU_NODES=""; DDR_NODES=""; CAM_NODES=""
-    for _z in /sys/class/thermal/thermal_zone*; do
+    for _z in $SYS/class/thermal/thermal_zone*; do
         [ -e "$_z/temp" ] || continue
         _ty=$(cat "$_z/type" 2>/dev/null | tr 'A-Z' 'a-z')
         case "$_ty" in
-            *gpu*|*kgsl*|*mali*)      GPU_NODES="$GPU_NODES $_z/temp" ;;
-            *ddr*|*dram*)             DDR_NODES="$DDR_NODES $_z/temp" ;;
-            *cam*|*camera*)           CAM_NODES="$CAM_NODES $_z/temp" ;;
+            *batt*|*btb*|*battery*|*chg*|*charger*) _add batt "$_z/temp" "tz:$_ty" ;;
+            *gpu*|*kgsl*|*mali*)                    _add gpu  "$_z/temp" "tz:$_ty" ;;
+            *ddr*|*dram*)                           _add ddr  "$_z/temp" "tz:$_ty" ;;
+            *cam*|*camera*)                         _add cam  "$_z/temp" "tz:$_ty" ;;
             *cpu*|*cluster*|*core*|*soc*|*tsens*|*apc*|*little*|*big*|*gold*|*silver*)
-                                      CPU_NODES="$CPU_NODES $_z/temp" ;;
+                                                    _add cpu  "$_z/temp" "tz:$_ty" ;;
         esac
     done
+    mv -f "$_tmp" "$NODES" 2>/dev/null || : > "$NODES"
 }
 
-zone_nodes() {   # $1=zone 键
-    case "$1" in
-        batt) echo "$BATT_NODES" ;;
-        cpu)  echo "$CPU_NODES" ;;
-        gpu)  echo "$GPU_NODES" ;;
-        ddr)  echo "$DDR_NODES" ;;
-        cam)  echo "$CAM_NODES" ;;
-        *)    echo "" ;;
-    esac
+nodes_for() {   # $1=zone，输出路径
+    awk -F'|' -v z="$1" '$1==z {print $2}' "$NODES" 2>/dev/null
 }
 
-# ---------------- 单位自适应 ----------------
-# 节点原值可能用 ℃(36) / 0.1℃(365) / 0.01℃(3650) / 毫℃(36500)，按原值量级换算
+first_node() {
+    nodes_for "$1" | head -n1
+}
+
+# ---------------- 单位换算 ----------------
 calc_val() {   # $1=原值 $2=目标℃
     _cur=$1; _t=$2
     case "$_cur" in
         *.*)
-            # 原来是 38.5 就写 38.5，原来是 38.50 就写 38.50：
-            # 有的内核节点按字符串比对格式，位数不对会回读不一致
             _dec=${_cur#*.}
             _d=${#_dec}
             [ "$_d" -ge 1 ] || _d=1
@@ -134,65 +150,237 @@ calc_val() {   # $1=原值 $2=目标℃
     fi
 }
 
-save_orig() {   # $1=路径 $2=原值
-    [ -f "$ORIG" ] || : > "$ORIG" 2>/dev/null
-    grep -q "^$1=" "$ORIG" 2>/dev/null && return 0
-    echo "$1=$2" >> "$ORIG" 2>/dev/null
+to_dc() {   # 原始读数 → 0.1℃
+    _v=$1
+    case "$_v" in
+        *.*) awk -v v="$_v" 'BEGIN{printf "%d", v*10}' 2>/dev/null; return ;;
+    esac
+    case "$_v" in ''|*[!0-9]*) echo ""; return ;; esac
+    if [ "$_v" -ge 10000 ]; then echo $(( _v / 100 ))
+    elif [ "$_v" -ge 1000 ]; then echo $(( _v / 10 ))
+    elif [ "$_v" -ge 100 ]; then echo "$_v"
+    else echo $(( _v * 10 ))
+    fi
 }
 
-# 写一个节点：0=成功/已一致  1=不可写  2=写入后回读不一致
+# ---------------- 原值 / 挂载记录 ----------------
+orig_val() {
+    awk -F'|' -v p="$1" '$1==p {print $2; exit}' "$ORIG" 2>/dev/null
+}
+orig_method() {
+    awk -F'|' -v p="$1" '$1==p {print $3; exit}' "$ORIG" 2>/dev/null
+}
+orig_has() {
+    awk -F'|' -v p="$1" '$1==p {f=1} END{exit !f}' "$ORIG" 2>/dev/null
+}
+save_orig() {   # $1=path $2=value $3=method
+    orig_has "$1" && return 0
+    echo "$1|$2|$3" >> "$ORIG" 2>/dev/null
+}
+orig_del() {
+    [ -f "$ORIG" ] || return 0
+    awk -F'|' -v p="$1" '$1!=p' "$ORIG" > "$ORIG.tmp" 2>/dev/null && mv -f "$ORIG.tmp" "$ORIG" 2>/dev/null
+}
+
+mounted_src() {
+    awk -F'|' -v p="$1" '$1==p {print $2; exit}' "$MOUNTED" 2>/dev/null
+}
+is_mounted() {
+    grep -qF " $1 " /proc/mounts 2>/dev/null
+}
+mark_mounted() {
+    is_mounted "$1" && return 0
+    grep -qF "$1|" "$MOUNTED" 2>/dev/null && return 0
+    echo "$1|$2" >> "$MOUNTED" 2>/dev/null
+}
+unmark_mounted() {
+    [ -f "$MOUNTED" ] || return 0
+    awk -F'|' -v p="$1" '$1!=p' "$MOUNTED" > "$MOUNTED.tmp" 2>/dev/null && mv -f "$MOUNTED.tmp" "$MOUNTED" 2>/dev/null
+}
+
+umount_node() {
+    _p=$1
+    _i=0
+    while is_mounted "$_p" && [ "$_i" -lt 3 ]; do
+        umount "$_p" 2>/dev/null || umount -l "$_p" 2>/dev/null
+        _i=$(( _i + 1 ))
+    done
+    unmark_mounted "$_p"
+}
+
+# ---------------- 伪装源文件 ----------------
+ensure_fs() {
+    [ -d "$TPFS" ] || mkdir -p "$TPFS" 2>/dev/null
+    is_mounted "$TPFS" && return 0
+    mount -t tmpfs -o size=256k,mode=0755,context=u:object_r:sysfs:s0 tmpfs "$TPFS" 2>/dev/null || \
+    mount -t tmpfs -o size=256k,mode=0755 tmpfs "$TPFS" 2>/dev/null || true
+}
+
+src_for() {
+    echo "$TPFS/$(echo "$1" | tr '/' '_')"
+}
+
+write_src() {   # $1=文件 $2=内容
+    chmod 644 "$1" 2>/dev/null
+    printf '%s\n' "$2" > "$1" 2>/dev/null || return 1
+    chmod 444 "$1" 2>/dev/null
+    chcon u:object_r:sysfs:s0 "$1" 2>/dev/null
+    return 0
+}
+
+mount_one() {   # $1=src $2=target
+    mount --bind "$1" "$2" 2>/dev/null || mount -o bind "$1" "$2" 2>/dev/null
+}
+
+# ---------------- 单节点伪装 ----------------
+# 返回：0=成功  1=只读/失败  2=挂上但回读不一致
 put_node() {   # $1=路径 $2=目标℃
     _p=$1; _t=$2
     _cur=$(cat "$_p" 2>/dev/null)
     [ -n "$_cur" ] || return 1
-    _want=$(calc_val "$_cur" "$_t") || return 1
-    [ "$_cur" = "$_want" ] && return 0
-    [ -w "$_p" ] || return 1
-    save_orig "$_p" "$_cur"
-    printf '%s\n' "$_want" > "$_p" 2>/dev/null
-    _back=$(cat "$_p" 2>/dev/null)
-    [ "$_back" = "$_want" ] && return 0
-    return 2
+    _base=$_cur
+    if orig_has "$_p"; then
+        _o=$(orig_val "$_p")
+        [ -n "$_o" ] && _base=$_o
+    fi
+    _want=$(calc_val "$_base" "$_t") || return 1
+
+    # 已经走「直接写节点」这条路：不要再重新挂载/重记原值，否则原值会被
+    # 第二次读到的伪装值覆盖，关闭时还原不回去。
+    if [ "$(orig_method "$_p")" = "write" ]; then
+        printf '%s\n' "$_want" > "$_p" 2>/dev/null
+        _back=$(cat "$_p" 2>/dev/null)
+        [ "$_back" = "$_want" ] && return 0
+        return 2
+    fi
+
+    if is_mounted "$_p"; then
+        _src=$(mounted_src "$_p")
+        [ -n "$_src" ] || _src=$(src_for "$_p")
+        write_src "$_src" "$_want" || return 2
+        _back=$(cat "$_p" 2>/dev/null)
+        [ "$_back" = "$_want" ] && return 0
+        umount_node "$_p"
+        return 2
+    fi
+
+    save_orig "$_p" "$_cur" bind
+    ensure_fs
+    _src=$(src_for "$_p")
+    write_src "$_src" "$_want" || return 2
+    if mount_one "$_src" "$_p"; then
+        mark_mounted "$_p" "$_src"
+        _back=$(cat "$_p" 2>/dev/null)
+        if [ "$_back" = "$_want" ]; then
+            return 0
+        fi
+        umount_node "$_p"
+        return 2
+    fi
+
+    # bind 不行 → 回退直接写节点（少数内核允许）
+    if [ -w "$_p" ]; then
+        orig_del "$_p"
+        save_orig "$_p" "$_cur" write
+        printf '%s\n' "$_want" > "$_p" 2>/dev/null
+        _back=$(cat "$_p" 2>/dev/null)
+        [ "$_back" = "$_want" ] && return 0
+    fi
+    return 1
+}
+
+restore_node() {   # $1=路径
+    _p=$1
+    _m=""
+    orig_has "$_p" && _m=$(orig_method "$_p")
+    if is_mounted "$_p"; then
+        umount_node "$_p"
+    fi
+    if [ "$_m" = "write" ]; then
+        _o=$(orig_val "$_p")
+        [ -n "$_o" ] && [ -w "$_p" ] && printf '%s\n' "$_o" > "$_p" 2>/dev/null
+    fi
+    orig_del "$_p"
 }
 
 # ---------------- 应用一轮 ----------------
 apply_all() {
     _stfile="$ST.tmp"
     _ndfile="$NODEF.tmp"
+    _rcal="$REALC.tmp"
     : > "$_stfile" 2>/dev/null
     : > "$_ndfile" 2>/dev/null
+    : > "$_rcal" 2>/dev/null
     _batt_ok=0
+
     for _z in $ZONES; do
         _u=$(echo "$_z" | tr 'a-z' 'A-Z')
         _on=$(cfg_get "${_u}_ON" 0)
         _tt=$(cfg_get "${_u}_T" 40)
         [ "$_tt" -ge 25 ] || _tt=25
         [ "$_tt" -le 65 ] || _tt=65
-        _total=0; _ok=0; _ro=0
+        _total=0; _ok=0; _method=""
+        _fn0=$(first_node "$_z")
+        _dc0=""
+        if [ -n "$_fn0" ]; then
+            _dc0=$(to_dc "$(cat "$_fn0" 2>/dev/null)")
+        fi
+
         if [ "$_on" = "1" ]; then
-            for _p in $(zone_nodes "$_z"); do
+            _has_mount=0
+            while IFS= read -r _p; do
+                [ -n "$_p" ] || continue
                 [ -e "$_p" ] || continue
                 _total=$(( _total + 1 ))
                 put_node "$_p" "$_tt"
-                case $? in
-                    0) _ok=$(( _ok + 1 )); echo "$_p" >> "$_ndfile" 2>/dev/null ;;
-                    1) _ro=$(( _ro + 1 )) ;;
-                esac
-            done
+                _rc=$?
+                if [ "$_rc" = "0" ]; then
+                    _ok=$(( _ok + 1 ))
+                    echo "$_p" >> "$_ndfile" 2>/dev/null
+                    if is_mounted "$_p"; then
+                        _has_mount=1
+                        case "$_method" in ""|write) _method=bind ;; esac
+                    else
+                        case "$_method" in "") _method=write ;; esac
+                    fi
+                fi
+            done <<EOF
+$(nodes_for "$_z")
+EOF
+            _old=$(awk -F'|' -v z="$_z" '$1==z {print $2; exit}' "$REALC" 2>/dev/null)
+            if [ -n "$_old" ] && { [ "$_has_mount" = "1" ] || [ "$_method" = "write" ]; }; then
+                _before=$_old
+            else
+                _before=$_dc0
+            fi
         else
-            for _p in $(zone_nodes "$_z"); do
+            while IFS= read -r _p; do
+                [ -n "$_p" ] || continue
                 [ -e "$_p" ] && _total=$(( _total + 1 ))
-            done
+                restore_node "$_p"
+            done <<EOF
+$(nodes_for "$_z")
+EOF
+            _before=$_dc0
+            _s=none
         fi
+
         if [ "$_on" != "1" ]; then _s=none
         elif [ "$_total" = "0" ]; then _s=none
         elif [ "$_ok" = "$_total" ]; then _s=ok
         elif [ "$_ok" -gt 0 ]; then _s=part
         else _s=ro
         fi
-        echo "$_u=$_on|$_tt|$_s|$_ok|$_total" >> "$_stfile" 2>/dev/null
         [ "$_z" = "batt" ] && [ "$_ok" -gt 0 ] && _batt_ok=1
+
+        _cur=""
+        _fn=$(first_node "$_z")
+        [ -n "$_fn" ] && _cur=$(to_dc "$(cat "$_fn" 2>/dev/null)")
+        echo "$_z|${_before:-0}" >> "$_rcal" 2>/dev/null
+        echo "$_u=$_on|$_tt|$_s|$_ok|$_total|${_method:-none}|${_cur:-0}|${_before:-0}" >> "$_stfile" 2>/dev/null
     done
+
+    mv -f "$_rcal" "$REALC" 2>/dev/null
     mv -f "$_stfile" "$ST" 2>/dev/null
     mv -f "$_ndfile" "$NODEF" 2>/dev/null
     set_active "$_batt_ok"
@@ -200,8 +388,6 @@ apply_all() {
 
 set_active() {
     _v=$1
-    # 状态文件不在也要建出来：否则守护读不到 EXT_TPOFF_ACTIVE，
-    # 电池路伪装开着时它仍拿被伪装的温度做判断（假保护）
     [ -f "$MODSTATE" ] || : > "$MODSTATE" 2>/dev/null
     [ -f "$MODSTATE" ] || return 0
     if grep -q '^EXT_TPOFF_ACTIVE=' "$MODSTATE" 2>/dev/null; then
@@ -213,15 +399,28 @@ set_active() {
 
 # ---------------- 还原 ----------------
 restore_all() {
-    rm -f "$NODEF" 2>/dev/null
-    [ -f "$ORIG" ] || return 0
-    while IFS='=' read -r _p _v; do
-        case "$_p" in /sys/*) ;; *) continue ;; esac
-        case "$_p" in *[!A-Za-z0-9_/.-]*) continue ;; esac
-        [ -w "$_p" ] || continue
-        printf '%s\n' "$_v" > "$_p" 2>/dev/null
-    done < "$ORIG"
-    rm -f "$ORIG" 2>/dev/null
+    if [ -f "$MOUNTED" ]; then
+        while IFS='|' read -r _p _s; do
+            [ -n "$_p" ] || continue
+            umount_node "$_p"
+        done < "$MOUNTED"
+    fi
+    rm -f "$MOUNTED" "$NODEF" "$ST" "$REALC" 2>/dev/null
+    if [ -f "$ORIG" ]; then
+        while IFS='|' read -r _p _v _m; do
+            case "$_p" in "$SYS"/*) ;; *) continue ;; esac
+            case "$_p" in *[!A-Za-z0-9_/.-]*) continue ;; esac
+            if [ "$_m" = "write" ] && [ -w "$_p" ]; then
+                printf '%s\n' "$_v" > "$_p" 2>/dev/null
+            fi
+        done < "$ORIG"
+        rm -f "$ORIG" 2>/dev/null
+    fi
+    if is_mounted "$TPFS"; then
+        umount "$TPFS" 2>/dev/null || umount -l "$TPFS" 2>/dev/null
+    fi
+    rm -rf "$TPFS" 2>/dev/null
+    set_active 0
 }
 
 # ---------------- 运行控制 ----------------
@@ -239,12 +438,31 @@ any_on() {
 }
 
 do_start() {
-    if pid_alive; then return 0; fi
+    pid_alive && return 0
+    restore_all >/dev/null 2>&1
     discover_nodes
-    apply_all
-    setsid sh "$SELF" _loop >/dev/null 2>&1 &
+    rm -f "$ST" "$NODEF" "$REALC" "$MOUNTED" 2>/dev/null
+    # 尽量在 init 的 mount namespace 里挂载：WebUI 的 su 有时在私有命名空间，
+    # 只挂给自己看没用；nsenter 不存在就退回当前命名空间。
+    if command -v nsenter >/dev/null 2>&1 && nsenter -t 1 -m sh "$SELF" _apply >/dev/null 2>&1; then
+        nsenter -t 1 -m setsid sh "$SELF" _loop >/dev/null 2>&1 &
+    else
+        apply_all
+        setsid sh "$SELF" _loop >/dev/null 2>&1 &
+    fi
     sleep 1
-    pid_alive && log "温度伪装已启动" || log "温度伪装启动失败"
+    # nsenter 的守护进程没起来（部分内核 SELinux 会拦）⇒ 退回当前命名空间再试一次
+    if ! pid_alive; then
+        apply_all
+        setsid sh "$SELF" _loop >/dev/null 2>&1 &
+        sleep 1
+    fi
+    if pid_alive; then
+        _n=$(wc -l < "$NODEF" 2>/dev/null)
+        log "温度伪装已启动，已接管 ${_n:-0} 个温度节点"
+    else
+        log "温度伪装启动失败"
+    fi
 }
 
 do_stop() {
@@ -256,20 +474,22 @@ do_stop() {
     fi
     rm -f "$PIDF" 2>/dev/null
     restore_all
-    rm -f "$ST" 2>/dev/null
+    # 关闭后也重新统计一遍：面板仍要能看到每一路的真实温度
+    apply_all >/dev/null 2>&1
     set_active 0
     log "温度伪装已关闭，温度已还原"
 }
 
 _loop() {
     echo $$ > "$PIDF" 2>/dev/null
-    trap 'restore_all; rm -f "$ST" "$PIDF"; set_active 0; log "温度伪装已停止"; exit 0' TERM INT HUP
-    _n=0
+    trap 'restore_all; rm -f "$PIDF"; set_active 0; log "温度伪装已停止"; exit 0' TERM INT HUP
+    _lc=0
     while :; do
-        _n=$(( _n + 1 ))
-        [ $(( _n % 60 )) -eq 1 ] && discover_nodes
+        _lc=$(( _lc + 1 ))
+        [ $(( _lc % 60 )) -eq 1 ] && discover_nodes
+        # 每 0.5 秒核对/补挂一次，和界面的刷新节奏一致
         apply_all
-        sleep 1
+        sleep 0.5
     done
 }
 
@@ -283,27 +503,36 @@ out_status() {
         _on=$(cfg_get "${_u}_ON" 0)
         _tt=$(cfg_get "${_u}_T" 40)
         _line=$(grep "^$_u=" "$ST" 2>/dev/null | head -n1)
-        _s=none; _ok=0; _total=0
+        _s=none; _ok=0; _total=0; _m=none; _cur=0; _before=0
         if [ -n "$_line" ]; then
             _rest=${_line#*=}
             _oifs=$IFS; IFS='|'; set -f
             set -- $_rest
             IFS=$_oifs; set +f
             _s=${3:-none}; _ok=${4:-0}; _total=${5:-0}
+            _m=${6:-none}; _cur=${7:-0}; _before=${8:-0}
+        else
+            _total=$(nodes_for "$_z" | wc -l | tr -d ' ')
+            _fn=$(first_node "$_z")
+            if [ -n "$_fn" ]; then
+                _cur=$(to_dc "$(cat "$_fn" 2>/dev/null)")
+                _before=$_cur
+            fi
         fi
         case "$_s" in ok|part|ro|none) ;; *) _s=none ;; esac
+        case "$_m" in bind|write|ro|none) ;; *) _m=none ;; esac
         case "$_ok" in ''|*[!0-9]*) _ok=0 ;; esac
         case "$_total" in ''|*[!0-9]*) _total=0 ;; esac
+        case "$_cur" in ''|*[!0-9]*) _cur=0 ;; esac
+        case "$_before" in ''|*[!0-9]*) _before=0 ;; esac
         [ -n "$_body" ] && _body="$_body,"
-        _body="$_body{\"k\":\"$_z\",\"on\":$_on,\"t\":$_tt,\"st\":\"$_s\",\"ok\":$_ok,\"total\":$_total}"
+        _body="$_body{\"k\":\"$_z\",\"on\":$_on,\"t\":$_tt,\"st\":\"$_s\",\"ok\":$_ok,\"total\":$_total,\"m\":\"$_m\",\"cur\":$_cur,\"before\":$_before}"
     done
     printf '{"ok":1,"run":%s,"zones":[%s]}' "$_run" "$_body"
 }
 
-# ---------------- 设置一个部位 ----------------
+# ---------------- 设置 ----------------
 do_set() {   # $1=zone $2=on/off $3=温度
-    # 注意：这里刻意不用 _z/_u 做局部变量，下面的 restore_all/apply_all/discover_nodes
-    # 内部会循环重写 _z、_u，用完会串味（历史上就出现过提示「已生效：cam」的乌龙）
     _dz=$1; _don=$2; _dt=$3
     case "$_dz" in batt|cpu|gpu|ddr|cam) ;; *) echo "部位不正确"; return 1 ;; esac
     case "$_don" in 1|on) _don=1 ;; 0|off) _don=0 ;; *) echo "开关不正确"; return 1 ;; esac
@@ -316,36 +545,42 @@ do_set() {   # $1=zone $2=on/off $3=温度
     cfg_set "${_du}_ON" "$_don"
 
     if any_on; then
-        # 先整体还原再重新施加，避免关掉某部位后残留伪造值
-        restore_all
-        discover_nodes
+        # 引擎已经在跑：只改配置，让守护进程在它自己的（全局）命名空间里应用，
+        # 避免 WebUI 的 su 在私有 mount namespace 里重复挂一份。
         if pid_alive; then
-            apply_all
+            echo "已开启：$_dz → $(cfg_get "${_du}_T" 40)℃（守护进程 0.5 秒内应用）"
         else
+            restore_all
+            discover_nodes
             do_start
-        fi
-        if [ "$_don" = "1" ]; then
             echo "已开启：$_dz → $(cfg_get "${_du}_T" 40)℃（状态见面板）"
-        else
-            echo "已关闭：$_dz 温度已还原"
         fi
     else
-        do_stop
+        if pid_alive; then
+            _p=$(cat "$PIDF" 2>/dev/null)
+            kill -TERM "$_p" 2>/dev/null
+            _w=0
+            while kill -0 "$_p" 2>/dev/null && [ "$_w" -lt 8 ]; do sleep 0.5; _w=$(( _w + 1 )); done
+            kill -0 "$_p" 2>/dev/null && kill -9 "$_p" 2>/dev/null
+            rm -f "$PIDF" 2>/dev/null
+        else
+            do_stop
+        fi
         echo "全部关闭，温度已还原"
     fi
 }
 
 # ---------------- 入口 ----------------
 conf_init
+[ -f "$NODES" ] || discover_nodes
 case "$1" in
     start)  do_start ;;
     stop)   do_stop ;;
     status) out_status ;;
     set)    do_set "$2" "$3" "$4" ;;
+    _apply) discover_nodes; apply_all ;;
     _loop)  _loop ;;
-    watch)
-        if any_on; then pid_alive || do_start; else pid_alive && do_stop; fi
-        ;;
+    watch)  if any_on; then pid_alive || do_start; else pid_alive && do_stop; fi ;;
     alloff)
         for _z in $ZONES; do
             _u=$(echo "$_z" | tr 'a-z' 'A-Z')

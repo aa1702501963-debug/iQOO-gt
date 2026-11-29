@@ -1,12 +1,12 @@
 #!/system/bin/sh
 # ============================================================
-#  charging_control
-#  Copyright (c) 2026 [Mr.Xie/@藍莓]
+#  Vivo iQOO充电管理、温度伪装
+#  Copyright (c) 2026 雪花
 #  License: GPLv3 + 禁止商业售卖/禁止加密闭源
 #  本项目完全免费，如果你花钱购买了此模块，说明你被骗了！
 # ============================================================
 # ============================================================
-#  charging_control 守护进程
+#  Vivo iQOO充电管理、温度伪装 守护进程
 #  每 3 秒一个控制拍：
 #    读温度/电量/电流 → 按档位决定「充电目标」或「转直驱」
 #  直驱 = 接管厂家保持电量通道 pmic-votable/KEEP_CHG_SOC
@@ -65,6 +65,8 @@ PROTO_TOUCHED=0
 TICK=0
 APPLIED=""
 RAMP_CUR=""
+LOW_STOP_N=0          # 低温档连续“没在充电”的拍数
+LOW_GUARD_UNTIL=0     # 放开限流、等手机重新握手的截止时间
 SCR_RAW_LAST=""
 SCR_EFF=""
 SCR_SINCE=0
@@ -296,11 +298,11 @@ while :; do
     if [ "$FAIR" = "1" ]; then
         case "$MODE" in
             1) if [ "$SCR" = "off" ]; then
-                   T_UP=$(conf_get LOW_T_UP_OFF 360); T_DOWN=$(conf_get LOW_T_DOWN_OFF 340)
+                   T_UP=$(conf_get LOW_T_UP_OFF 400); T_DOWN=$(conf_get LOW_T_DOWN_OFF 370)
                else
-                   T_UP=$(conf_get LOW_T_UP 360); T_DOWN=$(conf_get LOW_T_DOWN 340)
+                   T_UP=$(conf_get LOW_T_UP 400); T_DOWN=$(conf_get LOW_T_DOWN 370)
                fi
-               if [ "$SCR_EFF" = "off" ]; then PWR=$(conf_get LOW_PWR_W_OFF 40); else PWR=$(conf_get LOW_PWR_W 20); fi
+               if [ "$SCR_EFF" = "off" ]; then PWR=$(conf_get LOW_PWR_W_OFF 45); else PWR=$(conf_get LOW_PWR_W 35); fi
                FMAX=0 ;;
             2) if [ "$SCR" = "off" ]; then
                    T_UP=$(conf_get EXT_T_UP 450); T_DOWN=$(conf_get EXT_T_DOWN 420)
@@ -319,8 +321,8 @@ while :; do
         esac
     else
         case "$MODE" in
-            1) T_UP=$(conf_get LOW_T_UP 360); T_DOWN=$(conf_get LOW_T_DOWN 340)
-               PWR=$(conf_get LOW_PWR_W 20); FMAX=0 ;;
+            1) T_UP=$(conf_get LOW_T_UP 400); T_DOWN=$(conf_get LOW_T_DOWN 370)
+               PWR=$(conf_get LOW_PWR_W 35); FMAX=0 ;;
             2) T_UP=$(conf_get EXT_T_UP 450); T_DOWN=$(conf_get EXT_T_DOWN 420)
                PWR=0; FMAX=1 ;;
             3) T_UP=$(conf_get CUS_T_UP 400); T_DOWN=$(conf_get CUS_T_DOWN 380)
@@ -350,7 +352,23 @@ while :; do
     read_all
     EV="IDLE"; SET=""
 
-    # ================= iQOO GT 增强层：温度诚信号保护 =================
+    # ---- 低温档防“憋停”：限流太小/充电器不接受时，BMS 会直接停充 ----
+    # 连续 4 拍（约 12 秒）插着电却没在充电、电量又不高，就先放开限流 30 秒，
+    # 让手机和充电器重新握手，再按设定功率接管。
+    if [ "$MODE" = "1" ] && [ "$UON" = "1" ] && [ -n "$APPLIED" ] && \
+       [ "${SOC:-0}" -lt 95 ] && [ "$ST" != "Charging" ] && [ "$ST" != "Full" ]; then
+        LOW_STOP_N=$(( LOW_STOP_N + 1 ))
+        if [ "$LOW_STOP_N" -ge 4 ]; then
+            force_off; upper_set "$ORIG"; APPLIED=""; RAMP_CUR=""
+            LOW_GUARD_UNTIL=$(( $(date +%s) + 30 ))
+            LOW_STOP_N=0
+            log "充电被限流憋停了，先放开 30 秒让手机重新握手"
+        fi
+    else
+        LOW_STOP_N=0
+    fi
+
+    # ================= Vivo iQOO充电管理、温度伪装 增强层：温度诚信号保护 =================
     # tpoff（温度伪装）运行时会把 $BAT/temp 写成伪造值。若不处理，下面所有温度墙
     # 判断都基于假数据 ⇒ HARD_T 永久失效 ⇒ 这是最危险的"假保护"。
     # 因此：EXT_TPOFF_ACTIVE=1 时，改用 thermal_zone 实体传感器读数覆盖 TB。
@@ -506,6 +524,10 @@ while :; do
                     EV="DIRECT_FAIL"
                 fi
             else
+                if [ "$MODE" = "1" ] && [ "$(date +%s)" -lt "${LOW_GUARD_UNTIL:-0}" ]; then
+                    # 还在“重新握手”窗口：先完全不限流
+                    PWR=0; EV="LOW_RECOVER"
+                fi
                 if [ "$FMAX" = "1" ]; then
                     SET=$(conf_get MAX_FCC 17600)
                     case "$SET" in ''|*[!0-9]*) SET=17600 ;; esac
@@ -525,6 +547,8 @@ while :; do
                     MAXFCC=$(conf_get MAX_FCC 17600)
                     case "$MAXFCC" in ''|*[!0-9]*|0) MAXFCC=17600 ;; esac
                     CAP=$(( PWR * 1000000 / VM ))
+                    # 低温档兜底：再低也要留够维持充电的电流，避免“限流限到停充”
+                    if [ "$MODE" = "1" ] && [ "$CAP" -lt 1800 ]; then CAP=1800; fi
                     [ "$CAP" -gt "$MAXFCC" ] && CAP=$MAXFCC
                     BOOST_SOC=$(conf_get BOOST_MAX_SOC 0)
                     case "$BOOST_SOC" in ''|*[!0-9]*) BOOST_SOC=0 ;; esac

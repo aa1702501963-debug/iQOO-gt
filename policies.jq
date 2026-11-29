@@ -1,10 +1,10 @@
 # ============================================================
-#  charging_control
-#  Copyright (c) 2026 [Mr.Xie/@藍莓]
+#  Vivo iQOO充电管理、温度伪装
+#  Copyright (c) 2026 雪花
 #  License: GPLv3 + 禁止商业售卖/禁止加密闭源
 #  本项目完全免费，如果你花钱购买了此模块，说明你被骗了！
 # ============================================================
-# charging_control 策略过滤器
+# Vivo iQOO充电管理、温度伪装 策略过滤器
 # 输入：/data/adb/charging_control.policies.json
 # 参数：--argjson soc / --argjson temp / --argjson uon / --arg screen / --arg time / --arg fg
 # 输出：命中策略的 actions，每行用 | 分隔（不用 TSV：IFS 里 tab 属空白，

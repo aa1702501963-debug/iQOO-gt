@@ -1,8 +1,8 @@
 #!/sbin/sh
 # ============================================================
-#  iQOO GT — 安装器（update-binary）
+#  Vivo iQOO充电管理、温度伪装 — 安装器（update-binary）
 #  作者：雪花
-#  基于 charging_control © 2026 Mr.Xie/@藍莓 (GPLv3+)
+#  基于上游充电控制工程 © 2026 雪花 (GPLv3+)
 # ------------------------------------------------------------
 #  兼容 KernelSU / APatch / Magisk。
 #
@@ -45,7 +45,7 @@ abort() {
 
 ui_print " "
 ui_print "**************************************"
-ui_print "  iQOO GT"
+ui_print "  Vivo iQOO充电管理、温度伪装"
 ui_print "  by 雪花"
 ui_print "**************************************"
 ui_print " "
@@ -116,7 +116,7 @@ fi
 
 ui_print " "
 ui_print "**************************************"
-ui_print "  iQOO GT  安装结束"
+ui_print "  Vivo iQOO充电管理、温度伪装  安装结束"
 ui_print "**************************************"
 ui_print " "
 
