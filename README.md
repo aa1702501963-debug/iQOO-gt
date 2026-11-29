@@ -1,6 +1,6 @@
 # Vivo iQOO充电管理、温度伪装
 
-> 作者：雪花 ｜ 版本：v2.2 (20200)
+> 作者：雪花 ｜ 版本：v2.3 (20300)
 >
 > 本项目完全免费，开源在 github.com/aa1702501963-debug/iQOO-gt。如果你花钱买了它，说明你被骗了。
 
@@ -75,7 +75,7 @@
 
 ## 二、安装
 
-1. 在 KernelSU / APatch 管理器里安装 `iqoo_gt_v2.2.zip`。
+1. 在 KernelSU / APatch 管理器里安装 `iqoo_gt_v2.3.zip`。
 2. 重启手机（首次安装必须重启，`service.sh` 才会跑）。
 3. 打开管理器里的模块卡片 →「打开」进入 WebUI。
 
