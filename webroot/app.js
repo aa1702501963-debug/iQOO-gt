@@ -10,7 +10,7 @@
   var $ = function (id) { return document.getElementById(id); };
   var APP_NAME = 'Vivo iQOO充电管理';
   var APP_FULL = 'Vivo iQOO充电管理、温度伪装';
-  var APP_VER = 'v2.3';
+  var APP_VER = 'v2.5';
 
   /* ---------------- KSU / APatch 桥接探测 ---------------- */
   var KSU = null;
@@ -238,11 +238,21 @@
     kirin: '华为麒麟', unisoc: '紫光展锐',
     unknown: '通用保守', generic: '通用保守'
   };
+  /* v2.5：模式图标从 emoji（❄⚡⚙↩）换成统一的线性 SVG。
+     emoji 在不同系统上渲染成完全不同的彩色字形，是「AI 生成界面」最明显的痕迹之一；
+     线性图标则与首页四个大按钮保持同一套视觉语言。 */
+  var SVG = {
+    snow: '<svg viewBox="0 0 24 24"><path d="M12 3v18"/><path d="M4.5 7.5 19.5 16.5"/><path d="M19.5 7.5 4.5 16.5"/></svg>',
+    bolt: '<svg viewBox="0 0 24 24"><path d="M13 3 6.5 13H11l-.8 8L17.5 11H12.6L13 3Z"/></svg>',
+    gear: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 3v2.2M12 18.8V21M21 12h-2.2M5.2 12H3M18.4 5.6l-1.6 1.6M7.2 16.8l-1.6 1.6M18.4 18.4l-1.6-1.6M7.2 7.2 5.6 5.6"/></svg>',
+    back: '<svg viewBox="0 0 24 24"><path d="M9 5v14"/><path d="M14 5v14" opacity=".45"/></svg>'
+  };
+
   var MODE_META = {
-    1: { name: '低温慢充', desc: '15W 以内，温度低、充得稳', ico: '❄', tag: '稳' },
-    2: { name: '极速快充', desc: '不锁功率，温度到线才停', ico: '⚡', tag: '快' },
-    3: { name: '自己调', desc: '功率、停充温度都按你的来', ico: '⚙', tag: '自定义' },
-    4: { name: '交给手机', desc: '完全不干预，原厂策略', ico: '↩', tag: '原厂' }
+    1: { name: '低温慢充', desc: '15W 以内，温度低、充得稳', ico: SVG.snow, tag: '稳' },
+    2: { name: '极速快充', desc: '不锁功率，温度到线才停', ico: SVG.bolt, tag: '快' },
+    3: { name: '自己调', desc: '功率、停充温度都按你的来', ico: SVG.gear, tag: '自定义' },
+    4: { name: '交给手机', desc: '完全不干预，原厂策略', ico: SVG.back, tag: '原厂' }
   };
   var TP_META = [
     { k: 'batt', name: '电池温度', short: '电池', desc: '最影响充电速度的一路' },
@@ -281,11 +291,28 @@
     return pw > 0.2 ? pw : 0;
   }
 
+  /* 功率读数来源：用来在界面上标「≈」。
+     'usb' = 充电口实测，最可信，不标注；
+     'bat' = 回退到电池侧（含屏幕/CPU 负载），不是纯充电功率，需要标 ≈。
+     这个区分很有必要：有些机器 usb 节点没有 current_now，
+     回退后读数会偏大，用户看到「30W」但充电器只有 20W 会以为模块错了。 */
+  function chgPowerSrc(o) {
+    var pin = num(o.pwin, -1);
+    var st = String(o.status || '');
+    if (st === 'Discharging' || st === 'Not charging') { return 'none'; }
+    if (pin > 0.2) { return 'usb'; }
+    return 'bat';
+  }
+
   function renderHome(o) {
     var pw = chgPower(o);
+    var src = chgPowerSrc(o);
     var dischg = String(o.status || '') === 'Discharging';
     /* 充电功率不显示负数：放电就是 0.0 */
     setText('vPw', f1(pw));
+    /* 回退到电池侧估算时标 ≈，避免用户拿偏大的读数对不上充电器标称功率 */
+    var approx = $('vPwApprox');
+    if (approx) { approx.hidden = (src !== 'bat'); }
     setText('vSoc', num(o.soc, -1) >= 0 ? num(o.soc, 0) : '—');
     setText('vTemp', tempC(o.temp));
     setText('vIbat', num(o.ibat, 0) ? Math.abs(num(o.ibat, 0)) : '0');
@@ -360,21 +387,71 @@
   }
 
   /* ---------------- 状态请求 ---------------- */
-  function refresh(silent) {
+  /* =============================================================
+   * 状态刷新（v2.4 双通道）
+   * -------------------------------------------------------------
+   * 之前每 0.5 秒都跑一次完整 `ctl.sh status`：
+   *   读配置、读 8 个 sysfs、跑 dumpsys、拼 60 多个字段 —— 单次 300ms+。
+   *   6 次/3 秒 × 这个成本，是 WebUI 卡顿的最大固定开销。
+   *
+   * 现在分两路：
+   *   ① 高频（0.5 秒）：act=snap —— 后端只 cat 一个 daemon 写好的
+   *      JSON 快照文件，一次 fork 都省了大半，拿到的是读数类字段。
+   *   ② 低频（3 秒 / 切换档位后 / 打开面板时）：act=status —— 完整字段，
+   *      补齐 effTUp / upper / fanOk 这些慢变元数据。
+   *
+   * 合并策略：以 last（完整状态）为底，用快照里的读数覆盖上去，
+   * 这样界面拿到的永远是「一份完整的状态对象」，业务代码不用改。
+   * ============================================================= */
+  var SNAP_EVERY = 1;        /* 每 N 次轮询走快照 */
+  var FULL_EVERY = 6;        /* 每 N 次轮询走一次完整 status（6 × 0.5s = 3s） */
+  var pollTick = 0;
+  var snapFail = 0;          /* 连续快照失败次数，超阈值就退回全量 */
+
+  function mergeSnap(base, snap) {
+    if (!base) { return snap; }
+    var out = {};
+    var k;
+    for (k in base) { if (base.hasOwnProperty(k)) { out[k] = base[k]; } }
+    for (k in snap) { if (snap.hasOwnProperty(k)) { out[k] = snap[k]; } }
+    return out;
+  }
+
+  function refresh(silent, forceFull) {
     if (pollBusy) { return Promise.resolve(); }
     pollBusy = true;
     link(2);
-    return call({ act: 'status' }).then(function (o) {
+
+    pollTick++;
+    var needFull = forceFull || !last || (pollTick % FULL_EVERY === 0) || snapFail >= 3;
+    var act = needFull ? 'status' : 'snap';
+
+    return call({ act: act }).then(function (o) {
       pollBusy = false;
       if (!o || o.ok !== 1) { throw new Error((o && o.msg) || '状态接口没有返回 ok'); }
-      last = o;
+
+      if (needFull) {
+        /* 完整 status：直接作为新基底，并清掉快照失败计数 */
+        last = o;
+        snapFail = 0;
+      } else if (o.snap === 1) {
+        /* 快照：只覆盖读数类字段 */
+        last = mergeSnap(last, o);
+        snapFail = 0;
+      } else {
+        /* 后端回退了完整 status（快照过期/missing），当成全量用 */
+        last = o;
+        snapFail = 0;
+      }
+
       link(1);
-      recordPw(o);
-      renderHome(o);
+      recordPw(last);
+      renderHome(last);
       refreshOpen();
-      return o;
+      return last;
     }).catch(function (e) {
       pollBusy = false;
+      if (act === 'snap') { snapFail++; }
       link(0);
       if (!silent) { toast(e.message || String(e), true); }
       throw e;
@@ -435,24 +512,50 @@
     return '未接管';
   }
 
-  /* 把「生效范围」翻译成人话：这是 v2.3 新增的关键提示。
+  /* 把「生效范围」翻译成人话：v2.3 引入、v2.4 用实测数据加强。
      之前用户开完伪装，只有 WebUI 自己读到假温度，系统和游戏还是真温度，
-     界面上却显示「已生效」，很容易误判。现在明确区分两种状态。 */
-  function renderTpNs(ns) {
+     界面上却显示「已生效」，很容易误判。
+     现在后端会真的用 nsenter 进 init 命名空间回读一遍，给出三个计数：
+       gk = 在系统视角读到了伪装值的节点数
+       lk = 只在模块自己命名空间读到的节点数（= 没全局生效）
+       uk = 拿不到系统视角、无法判定的节点数
+     用这些数字说话，而不是靠猜。 */
+  function renderTpNs(ns, gk, lk, uk) {
     var box = $('tpNs');
     if (!box) { return; }
     var s = String(ns || '');
     if (!s) { box.hidden = true; return; }
     box.hidden = false;
-    if (s === 'local') {
+
+    gk = num(gk, 0); lk = num(lk, 0); uk = num(uk, 0);
+    var detail = '';
+    if (gk + lk + uk > 0) {
+      detail = '（系统视角可见 <b>' + gk + '</b> · 仅本地可见 <b>' + lk +
+               '</b> · 无法判定 <b>' + uk + '</b>，共 ' + (gk + lk + uk) + ' 个节点）';
+    }
+
+    if (lk > 0) {
+      /* 实测到了「只在本地」—— 这是最需要告诉用户的情况 */
+      box.innerHTML = '<b style="color:var(--warn)">只在模块自己这里生效</b>' + detail + '<br>' +
+        '系统、游戏、温控 HAL 读到的仍是真实温度。常见原因：内核没有 nsenter，' +
+        '或 SELinux 禁止切换命名空间。建议把本模块在 KernelSU 里设为「挂载命名空间：全局」，' +
+        '或换一个支持 nsenter 的内核。';
+      box.className = 'note warn';
+    } else if (gk > 0) {
+      box.innerHTML = '<b style="color:var(--ok)">已确认全局生效</b>' + detail + '<br>' +
+        '系统、游戏、温控 HAL 读到的都是伪装后的温度。';
+      box.className = 'note';
+    } else if (uk > 0) {
+      box.innerHTML = '<b style="color:var(--fg2)">无法验证是否全局生效</b>' + detail + '<br>' +
+        '当前拿不到系统命名空间的读数（缺少 nsenter 或被 SELinux 拦），' +
+        '所以不能确认系统读到的是伪装值。';
+      box.className = 'note';
+    } else if (s === 'local') {
       box.innerHTML = '<b style="color:var(--warn)">只对模块自己生效</b><br>' +
-        '当前无法进入系统命名空间，所以系统、游戏、温控 HAL 读到的仍是真实温度。' +
-        '常见原因是内核缺少 nsenter 或 SELinux 禁止切换命名空间。' +
-        '建议：在 KernelSU 里把本模块设为「挂载命名空间：全局」，或换个支持 nsenter 的内核。';
+        '当前无法进入系统命名空间，系统、游戏、温控 HAL 读到的仍是真实温度。';
       box.className = 'note warn';
     } else {
-      box.innerHTML = '<b style="color:var(--ok)">全局生效</b>（' + escapeHtml(s) + '）<br>' +
-        '系统、游戏、温控 HAL 读到的都是伪装后的温度。';
+      box.innerHTML = '<b style="color:var(--ok)">全局生效</b>（' + escapeHtml(s) + '）';
       box.className = 'note';
     }
   }
@@ -514,7 +617,7 @@
     if (!o || o.ok !== 1) { return; }
     tpLast = o;
     setText('tileTpSub', tpSummary());
-    renderTpNs(o.ns);
+    renderTpNs(o.ns, o.gk, o.lk, o.uk);
     for (var i = 0; i < TP_META.length; i++) {
       /* v2.3：用 IIFE 把每次迭代的 k/z/on/cur/si 锁住。
          var 在 for 里是函数级作用域，闭包共享同一份变量；
@@ -626,6 +729,9 @@
        之前这里没降帧，canvas 还在 30fps 全屏重绘，和 backdrop-filter 抢合成器，
        表现就是打开二级/三级面板时闪一下、滑动还发卡。 */
     if (window.__iqooSky && window.__iqooSky.slow) { window.__iqooSky.slow(); }
+    /* 面板里要显示 effTUp / upper / fanOk 这些慢变字段，
+       打开时立刻补一次完整状态，避免看到 3 秒前的旧值 */
+    refresh(true, true).catch(function () {});
     var el = document.createElement('div');
     el.className = 'sheet';
     el.dataset.name = name;
@@ -801,7 +907,7 @@
         renderHome(o.data);
       }
       toast('已切到「' + (MODE_META[m] || MODE_META[4]).name + '」' + (o.msg ? ' · ' + o.msg : ''));
-      return refresh(true);
+      return refresh(true, true);
     }).then(function () {
       openModeDetail(m);
     }).catch(function (e) {
@@ -908,7 +1014,7 @@
       btn.disabled = false;
       if (!o || o.ok !== 1) { throw new Error((o && o.msg) || '保存失败'); }
       toast('参数已保存');
-      return refresh(true);
+      return refresh(true, true);
     }).catch(function (e) {
       btn.disabled = false;
       toast('保存失败：' + (e.message || e), true);
@@ -1090,7 +1196,10 @@
     var a = meta.querySelector('[data-pwm="pin"]');
     var c = meta.querySelector('[data-pwm="max"]');
     var g = meta.querySelector('[data-pwm="avg"]');
-    if (a) { a.innerHTML = lastP ? f1(lastP.pw) + '<small>W</small>' : '—'; }
+    if (a) {
+      var srcTxt = (chgPowerSrc(last || {}) === 'bat') ? '<small style="color:var(--warn)">≈</small>' : '';
+      a.innerHTML = lastP ? f1(lastP.pw) + '<small>W</small>' + srcTxt : '—';
+    }
     if (c) { c.innerHTML = max > 0 ? f1(max) + '<small>W</small>' : '—'; }
     if (g) { g.innerHTML = avg > 0 ? f1(avg) + '<small>W</small>' : '—'; }
   }
@@ -1305,7 +1414,7 @@
       if (!o || o.ok !== 1) { throw new Error((o && o.msg) || '操作失败'); }
       toast(v === 'start' ? '保护进程已启动' : '保护进程已停止');
       closeTop();
-      return refresh(true);
+      return refresh(true, true);
     }).catch(function (e) { toast(e.message || String(e), true); });
   }
 
@@ -1331,7 +1440,7 @@
       if (!o || o.ok !== 1) { throw new Error((o && o.msg) || '操作失败'); }
       toast(v === 'on' ? '风扇已打开' : '风扇已交给系统');
       closeTop();
-      return refresh(true);
+      return refresh(true, true);
     }).catch(function (e) { toast(e.message || String(e), true); });
   }
 
@@ -1448,7 +1557,7 @@
       if (!o || o.ok !== 1) { throw new Error((o && o.msg) || '交还失败'); }
       toast('已交还手机，全部干预已停止');
       closeAll();
-      return refresh(true);
+      return refresh(true, true);
     }).catch(function (e) { toast('交还失败：' + (e.message || e), true); });
   }
 
