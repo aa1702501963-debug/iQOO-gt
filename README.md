@@ -1,6 +1,6 @@
 # Vivo iQOO充电管理、温度伪装
 
-> 作者：雪花 ｜ 版本：v1.3.1 (10031)
+> 作者：雪花 ｜ 版本：v1.3.2 (10032)
 >
 > 本项目完全免费，开源在 github.com/aa1702501963-debug/iQOO-gt。如果你花钱买了它，说明你被骗了。
 
@@ -51,6 +51,7 @@
 - 功率曲线：最近 60 秒整机功率与充电功率双实线；放电时不显示曲线，插上充电自动开始记录；
 - 状态、温度面板、日志、曲线统一 0.5 秒刷新；
 - 背景音乐内嵌，打开页面自动播放；浏览器不允许有声自动播放时先静音播放，第一次触屏自动恢复声音；
+- 液态玻璃界面：卡片、按钮、面板用「磨砂 + 边缘折射」的玻璃质感（SVG 位移滤镜 + backdrop-filter），设备不支持时自动退回普通样式；
 - 一键交还手机：停止保护进程、关闭温度伪装、还原充电限制和原厂充电上限。
 
 ### 5. 在线检查更新
@@ -73,7 +74,7 @@
 
 ## 二、安装
 
-1. 在 KernelSU / APatch 管理器里安装 `iqoo_gt_v1.3.1.zip`。
+1. 在 KernelSU / APatch 管理器里安装 `iqoo_gt_v1.3.2.zip`。
 2. 重启手机（首次安装必须重启，`service.sh` 才会跑）。
 3. 打开管理器里的模块卡片 →「打开」进入 WebUI。
 
@@ -128,7 +129,7 @@ service.sh        开机拉起
 customize.sh      安装脚本
 profiles/         平台默认参数
 ext/              温度伪装、风扇增强
-webroot/          WebUI（index.html / theme.css / app.js / api.sh / bgm.js）
+webroot/          WebUI（index.html / theme.css / app.js / api.sh / bgm.js / glass.js）
 module.prop       模块信息（含 updateJson）
 update.json       检查更新用的版本信息
 ```

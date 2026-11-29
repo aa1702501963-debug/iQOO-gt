@@ -10,7 +10,7 @@
   var $ = function (id) { return document.getElementById(id); };
   var APP_NAME = 'Vivo iQOO充电管理';
   var APP_FULL = 'Vivo iQOO充电管理、温度伪装';
-  var APP_VER = 'v1.3.1';
+  var APP_VER = 'v1.3.2';
 
   /* ---------------- KSU / APatch 桥接探测 ---------------- */
   var KSU = null;
@@ -517,6 +517,7 @@
     var el = document.createElement('div');
     el.className = 'sheet';
     el.dataset.name = name;
+    el.setAttribute('data-glass', 'strong');
     el.innerHTML = sheetHead(title, sub) +
       '<div class="sheet-body">' + body + '</div>' +
       (foot ? '<div class="sheet-foot">' + foot + '</div>' : '');

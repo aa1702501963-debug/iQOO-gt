@@ -1,6 +1,6 @@
 {
-  "version": "v1.3.1",
-  "versionCode": 10031,
-  "zipUrl": "https://github.com/aa1702501963-debug/iQOO-gt/releases/latest/download/iqoo_gt_v1.3.1.zip",
-  "changelog": "WebUI：进页面自动播放背景音乐；放电时功率显示为负、不显示功率曲线；温度面板五路温度统一在顶部、0.5 秒刷新；不再显示屏幕相关信息。"
+  "version": "v1.3.2",
+  "versionCode": 10032,
+  "zipUrl": "https://github.com/aa1702501963-debug/iQOO-gt/releases/latest/download/iqoo_gt_v1.3.2.zip",
+  "changelog": "全新液态玻璃界面：卡片、按钮与面板加入边缘折射和磨砂质感，设备不支持时自动降级为普通样式。"
 }

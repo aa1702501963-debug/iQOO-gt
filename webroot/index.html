@@ -30,7 +30,7 @@
   </header>
 
   <main id="home">
-    <section class="hero card">
+    <section class="hero card" data-glass>
       <div class="hero-head">
         <span id="statusTag" class="pill pill-wait">读取中…</span>
         <span class="hero-hint">每 0.5 秒刷新</span>
@@ -66,7 +66,7 @@
     </section>
 
     <section class="tiles" aria-label="主要功能">
-      <button class="tile t-mode" data-panel="mode">
+      <button class="tile t-mode" data-panel="mode" data-glass>
         <span class="tile-ico">
           <svg viewBox="0 0 24 24"><path d="M13 2 4.5 13.5H11l-1 8.5 8.5-12H12l1-8Z"/></svg>
         </span>
@@ -74,7 +74,7 @@
         <span class="chev">›</span>
       </button>
 
-      <button class="tile t-tp" data-panel="tp">
+      <button class="tile t-tp" data-panel="tp" data-glass>
         <span class="tile-ico">
           <svg viewBox="0 0 24 24"><path d="M12 3a3 3 0 0 0-3 3v7.1a5.5 5.5 0 1 0 6 0V6a3 3 0 0 0-3-3Z"/><path d="M12 8v7"/></svg>
         </span>
@@ -82,7 +82,7 @@
         <span class="chev">›</span>
       </button>
 
-      <button class="tile t-chart" data-panel="chart">
+      <button class="tile t-chart" data-panel="chart" data-glass>
         <span class="tile-ico">
           <svg viewBox="0 0 24 24"><path d="M4 19V5"/><path d="M4 19h16"/><path d="m7 15 4-4 3 2 5-6"/></svg>
         </span>
@@ -90,7 +90,7 @@
         <span class="chev">›</span>
       </button>
 
-      <button class="tile t-tools" data-panel="tools">
+      <button class="tile t-tools" data-panel="tools" data-glass>
         <span class="tile-ico">
           <svg viewBox="0 0 24 24"><path d="M4 7h10"/><path d="M18 7h2"/><circle cx="16" cy="7" r="2"/><path d="M4 17h2"/><path d="M10 17h10"/><circle cx="8" cy="17" r="2"/></svg>
         </span>
@@ -99,11 +99,11 @@
       </button>
     </section>
 
-    <button id="quickRelease" class="release-strip">一键交还手机（停止全部干预）</button>
+    <button id="quickRelease" class="release-strip" data-glass>一键交还手机（停止全部干预）</button>
 
     <footer class="foot">
       <p>Vivo iQOO充电管理、温度伪装</p>
-      <p class="tiny">v1.3.1 · 雪花</p>
+      <p class="tiny">v1.3.2 · 雪花</p>
     </footer>
   </main>
 </div>
@@ -133,6 +133,7 @@
 })();
 </script>
 <script src="bgm.js"></script>
+<script src="glass.js"></script>
 <script src="app.js"></script>
 </body>
 </html>
