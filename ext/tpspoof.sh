@@ -28,6 +28,11 @@ mkdir -p "$RUN" 2>/dev/null
 CONF=${TP_CONF:-/data/adb/iqoo_gt.tpspoof.conf}
 ST=${TP_ST:-/data/adb/iqoo_gt.tpspoof.st}
 ORIG=${TP_ORIG:-/data/adb/iqoo_gt.tpspoof.orig}
+# v2.6：原值保险副本。
+#   orig 文件在异常退出/被清空时可能丢失，导致「关不掉伪装、温度卡住」。
+#   这里额外存一份只增不改的备份（ORIG 第二列是原值，格式完全相同），
+#   还原时如果 orig 里找不到某条，就从备份里找。
+ORIG_BAK=${TP_ORIG_BAK:-/data/adb/iqoo_gt.tpspoof.orig.bak}
 NODEF=${TP_NODES:-/data/adb/iqoo_gt.tpspoof.nodes}
 PIDF=$RUN/tpspoof.pid
 LOG=/data/adb/iqoo_gt.log
@@ -186,6 +191,11 @@ orig_has() {
 save_orig() {   # $1=path $2=value $3=method
     orig_has "$1" && return 0
     echo "$1|$2|$3" >> "$ORIG" 2>/dev/null
+    # v2.6：同时写一份保险副本（只增不改，永不删除）
+    #   这样即使 ORIG 被异常清空，还原时还能从备份里找回真实原值。
+    if [ -n "$2" ]; then
+        grep -qF "$1|" "$ORIG_BAK" 2>/dev/null || echo "$1|$2|$3" >> "$ORIG_BAK" 2>/dev/null
+    fi
 }
 orig_del() {
     [ -f "$ORIG" ] || return 0
@@ -398,7 +408,10 @@ restore_node() {   # $1=路径
     fi
     if [ "$_m" = "write" ]; then
         _o=$(orig_val "$_p")
-        [ -n "$_o" ] && [ -w "$_p" ] && printf '%s\n' "$_o" > "$_p" 2>/dev/null
+        # v2.6 安全修正：原来用 [ -w ] 判断，但这些节点权限位是 -r--r--r--，
+        #   -w 返回假 → 还原被静默跳过 → 用户看到「关了伪装但温度没回来」。
+        #   现在直接尝试写入，写不进去也只会失败一次，没有副作用。
+        [ -n "$_o" ] && printf '%s\n' "$_o" > "$_p" 2>/dev/null
     fi
     orig_del "$_p"
 }
@@ -519,8 +532,11 @@ restore_all() {
         while IFS='|' read -r _p _v _m; do
             case "$_p" in "$SYS"/*) ;; *) continue ;; esac
             case "$_p" in *[!A-Za-z0-9_/.-]*) continue ;; esac
-            if [ "$_m" = "write" ] && [ -w "$_p" ]; then
+            if [ "$_m" = "write" ]; then
+                # v2.6 安全修正：去掉 [ -w ] 判断，直接尝试还原
                 printf '%s\n' "$_v" > "$_p" 2>/dev/null
+            elif [ "$_m" = "bind" ]; then
+                umount_node "$_p"
             fi
         done < "$ORIG"
         [ "$_left" = "0" ] && rm -f "$ORIG" 2>/dev/null
@@ -532,6 +548,47 @@ restore_all() {
         rm -rf "$TPFS" 2>/dev/null
     fi
     set_active 0
+}
+
+# ============================================================
+#  强制还原（v2.6 新增）
+# ------------------------------------------------------------
+#  正常还原走 restore_all（靠 ORIG）。但如果 ORIG 丢了/被清空，
+#  或者上一次还原中途失败，节点就会卡在伪装值上。
+#
+#  这个函数用「保险副本 ORIG_BAK」再还原一遍：
+#    · 只处理 method=write 的条目（bind 的靠 restore_all 的 umount）
+#    · 逐条写入，写完回读确认
+#    · 输出成功/失败条数，方便排查
+#
+#  用途：
+#    ① alloff 时在 restore_all 之后再跑一次（双保险）
+#    ② 用户可以手动执行 `tpspoof.sh restoresafe` 抢救
+# ============================================================
+restore_all_force() {
+    _rf_ok=0; _rf_fail=0
+    [ -f "$ORIG_BAK" ] || { echo "没有原值备份，无法强制还原"; return 1; }
+    while IFS='|' read -r _rf_p _rf_v _rf_m; do
+        [ -n "$_rf_p" ] || continue
+        [ -e "$_rf_p" ] || continue
+        case "$_rf_p" in *[!A-Za-z0-9_/.-]*) continue ;; esac
+
+        # v2.6：这里只做「把原值写回节点」。
+        #   umount 替身的职责留给 restore_all（它按 $MOUNTED 精确卸载），
+        #   在这里重复 umount 会因为 mount 仍被引用而阻塞，实测会卡住 30 秒以上。
+        #
+        #   对 bind 方式的节点：如果还挂着，写入会落到替身文件上（无害）；
+        #   restore_all 卸载后，真实节点上就是我们刚写回的原值。
+        printf '%s\n' "$_rf_v" > "$_rf_p" 2>/dev/null
+        _rf_back=$(cat "$_rf_p" 2>/dev/null)
+        if [ "$_rf_back" = "$_rf_v" ]; then
+            _rf_ok=$(( _rf_ok + 1 ))
+        else
+            _rf_fail=$(( _rf_fail + 1 ))
+        fi
+    done < "$ORIG_BAK"
+    echo "强制还原：写回成功 $_rf_ok 个，失败 $_rf_fail 个"
+    return 0
 }
 
 # ---------------- 运行控制 ----------------
@@ -869,9 +926,17 @@ case "$1" in
             cfg_set "${_u}_ON" 0
         done
         do_stop
+        # v2.6：do_stop 已经调过 restore_all，这里再用备份兜底一次，
+        #   确保「关掉伪装」一定把值还回去，不留残留。
+        restore_all_force >/dev/null 2>&1
         echo "已全部关闭，温度已还原"
         ;;
+    restoresafe)
+        # v2.6：手动强制还原（从保险副本）。用于「温度卡在伪装值」时抢救。
+        restore_all
+        restore_all_force
+        ;;
     restore) restore_all ;;
-    *) echo "用法: tpspoof.sh {start|stop|status|set <batt|cpu|gpu|ddr|cam> <0|1> [℃]|alloff|restore}" ;;
+    *) echo "用法: tpspoof.sh {start|stop|status|set <batt|cpu|gpu|ddr|cam> <0|1> [℃]|alloff|restore|restoresafe}" ;;
 esac
 exit 0
