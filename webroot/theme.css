@@ -195,6 +195,8 @@ button{border:0;background:none;color:inherit}
 .sheet.leaving{animation:sheetDown .2s ease forwards}
 @keyframes sheetUp{from{transform:translateY(8%);opacity:.4}to{transform:translateY(0);opacity:1}}
 @keyframes sheetDown{to{transform:translateY(10%);opacity:0}}
+/* 退场动画给足 0.22s，和 app.js 里 260ms 的兜底移除对齐，避免闪白 */
+.sheet.leaving{animation:sheetDown .22s ease forwards}
 .sheet-head{flex:0 0 auto;display:flex;align-items:flex-start;gap:10px;padding:16px 16px 12px;
   background:rgba(17,27,58,.86);border-bottom:1px solid var(--line);
   -webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px)}
@@ -444,3 +446,21 @@ body.chg .ringwrap{animation:ringPulse 2.6s ease-in-out infinite}
 @media (prefers-reduced-motion:reduce){
   *{animation:none!important;transition:none!important}
 }
+
+/* =============================================================
+ * 性能隔离（v2.3）
+ * -------------------------------------------------------------
+ * 面板打开时，卡片背后的「流光扫过(sheen)」「呼吸(icoGlow)」「上浮(riseGlow)」
+ * 这些装饰动画没有意义，却要和面板的磨砂+阴影抢合成器，是二级/三级界面
+ * 闪烁、卡顿的主因之一。这里在 body.sheet-open 时统一关掉它们。
+ * ============================================================= */
+body.sheet-open .card::before,
+body.sheet-open .tile::before,
+body.sheet-open .tp-card::before{animation:none!important;opacity:0!important}
+body.sheet-open .tile-ico{animation:none!important}
+body.sheet-open .hero-foot{animation:none!important}
+body.sheet-open .ring-pw b{animation:none!important}
+body.sheet-open .ringwrap::before{animation-duration:16s}
+body.sheet-open .ringwrap{animation:none!important}
+/* 面板打开时主页面整体不再重绘（离屏），减少合成层数量 */
+body.sheet-open #home{content-visibility:auto;contain:content}
