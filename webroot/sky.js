@@ -48,6 +48,25 @@
   var running = false;
   var lastTs = 0;
   var FRAME_MS = 1000 / 30;
+  /* =============================================================
+   * 性能闸门（v2.3 新增）
+   * -------------------------------------------------------------
+   * 面板（sheet）打开时，屏幕上同时有：canvas 全屏重绘 + 磨砂 backdrop-filter
+   * + 卡片 sheen 流光 + 位移滤镜，合成器忙不过来 → 打开面板会闪、会卡。
+   * 这里提供两档降级：
+   *   slow()  → 降到约 12fps（打开面板时调用，视觉上仍在流动，但省 60% 绘制）
+   *   pause() → 完全停绘（拖动/滚动长列表时调用）
+   * 面板关闭后 restore() 回正常 30fps。
+   * ============================================================= */
+  var IDLE_MS = 1000 / 30;
+  var SLOW_MS = 1000 / 12;
+  var curFrameMs = IDLE_MS;
+  var paused = false;
+
+  function slow() { curFrameMs = SLOW_MS; }
+  function restore() { curFrameMs = IDLE_MS; paused = false; }
+  function pause() { paused = true; }
+  function resume() { paused = false; }
   var meteorT = 4;
   var reduced = false;
 
@@ -688,13 +707,15 @@
     if (window.requestAnimationFrame) {
       raf = window.requestAnimationFrame(loop);
     } else {
-      raf = window.setTimeout(function () { loop(Date.now()); }, FRAME_MS);
+      raf = window.setTimeout(function () { loop(Date.now()); }, curFrameMs);
     }
+    if (paused) { return; }
     var dt = ts - lastTs;
-    if (dt < FRAME_MS) { return; }
-    /* 用取模保留相位，60/90/120Hz 上都稳定在约 30fps，不会掉到 20fps */
-    lastTs = ts - (dt % FRAME_MS);
-    clock += 0.033;
+    if (dt < curFrameMs) { return; }
+    /* 用取模保留相位，任何刷新率下都稳定在目标帧率，不会掉到 20fps */
+    lastTs = ts - (dt % curFrameMs);
+    /* 时钟步进跟随实际帧间隔，降帧时动画速度不变（不会变慢动作） */
+    clock += curFrameMs / 1000;
     paint(clock);
   }
 
@@ -705,9 +726,17 @@
     if (window.requestAnimationFrame) {
       raf = window.requestAnimationFrame(loop);
     } else {
-      raf = window.setTimeout(function () { loop(Date.now()); }, FRAME_MS);
+      raf = window.setTimeout(function () { loop(Date.now()); }, curFrameMs);
     }
   }
+
+  /* 暴露给 app.js：打开面板降帧、关闭面板恢复 */
+  window.__iqooSky = {
+    slow: slow,
+    restore: restore,
+    pause: pause,
+    resume: resume
+  };
 
   function stop() {
     running = false;
