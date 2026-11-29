@@ -1,6 +1,6 @@
 {
-  "version": "v2.2",
-  "versionCode": 20200,
-  "zipUrl": "https://github.com/aa1702501963-debug/iQOO-gt/releases/latest/download/iqoo_gt_v2.2.zip",
-  "changelog": "WebUI v2.2：动态《星月夜》主题重做——旋涡、流场笔触、星辰、流星、月亮、柏树、窗火炊烟全部由 canvas 绘制并持续流动；修复柏树/村庄被合成器糊成黑条、画布边缘露底、天空看似静止；功率曲线改为连贯呼吸绘制并修复区域填充路径错乱；切换档位后「当前」标记即时正确；温度伪装开关不再因一次失败卡死，滑块拖动不再被轮询拉回；日志面板改为慢轮询，不再疯狂刷 shell。"
+  "version": "v2.3",
+  "versionCode": 20300,
+  "zipUrl": "https://github.com/aa1702501963-debug/iQOO-gt/releases/latest/download/iqoo_gt_v2.3.zip",
+  "changelog": "v2.3：主页与功率曲线统一改为「充电功率」（充电口电压×电流），不再显示整机功率、放电不再出现负数；二级/三级面板打开时星空降帧到 12fps 并停掉卡片流光/呼吸动画，配合 DOM 增量更新，显著减少闪烁与卡顿；温度伪装修复「必须先调一次目标温度才生效」，修复「只有自己读到伪装值」——改用多级 nsenter 进入 init 命名空间挂载并在界面明确提示生效范围，开关不再误写目标温度；dumpsys 亮屏检测加 2 秒缓存，降低 WebUI 轮询开销。"
 }
