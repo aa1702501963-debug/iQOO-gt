@@ -38,6 +38,14 @@ MOUNTED=$RUN/mounted
 REALC=$RUN/real
 # v2.3: 记录挂载所在的命名空间模式（nsenter / nsenter-f / su-nsenter / local）
 NSMODE=$RUN/nsmode
+# v2.4: 跨命名空间回读验证结果（全局可见 / 仅本地可见 / 无法判定 三个计数）
+NSTEST=$RUN/nstest
+# v2.5: 方案 A 的「待拉起」标记。
+#   WebUI 点开关时只写配置 + 建这个标记，真正的 do_start 交给 daemon——
+#   daemon 是 service.sh 在 late_start（全局 mount ns）里拉起的，它再调
+#   enhance.sh watch 起 tpspoof，天然就在全局命名空间，不依赖 nsenter。
+#   这样即使设备既没有可用的 su --mount-master、也没有 nsenter，也能全局生效。
+PENDING=$RUN/pending
 TPFS=${TP_FS:-/data/adb/iqoo_gt.tpfs}
 SYS=${TP_SYS:-/sys}
 
@@ -233,6 +241,75 @@ write_src() {   # $1=文件 $2=内容
 
 mount_one() {   # $1=src $2=target
     mount --bind "$1" "$2" 2>/dev/null || mount -o bind "$1" "$2" 2>/dev/null
+}
+
+# ============================================================
+#  跨命名空间回读验证（v2.4 新增）
+# ------------------------------------------------------------
+#  问题：bind mount 只在「执行挂载的那个 mount namespace」里可见。
+#        旧代码挂完之后只在自己进程里 cat 一次，读到的是自己的挂载，
+#        所以永远「成功」—— 但系统、游戏、温控 HAL 走 init 命名空间，
+#        读到的还是真实温度。这就是「只有自己读到伪装值」的真相。
+#
+#  做法：挂载完成后，另外开一个进程，用 nsenter 进入 PID 1 的
+#        mount namespace 去 cat 同一个路径：
+#          · 读到 == 目标值   → 全局生效，标记 ns_ok=1
+#          · 读到 != 目标值   → 只对自己生效，标记 ns_ok=0
+#          · nsenter 不可用   → unknown，不判定（不误导用户）
+#
+#  注意：这个验证本身要 fork（nsenter 是外部命令），所以只在
+#        do_start / do_set 时做一次，绝不放进 0.5 秒循环里。
+# ============================================================
+# 返回：0 = 全局生效；1 = 只在本地；2 = 无法判定
+verify_global() {
+    _vp=$1      # 节点路径
+    _vwant=$2   # 期望的原始值（与 cat 出来的字符串逐字比较）
+    [ -n "$_vp" ] || return 2
+    [ -n "$_vwant" ] || return 2
+
+    # 本命名空间先确认一下（如果本进程都读不到目标值，那肯定没成功）
+    _vlocal=$(cat "$_vp" 2>/dev/null)
+    [ "$_vlocal" = "$_vwant" ] || return 1
+
+    # 取一个样本用：能进 init ns 就一定能反映系统视角
+    _vns=""
+    if command -v nsenter >/dev/null 2>&1; then
+        _vns=$(nsenter -t 1 -m cat "$_vp" 2>/dev/null)
+        [ -z "$_vns" ] && _vns=$(nsenter -t 1 -m -U -i -p -f cat "$_vp" 2>/dev/null)
+    fi
+    if [ -z "$_vns" ] && command -v su >/dev/null 2>&1; then
+        _vns=$(su -c "nsenter -t 1 -m cat '$_vp'" 2>/dev/null)
+    fi
+
+    # 完全拿不到 init ns 的读数 ⇒ 无法判定（不要谎报成功，也不要谎报失败）
+    [ -n "$_vns" ] || return 2
+
+    [ "$_vns" = "$_vwant" ] && return 0
+    return 1
+}
+
+# 一次性验证「全部已接管节点」是否对所有命名空间可见。
+# 输出：gk=全局可见节点数  lk=只在本地可见节点数  uk=无法判定数
+# 结果写进 $NSTEST，供 out_status 报给界面。
+verify_all_global() {
+    _gk=0; _lk=0; _uk=0
+    _sample=""
+    [ -f "$MOUNTED" ] || { printf '0 0 0\n' > "$NSTEST" 2>/dev/null; return 0; }
+    while IFS='|' read -r _p _s; do
+        [ -n "$_p" ] || continue
+        is_mounted "$_p" || continue
+        _cur=$(cat "$_p" 2>/dev/null)
+        [ -n "$_cur" ] || continue
+        [ -z "$_sample" ] && _sample="$_p|$_cur"
+        verify_global "$_p" "$_cur"
+        case $? in
+            0) _gk=$(( _gk + 1 )) ;;
+            1) _lk=$(( _lk + 1 )) ;;
+            *) _uk=$(( _uk + 1 )) ;;
+        esac
+    done < "$MOUNTED"
+    printf '%s %s %s\n' "$_gk" "$_lk" "$_uk" > "$NSTEST" 2>/dev/null
+    return 0
 }
 
 # ---------------- 单节点伪装 ----------------
@@ -463,6 +540,20 @@ pid_alive() {
     [ -n "$_p" ] && kill -0 "$_p" 2>/dev/null
 }
 
+# v2.5: daemon.sh 是否在跑（决定了「方案 A」能不能用）
+#   daemon 的 pid 文件在模块根目录，tpspoof.sh 在 ext/ 下，所以是 ../ 
+daemon_running() {
+    _dp=""
+    for _cand in "$MODDIR/../iqoo_gt.pid" "/data/adb/iqoo_gt.pid"; do
+        [ -f "$_cand" ] || continue
+        _dp=$(cat "$_cand" 2>/dev/null)
+        [ -n "$_dp" ] && kill -0 "$_dp" 2>/dev/null && return 0
+    done
+    # pid 文件不可靠时兜底：直接找进程名
+    ps 2>/dev/null | grep -q '[d]aemon\.sh' && return 0
+    return 1
+}
+
 any_on() {
     for _z in $ZONES; do
         _u=$(echo "$_z" | tr 'a-z' 'A-Z')
@@ -494,7 +585,21 @@ do_start() {
     # =========================================================
     _ns_ok=0
     _ns_mode=local
-    if command -v nsenter >/dev/null 2>&1; then
+
+    # ---- 方案 B：su --mount-master（v2.5 新增，优先级最高）----
+    #  KernelSU / Magisk 的 su 都支持 --mount-master（旧别名 -M）：
+    #  它会让命令在 init 的 mount namespace 里执行，是「官方提供」的全局挂载通道，
+    #  比 nsenter 可靠得多（不需要内核有 nsenter，也不受 SELinux 对 nsenter 的限制）。
+    #  注意：不同版本参数名不一样（--mount-master / -M），两个都试。
+    if command -v su >/dev/null 2>&1; then
+        if su --mount-master -c "sh '$SELF' _apply" >/dev/null 2>&1; then
+            _ns_ok=1; _ns_mode=su-mount-master
+        elif su -M -c "sh '$SELF' _apply" >/dev/null 2>&1; then
+            _ns_ok=1; _ns_mode=su-m
+        fi
+    fi
+
+    if [ "$_ns_ok" = "0" ] && command -v nsenter >/dev/null 2>&1; then
         if nsenter -t 1 -m sh "$SELF" _apply >/dev/null 2>&1; then
             _ns_ok=1; _ns_mode=nsenter
         elif nsenter -t 1 -m -U -i -p -f sh "$SELF" _apply >/dev/null 2>&1; then
@@ -509,9 +614,11 @@ do_start() {
     fi
 
     case "$_ns_mode" in
-        nsenter)   nsenter -t 1 -m setsid sh "$SELF" _loop >/dev/null 2>&1 & ;;
-        nsenter-f) nsenter -t 1 -m -U -i -p -f setsid sh "$SELF" _loop >/dev/null 2>&1 & ;;
-        su-nsenter) su -c "nsenter -t 1 -m setsid sh '$SELF' _loop" >/dev/null 2>&1 & ;;
+        su-mount-master) su --mount-master -c "setsid sh '$SELF' _loop" >/dev/null 2>&1 & ;;
+        su-m)            su -M -c "setsid sh '$SELF' _loop" >/dev/null 2>&1 & ;;
+        nsenter)         nsenter -t 1 -m setsid sh "$SELF" _loop >/dev/null 2>&1 & ;;
+        nsenter-f)       nsenter -t 1 -m -U -i -p -f setsid sh "$SELF" _loop >/dev/null 2>&1 & ;;
+        su-nsenter)      su -c "nsenter -t 1 -m setsid sh '$SELF' _loop" >/dev/null 2>&1 & ;;
         *)
             # 退路：当前命名空间（只对自己可见，状态里会标出来）
             apply_all
@@ -526,14 +633,35 @@ do_start() {
         _ns_mode=local
     fi
     echo "$_ns_mode" > "$NSMODE" 2>/dev/null
-
     if pid_alive; then
         _n=$(wc -l < "$NODEF" 2>/dev/null)
-        if [ "$_ns_mode" = "local" ]; then
-            log "温度伪装已启动（局部命名空间，仅本进程可见），接管 ${_n:-0} 个节点"
-            echo "注意：当前只能被本进程读到伪装值，系统/游戏可能仍是真实温度"
+
+        # ★ v2.4：启动后做一次「跨命名空间回读验证」。
+        #   之前只看 ns_mode 猜是否全局生效，现在实际去 init ns 里读一遍，
+        #   用读数说话。这一步会 fork nsenter（每个节点一次），
+        #   但只在启动/改设置时做，不在 0.5 秒循环里，成本可以接受。
+        verify_all_global
+        _gk=0; _lk=0; _uk=0
+        if [ -f "$NSTEST" ]; then
+            read -r _gk _lk _uk < "$NSTEST" 2>/dev/null
+            case "$_gk" in ''|*[!0-9]*) _gk=0 ;; esac
+            case "$_lk" in ''|*[!0-9]*) _lk=0 ;; esac
+            case "$_uk" in ''|*[!0-9]*) _uk=0 ;; esac
+        fi
+
+        if [ "$_lk" -gt 0 ]; then
+            # 明确测到「只能在本地读到」⇒ 一定是局部命名空间
+            _ns_mode=local
+            echo "$_ns_mode" > "$NSMODE" 2>/dev/null
+            log "温度伪装已启动，但只在本命名空间可见（$_gk 全局 / $_lk 仅本地 / $_uk 未知）"
+            echo "注意：已接管 ${_n:-0} 个节点，但只有本进程读到伪装值，系统/游戏仍是真实温度"
+        elif [ "$_gk" -gt 0 ]; then
+            log "温度伪装已启动，已验证全局生效（$_gk 个节点在系统视角可见），接管 ${_n:-0} 个节点"
+        elif [ "$_uk" -gt 0 ]; then
+            # 拿不到 init ns 读数（没有 nsenter / SELinux 拦截）—— 不能谎报全局
+            log "温度伪装已启动（$_ns_mode），接管 ${_n:-0} 个节点；无法验证是否全局可见"
         else
-            log "温度伪装已启动（$_ns_mode，全局生效），接管 ${_n:-0} 个节点"
+            log "温度伪装已启动（$_ns_mode），接管 ${_n:-0} 个节点"
         fi
     else
         log "温度伪装启动失败"
@@ -612,7 +740,16 @@ out_status() {
     # v2.3: 把挂载所在命名空间一起报给界面，用来区分「全局生效」和「只有自己可见」
     _ns=$(cat "$NSMODE" 2>/dev/null)
     [ -n "$_ns" ] || _ns=local
-    printf '{"ok":1,"run":%s,"ns":"%s","zones":[%s]}' "$_run" "$_ns" "$_body"
+    # v2.4: 跨命名空间回读验证计数（gk=全局可见 lk=仅本地 uk=无法判定）
+    _gk=0; _lk=0; _uk=0
+    if [ -f "$NSTEST" ]; then
+        read -r _gk _lk _uk < "$NSTEST" 2>/dev/null
+        case "$_gk" in ''|*[!0-9]*) _gk=0 ;; esac
+        case "$_lk" in ''|*[!0-9]*) _lk=0 ;; esac
+        case "$_uk" in ''|*[!0-9]*) _uk=0 ;; esac
+    fi
+    printf '{"ok":1,"run":%s,"ns":"%s","gk":%s,"lk":%s,"uk":%s,"zones":[%s]}' \
+        "$_run" "$_ns" "$_gk" "$_lk" "$_uk" "$_body"
 }
 
 # ---------------- 设置 ----------------
@@ -627,6 +764,30 @@ do_set() {   # $1=zone $2=on/off $3=温度
         cfg_set "${_du}_T" "$_dt"
     fi
     cfg_set "${_du}_ON" "$_don"
+
+    # =========================================================
+    # 方案 A（v2.5）：把「真正启动」这件事交给 daemon。
+    # ---------------------------------------------------------
+    #  为什么：do_start 里的挂载只在「调用它的进程所在的 mount ns」可见。
+    #  daemon 是 service.sh 在 late_start（全局 mount ns）里 setsid 起来的，
+    #  它每 10 拍会调一次 enhance.sh watch → tpspoof.sh watch，
+    #  由它来 do_start，天然就落进全局命名空间，完全不需要 nsenter。
+    #
+    #  所以 WebUI 这条路改成：只写配置 + 建 pending 标记，然后
+    #    · daemon 在跑 → 让它的 watch 立刻拉起（最多 3 秒）
+    #    · daemon 没跑 → 才自己 do_start（方案 B 的 su --mount-master 兜底）
+    # =========================================================
+    if [ "$_don" = "1" ] && ! pid_alive; then
+        if daemon_running; then
+            # 建 pending 标记即可，daemon 下一拍（≤6 秒）就会在全局 ns 里拉起。
+            # 注意：不能用信号通知——daemon 的 USR1 已经被「策略重载」占用了。
+            mkdir -p "$RUN" 2>/dev/null
+            : > "$PENDING" 2>/dev/null
+            echo "已开启：$_dz → $(cfg_get "${_du}_T" 40)℃（已交给守护进程，最多 6 秒内全局生效）"
+            return 0
+        fi
+    fi
+
     if any_on; then
         # 引擎已经在跑：只改配置，让守护进程在它自己的（全局）命名空间里应用。
         if pid_alive; then
@@ -678,7 +839,30 @@ case "$1" in
     set)    do_set "$2" "$3" "$4" ;;
     _apply) discover_nodes; apply_all ;;
     _loop)  _loop ;;
-    watch)  if any_on; then pid_alive || do_start; else pid_alive && do_stop; fi ;;
+    watch)
+        # 单次巡检（由 daemon 调起，此时本进程就在全局 mount ns）
+        # v2.5 方案 A：WebUI 只写 pending 标记，真正的启动在这里完成。
+        if [ -f "$PENDING" ]; then
+            rm -f "$PENDING" 2>/dev/null
+            if any_on; then
+                # 先清掉可能在局部 ns 里挂的那份，避免两份挂载互相干扰
+                if pid_alive; then
+                    _p=$(cat "$PIDF" 2>/dev/null)
+                    kill -TERM "$_p" 2>/dev/null
+                    _w=0
+                    while kill -0 "$_p" 2>/dev/null && [ "$_w" -lt 6 ]; do sleep 0.5; _w=$(( _w + 1 )); done
+                    kill -0 "$_p" 2>/dev/null && kill -9 "$_p" 2>/dev/null
+                    rm -f "$PIDF" 2>/dev/null
+                fi
+                restore_all >/dev/null 2>&1
+                discover_nodes
+                do_start
+                log "温度伪装由守护进程在全局命名空间启动"
+            fi
+        fi
+        # 常规保活
+        if any_on; then pid_alive || do_start; else pid_alive && do_stop; fi
+        ;;
     alloff)
         for _z in $ZONES; do
             _u=$(echo "$_z" | tr 'a-z' 'A-Z')
