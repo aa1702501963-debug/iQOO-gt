@@ -160,6 +160,39 @@ pass_status() {
     esac
 }
 
+# ★ v2.4：状态快照路径（与 lib.sh 的 $SNAP 保持一致）
+SNAP=/data/adb/iqoo_gt.snapshot.json
+# 快照新鲜度上限（秒）。daemon 每 0.5 秒重写一次，这里留 3 秒余量：
+# 超过就认为 daemon 没在跑（或刚启动），回退到完整的 ctl.sh status。
+SNAP_MAX_AGE=3
+
+# 读快照：新鲜就直接吐出去（一次 cat，比跑整个 ctl.sh status 便宜一个数量级）；
+# 不新鲜 / 不存在 / 内容不合法 → 返回 1，让调用方走回退路径。
+snap_get() {
+    [ -f "$SNAP" ] || return 1
+    _body=$(cat "$SNAP" 2>/dev/null)
+    [ -n "$_body" ] || return 1
+    # 必须是完整 JSON（有 ok 且有收尾大括号）
+    case "$_body" in
+        *'"ok":1'*) ;;
+        *) return 1 ;;
+    esac
+    case "$_body" in
+        *'}') ;;
+        *) return 1 ;;
+    esac
+    # 新鲜度：取 ts 字段与当前时间比较
+    _ts=$(printf '%s' "$_body" | sed -n 's/.*"ts":\([0-9][0-9]*\).*/\1/p' | head -n1)
+    case "$_ts" in ''|*[!0-9]*) return 1 ;; esac
+    _now=$(date +%s 2>/dev/null || echo 0)
+    _age=$(( _now - _ts ))
+    # 允许小幅时钟回拨（_age < 0 视为刚写）
+    if [ "$_age" -lt 0 ]; then _age=0; fi
+    [ "$_age" -le "$SNAP_MAX_AGE" ] || return 1
+    printf '%s' "$_body"
+    return 0
+}
+
 # 调用 ctl.sh，失败也必须回合法 JSON
 call_ctl() {
     _r=$(sh "$CTL" "$@" 2>/dev/null)
@@ -200,6 +233,15 @@ fi
 
 case "$ACT" in
     status)
+        pass_status
+        ;;
+    snap)
+        # ★ v2.4：高频状态读数的快速路径。
+        #   快照新鲜就直接返回（一次 cat），否则回退到完整 status。
+        #   前端仍然拿得到全部字段：快照里的字段会覆盖到缓存的状态对象上。
+        if snap_get; then
+            exit 0
+        fi
         pass_status
         ;;
     ping)
@@ -304,6 +346,16 @@ case "$ACT" in
         _tp=$(sh "$MODDIR/ext/tpspoof.sh" status 2>/dev/null)
         case "$_tp" in \{*) ;; *) _tp='{"ok":1,"run":0,"zones":[]}' ;; esac
         printf '{"ok":1,"msg":"%s","data":%s}' "$(jstr "${_r:-已全部关闭}")" "$_tp"
+        exit 0
+        ;;
+
+    tpsafe)
+        # ★ v2.6：强制还原（从原值保险副本）
+        #   用于温度卡在伪装值、或关闭后没还原干净时抢救。
+        _r=$(sh "$MODDIR/ext/tpspoof.sh" restoresafe 2>/dev/null)
+        _tp=$(sh "$MODDIR/ext/tpspoof.sh" status 2>/dev/null)
+        case "$_tp" in \{*) ;; *) _tp='{"ok":1,"run":0,"zones":[]}' ;; esac
+        printf '{"ok":1,"msg":"%s","data":%s}' "$(jstr "${_r:-已强制还原}")" "$_tp"
         exit 0
         ;;
 
