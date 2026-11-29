@@ -10,7 +10,7 @@
   var $ = function (id) { return document.getElementById(id); };
   var APP_NAME = 'Vivo iQOO充电管理';
   var APP_FULL = 'Vivo iQOO充电管理、温度伪装';
-  var APP_VER = 'v1.3.0';
+  var APP_VER = 'v1.3.1';
 
   /* ---------------- KSU / APatch 桥接探测 ---------------- */
   var KSU = null;
@@ -241,11 +241,11 @@
     4: { name: '交给手机', desc: '完全不干预，原厂策略', ico: '↩', tag: '原厂' }
   };
   var TP_META = [
-    { k: 'batt', name: '电池温度', desc: '最影响充电速度的一路' },
-    { k: 'cpu', name: '处理器温度', desc: '大核一热就锁频、掉帧' },
-    { k: 'gpu', name: '图形芯片温度', desc: '管画面，热了游戏掉帧' },
-    { k: 'ddr', name: '运行内存温度', desc: '管后台能开多少个应用' },
-    { k: 'cam', name: '摄像头温度', desc: '录像、直播容易过热' }
+    { k: 'batt', name: '电池温度', short: '电池', desc: '最影响充电速度的一路' },
+    { k: 'cpu', name: '处理器温度', short: '处理器', desc: '大核一热就锁频、掉帧' },
+    { k: 'gpu', name: '图形芯片温度', short: '图形', desc: '管画面，热了游戏掉帧' },
+    { k: 'ddr', name: '运行内存温度', short: '内存', desc: '管后台能开多少个应用' },
+    { k: 'cam', name: '摄像头温度', short: '摄像头', desc: '录像、直播容易过热' }
   ];
   var TP_ZONE = {};
   for (var _z = 0; _z < TP_META.length; _z++) { TP_ZONE[TP_META[_z].k] = TP_META[_z]; }
@@ -253,14 +253,15 @@
   /* ---------------- 首页 ---------------- */
   function renderHome(o) {
     var pw = num(o.pw, 0);
-    setText('vPw', f1(pw));
+    var dischg = String(o.status || '') === 'Discharging';
+    setText('vPw', f1(dischg ? -Math.abs(pw) : pw));
     setText('vSoc', num(o.soc, -1) >= 0 ? num(o.soc, 0) : '—');
     setText('vTemp', tempC(o.temp));
     setText('vIbat', num(o.ibat, 0) ? Math.abs(num(o.ibat, 0)) : '0');
     var vb = num(o.vbat, 0);
     setText('vVbat', vb > 0 ? (vb / 1000).toFixed(2) : '—');
 
-    var ratio = Math.max(0, Math.min(1, pw / 100));
+    var ratio = Math.max(0, Math.min(1, (dischg ? 0 : pw) / 100));
     var ring = $('ringFg');
     if (ring) { ring.style.strokeDashoffset = String(326.7 * (1 - ratio)); }
 
@@ -276,7 +277,6 @@
     var up = num(o.upper, 0);
     var orig = num(o.origUpper, 0);
     setText('vUpper', up > 0 ? (up + '%' + (orig > 0 && up !== orig ? ' / ' + orig + '%' : '')) : '—');
-    setText('vScr', num(o.screen, -1) === 1 ? '亮屏' : num(o.screen, -1) === 0 ? '熄屏' : '—');
     setText('vRtemp', tempC(o.realTemp));
     setText('dmTxt', num(o.daemon, 0) === 1 ? '运行中' : '已停止');
 
@@ -312,6 +312,10 @@
       if (num(tpLast.zones[i].on, 0) === 1) { n++; }
     }
     return n ? ('已开 ' + n + ' 项') : '未开启';
+  }
+
+  function isDischarging() {
+    return String((last && last.status) || '') === 'Discharging';
   }
 
   function recordPw(o) {
@@ -394,6 +398,22 @@
     return { t: '已开启，但没接管到节点', c: 'ro' };
   }
 
+  function tpTopHTML() {
+    var h = '';
+    for (var i = 0; i < TP_META.length; i++) {
+      var meta = TP_META[i];
+      var z = zoneOf(meta.k);
+      var on = z && num(z.on, 0) === 1;
+      var cur = (z && num(z.cur, -1) > 0) ? tempC(z.cur) : '—';
+      var t = z ? num(z.t, 38) : 38;
+      h += '<div class="tp-cell" data-tp-cell="' + meta.k + '">' +
+        '<span class="n">' + meta.short + '</span>' +
+        '<b data-tp-cur="' + meta.k + '"' + (on ? ' class="fake"' : '') + '>' + cur + '</b><i>℃</i>' +
+        '<small data-tp-top-tgt="' + meta.k + '">目标 ' + t + '℃</small></div>';
+    }
+    return h;
+  }
+
   function tpRowsHTML() {
     var h = '';
     for (var i = 0; i < TP_META.length; i++) {
@@ -406,8 +426,8 @@
       h += '<div class="tp-card" data-z="' + meta.k + '">' +
         '<div class="tp-head"><div class="tp-name"><b>' + meta.name + '</b><small>' + meta.desc + '</small></div>' +
         '<label class="switch"><input type="checkbox" data-tpsw="' + meta.k + '"' + (on ? ' checked' : '') + '><i></i></label></div>' +
-        '<div class="tp-live"><span class="now">系统 <b data-tp-cur="' + meta.k + '"' + (on ? ' class="fake"' : '') + '>' + cur + '</b>℃</span>' +
-        '<span class="target">目标 <b data-tp-tgt="' + meta.k + '">' + t + '</b>℃</span></div>' +
+        '<div class="tp-live"><span class="target">目标 <b data-tp-tgt="' + meta.k + '">' + t + '</b>℃</span>' +
+        '<span class="now" style="font-size:11px">' + (on ? '伪装中' : '未开启') + '</span></div>' +
         '<div class="tp-status ' + si.c + '" data-tp-st="' + meta.k + '">' + si.t + '</div>' +
         '</div>';
     }
@@ -430,6 +450,9 @@
       });
       document.querySelectorAll('[data-tp-tgt="' + k + '"]').forEach(function (el) {
         el.textContent = z ? num(z.t, 38) : 38;
+      });
+      document.querySelectorAll('[data-tp-top-tgt="' + k + '"]').forEach(function (el) {
+        el.textContent = '目标 ' + (z ? num(z.t, 38) : 38) + '℃';
       });
       document.querySelectorAll('[data-tp-st="' + k + '"]').forEach(function (el) {
         el.textContent = si.t;
@@ -547,7 +570,7 @@
   }
 
   function syncTimers() {
-    if (hasSheet('tp')) {
+    if (hasSheet('tp') || hasSheet('tpZone') || hasSheet('tpNodes')) {
       if (!tpTimer) { tpTimer = setInterval(function () { loadTp(true); }, 500); }
     } else if (tpTimer) {
       clearInterval(tpTimer); tpTimer = null;
@@ -642,7 +665,6 @@
       '<div class="detail-item"><span class="k">恢复温度</span><span class="v" data-md="tdown">' + (num(o.effTDown, 0) > 0 ? (num(o.effTDown, 0) / 10).toFixed(0) + '<small>℃</small>' : '—') + '</span></div>' +
       '<div class="detail-item"><span class="k">功率上限</span><span class="v" data-md="pwr">' + (effP > 0 ? effP + '<small>W</small>' : '不限') + '</span></div>' +
       '<div class="detail-item"><span class="k">电流上限</span><span class="v">' + (num(o.maxFcc, 0) > 0 ? num(o.maxFcc, 0) + '<small>mA</small>' : '—') + '</span></div>' +
-      '<div class="detail-item"><span class="k">屏幕策略</span><span class="v">' + (num(o.screen, -1) === 1 ? '亮屏也管' : '熄屏才管') + '</span></div>' +
       '<div class="detail-item"><span class="k">保护进程</span><span class="v">' + (num(o.daemon, 0) === 1 ? '运行中' : '已停止') + '</span></div>' +
       '</div>' +
       (m === 1 ? '<div class="note warn" style="margin-top:10px">低温慢充把功率压在 15W 以内，温度低、充得稳。功率很小时个别充电器会判成电流太小而停充，模块会自动放开限流 30 秒重新握手，再按设定功率接管。</div>' : '') +
@@ -737,7 +759,10 @@
 
   /* ---------------- 温度伪装面板 ---------------- */
   function openTpPanel() {
-    var body = '<div class="sec"><div class="sec-title">五路温度 · 实时监测</div><div id="tpList">' + tpRowsHTML() + '</div>' +
+    var body = '<div class="sec"><div class="sec-title">五路温度 · 0.5 秒刷新</div>' +
+      '<div class="tp-top" id="tpTop">' + tpTopHTML() + '</div>' +
+      '<div class="note" style="margin-top:9px">这里就是系统此刻读到的温度；开了伪装后，显示的是模块让系统看到的温度。</div></div>' +
+      '<div class="sec" style="margin-top:12px"><div class="sec-title">每一路单独设置</div><div id="tpList">' + tpRowsHTML() + '</div>' +
       '<div class="note">开关打开后，模块会让系统读到你设定的温度；真实温度仍用于保护，不会把手机烧了。点某一行可以单独调目标值和看接管方式。</div></div>';
     var foot = '<button id="btnTpAllOff" class="btn btn-danger">全部关闭并还原</button>' +
       '<button id="btnTpDone" class="btn btn-primary">完成</button>';
@@ -841,7 +866,8 @@
 
   /* ---------------- 功率曲线 ---------------- */
   function chartPanelHTML() {
-    return '<div class="card" style="padding:12px 10px 8px">' +
+    return '<div id="chartEmpty" class="note warn" hidden style="margin-bottom:10px">正在放电，这次不显示功率曲线；插上充电会自动开始记录。</div>' +
+      '<div class="card" id="pwCard" style="padding:12px 10px 8px">' +
       '<canvas id="pwChart" style="width:100%;height:220px;display:block"></canvas>' +
       '<div style="display:flex;gap:14px;align-items:center;justify-content:center;margin:6px 0 2px;font-size:10.5px;color:var(--fg3)">' +
       '<span style="display:inline-flex;align-items:center;gap:5px"><i style="width:16px;height:3px;border-radius:2px;background:#2b7fff;display:inline-block"></i>整机功率</span>' +
@@ -864,6 +890,11 @@
   }
 
   function updateChartMeta() {
+    var off = isDischarging();
+    var card = $('pwCard');
+    var empty = $('chartEmpty');
+    if (card) { card.hidden = off; }
+    if (empty) { empty.hidden = !off; }
     var meta = $('pwMeta');
     if (!meta) { return; }
     var lastP = pwHist.length ? pwHist[pwHist.length - 1] : null;
@@ -880,6 +911,11 @@
   function drawPwChart() {
     var c = $('pwChart');
     if (!c) { return; }
+    if (isDischarging()) {
+      var cx = c.getContext('2d');
+      if (cx) { cx.clearRect(0, 0, c.width, c.height); }
+      return;
+    }
     var w = c.clientWidth || 320;
     var h = c.clientHeight || 220;
     var dpr = window.devicePixelRatio || 1;
@@ -997,7 +1033,7 @@
       toolRow('fan', '风', '风扇增强', num(o.fanOk, 0) === 1 ? '本机支持，可按需开启' : '本机没有检测到风扇节点', '') +
       toolRow('params', '调', '高级参数', '停充温度、功率、电流、延迟', '') +
       '<div class="sec-title" style="margin-top:14px">查看</div>' +
-      toolRow('device', '机', '设备信息', '型号、平台、温控档、屏幕', '') +
+      toolRow('device', '机', '设备信息', '型号、平台、SoC、温控档', '') +
       toolRow('log', '志', '运行日志', '最近 200 行，0.5 秒刷新', '') +
       toolRow('update', '↻', '检查更新', '对接 GitHub 仓库 · 当前 ' + APP_VER, '') +
       toolRow('about', 'i', '关于', APP_FULL + ' · ' + APP_VER, '') +
@@ -1040,7 +1076,6 @@
       '<div class="detail-item"><span class="k">当前状态</span><span class="v">' + (on ? '正常守护' : '没有保护') + '</span></div>' +
       '<div class="detail-item"><span class="k">硬停温度</span><span class="v">' + tempC(o.hardT) + '<small>℃</small></span></div>' +
       '<div class="detail-item"><span class="k">真实电池温度</span><span class="v">' + tempC(o.realTemp) + '<small>℃</small></span></div>' +
-      '<div class="detail-item"><span class="k">屏幕</span><span class="v">' + (num(o.screen, -1) === 1 ? '亮屏' : '熄屏') + '</span></div>' +
       '</div><div class="note" style="margin-top:10px">停了保护进程，温度伪装仍然可以单独开关，但到线停充、功率限制都不会执行。</div></div>';
     var foot = '<button id="dmStart" class="btn btn-primary"' + (on ? ' disabled' : '') + '>启动保护</button>' +
       '<button id="dmStop" class="btn btn-danger"' + (!on ? ' disabled' : '') + '>停止保护</button>';
@@ -1099,7 +1134,6 @@
       '<div class="devitem"><span class="k">芯片平台</span><span class="v">' + escapeHtml(plat) + '</span></div>' +
       '<div class="devitem"><span class="k">SoC 型号</span><span class="v">' + escapeHtml(txt(o.socModel)) + '</span></div>' +
       '<div class="devitem"><span class="k">温控档</span><span class="v">' + escapeHtml(txt(o.profile)) + '</span></div>' +
-      '<div class="devitem"><span class="k">屏幕状态</span><span class="v">' + (num(o.screen, -1) === 1 ? '亮屏' : '熄屏') + '</span></div>' +
       '<div class="devitem"><span class="k">当前档位</span><span class="v">' + (MODE_META[num(o.mode, 4)] || MODE_META[4]).name + '</span></div>' +
       '</div>' +
       '<div class="caps"><span class="cap ' + (num(o.daemon, 0) === 1 ? 'on' : '') + '">保护进程</span>' +
@@ -1218,7 +1252,6 @@
   var bgmBtn = null;
   var bgmWanted = true;
   var bgmBlocked = false;
-  var bgmHinted = false;
   var bgmArmed = false;
   var bgmUrl = null;
 
@@ -1236,9 +1269,6 @@
     if (!bgmWanted) {
       bgmBtn.classList.add('off');
       bgmBtn.title = '背景音乐：关（点一下打开）';
-    } else if (bgmBlocked) {
-      bgmBtn.classList.add('blocked');
-      bgmBtn.title = '浏览器拦住了自动播放，点一下开始';
     } else {
       bgmBtn.classList.add('on');
       bgmBtn.title = '背景音乐：开（点一下关闭）';
@@ -1256,7 +1286,13 @@
 
   function bgmGesture() {
     bgmDisarm();
-    if (bgmWanted) { bgmPlay(); }
+    if (!bgmWanted || !bgmEl) { return; }
+    try { bgmEl.muted = false; bgmEl.volume = 0.35; } catch (e) { /* 忽略 */ }
+    if (bgmEl.paused) { bgmPlay(); return; }
+    // 有的内核/WebView 在取消静音的那一刻会自己暂停一次，这里补一次
+    setTimeout(function () {
+      if (bgmWanted && bgmEl && bgmEl.paused) { bgmPlay(); }
+    }, 140);
   }
 
   function bgmArm() {
@@ -1268,32 +1304,36 @@
     document.addEventListener('keydown', bgmGesture, true);
   }
 
-  function bgmHint() {
-    if (bgmHinted) { return; }
-    bgmHinted = true;
-    toast('浏览器拦住了自动播放，点一下屏幕或右上角 ♪ 就能听');
+  // 没拿到有声播放许可时：先静音起播（浏览器一定放行），
+  // 之后第一次触屏自动恢复音量。界面不提示、不闪橙色、不弹任何“被拦截”。
+  function bgmQuiet() {
+    if (!bgmEl || !bgmWanted) { return; }
+    try {
+      bgmEl.muted = true;
+      var p = bgmEl.play();
+      if (p && typeof p.catch === 'function') {
+        p.catch(function () { bgmArm(); });
+      }
+    } catch (e) { /* 忽略 */ }
+    bgmArm();
   }
 
   function bgmPlay() {
     if (!bgmEl || !bgmWanted) { return; }
+    bgmEl.volume = 0.35;
+    var p = null;
     try {
       bgmEl.muted = false;
-      bgmEl.volume = 0.35;
-      var p = bgmEl.play();
-      if (p && typeof p.catch === 'function') {
-        p.catch(function () {
-          bgmBlocked = true; bgmArm(); bgmPaint(); bgmHint();
-        });
-      }
+      p = bgmEl.play();
     } catch (e) {
-      bgmBlocked = true; bgmArm(); bgmPaint(); bgmHint();
+      bgmQuiet();
       return;
     }
-    setTimeout(function () {
-      if (bgmWanted && bgmEl && bgmEl.paused) {
-        bgmBlocked = true; bgmArm(); bgmPaint(); bgmHint();
-      }
-    }, 700);
+    if (p && typeof p.catch === 'function') {
+      p.catch(function () { bgmQuiet(); });
+    } else if (!p) {
+      bgmQuiet();
+    }
   }
 
   function bgmInit() {
@@ -1324,7 +1364,7 @@
 
     bgmEl.addEventListener('playing', function () {
       bgmBlocked = false;
-      bgmDisarm();
+      if (bgmEl.muted) { bgmArm(); } else { bgmDisarm(); }
       bgmPaint();
     });
     bgmEl.addEventListener('pause', function () {
@@ -1340,14 +1380,14 @@
     if (bgmBtn) {
       bgmBtn.addEventListener('click', function (e) {
         e.stopPropagation();
-        if (bgmBlocked && bgmWanted) {
-          bgmPlay();
-          return;
-        }
         bgmWanted = !bgmWanted;
         try { localStorage.setItem('iqoo_bgm', bgmWanted ? '1' : '0'); } catch (e2) {}
-        if (bgmWanted) { bgmPlay(); }
-        else { try { bgmEl.pause(); } catch (e3) {} }
+        if (bgmWanted) {
+          try { bgmEl.muted = false; } catch (e4) { /* 忽略 */ }
+          bgmPlay();
+        } else {
+          try { bgmEl.pause(); } catch (e3) { /* 忽略 */ }
+        }
         bgmPaint();
       });
     }

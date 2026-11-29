@@ -1,7 +1,7 @@
 id=iqoo_gt
 name=Vivo iQOO充电管理、温度伪装
-version=v1.3.0
-versionCode=10030
+version=v1.3.1
+versionCode=10031
 author=雪花
 description=充电模式、功率曲线、分区温度伪装、保护进程与在线检查更新，全部用大白话设置；默认交给手机原厂，不动任何节点。
 updateJson=https://raw.githubusercontent.com/aa1702501963-debug/iQOO-gt/main/update.json
