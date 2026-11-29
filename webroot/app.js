@@ -10,7 +10,7 @@
   var $ = function (id) { return document.getElementById(id); };
   var APP_NAME = 'Vivo iQOO充电管理';
   var APP_FULL = 'Vivo iQOO充电管理、温度伪装';
-  var APP_VER = 'v2.2';
+  var APP_VER = 'v2.3';
 
   /* ---------------- KSU / APatch 桥接探测 ---------------- */
   var KSU = null;
@@ -255,17 +255,43 @@
   for (var _z = 0; _z < TP_META.length; _z++) { TP_ZONE[TP_META[_z].k] = TP_META[_z]; }
 
   /* ---------------- 首页 ---------------- */
-  function renderHome(o) {
+  /* =============================================================
+   * 功率口径（v2.3 统一）
+   * -------------------------------------------------------------
+   * 后端给了两个值：
+   *   pw   = 电池侧 电压×电流（VM×IM）——含屏幕/CPU 等负载，是「整机功率」
+   *   pwin = 充电口 电压×电流（UB×UI）——是真正灌进电池的「充电功率」
+   * v2.2 之前主页和曲线都用了 pw，所以显示值偏大、放电时还会变成负数。
+   * 现在统一只认「充电功率」，并按下面的顺序取最可信的那个：
+   *   1) pwin > 0.2  → 用 pwin（充电口实测，最准）
+   *   2) 否则 pwin 读不到（部分机型 usb 节点无 current_now）
+   *      → 退回 pw（电池侧），但只在充电时用
+   *   3) 放电 → 0
+   * ============================================================= */
+  function chgPower(o) {
+    var pin = num(o.pwin, -1);
     var pw = num(o.pw, 0);
+    var st = String(o.status || '');
+    if (st === 'Discharging' || st === 'Not charging') {
+      /* 放电/未充：充电功率就是 0，不显示负数整机功率 */
+      return 0;
+    }
+    if (pin > 0.2) { return pin; }
+    if (pin === 0 && pw > 0.2) { return pw; }   /* usb 节点缺失时的兜底 */
+    return pw > 0.2 ? pw : 0;
+  }
+
+  function renderHome(o) {
+    var pw = chgPower(o);
     var dischg = String(o.status || '') === 'Discharging';
-    setText('vPw', f1(dischg ? -Math.abs(pw) : pw));
+    /* 充电功率不显示负数：放电就是 0.0 */
+    setText('vPw', f1(pw));
     setText('vSoc', num(o.soc, -1) >= 0 ? num(o.soc, 0) : '—');
     setText('vTemp', tempC(o.temp));
     setText('vIbat', num(o.ibat, 0) ? Math.abs(num(o.ibat, 0)) : '0');
     var vb = num(o.vbat, 0);
     setText('vVbat', vb > 0 ? (vb / 1000).toFixed(2) : '—');
-
-    var ratio = Math.max(0, Math.min(1, (dischg ? 0 : pw) / 100));
+    var ratio = Math.max(0, Math.min(1, pw / 100));
     var ring = $('ringFg');
     if (ring) { ring.style.strokeDashoffset = String(326.7 * (1 - ratio)); }
 
@@ -323,12 +349,13 @@
   }
 
   function recordPw(o) {
-    var pw = num(o.pw, 0);
+    /* 只记录充电功率：放电/未充电时不进历史（曲线会冻结而不是往左推空数据） */
+    var pw = chgPower(o);
     var st = String(o.status || '');
-    var charging = (st === 'Charging' || st === 'Full' || pw > 0.5);
+    var charging = (st === 'Charging' || st === 'Full') && pw > 0.2;
     if (!charging) { chargingNow = false; return; }
     chargingNow = true;
-    pwHist.push({ t: Date.now(), pw: pw, pin: num(o.pwin, 0) });
+    pwHist.push({ t: Date.now(), pw: pw });
     while (pwHist.length > PW_MAX) { pwHist.shift(); }
   }
 
@@ -408,6 +435,28 @@
     return '未接管';
   }
 
+  /* 把「生效范围」翻译成人话：这是 v2.3 新增的关键提示。
+     之前用户开完伪装，只有 WebUI 自己读到假温度，系统和游戏还是真温度，
+     界面上却显示「已生效」，很容易误判。现在明确区分两种状态。 */
+  function renderTpNs(ns) {
+    var box = $('tpNs');
+    if (!box) { return; }
+    var s = String(ns || '');
+    if (!s) { box.hidden = true; return; }
+    box.hidden = false;
+    if (s === 'local') {
+      box.innerHTML = '<b style="color:var(--warn)">只对模块自己生效</b><br>' +
+        '当前无法进入系统命名空间，所以系统、游戏、温控 HAL 读到的仍是真实温度。' +
+        '常见原因是内核缺少 nsenter 或 SELinux 禁止切换命名空间。' +
+        '建议：在 KernelSU 里把本模块设为「挂载命名空间：全局」，或换个支持 nsenter 的内核。';
+      box.className = 'note warn';
+    } else {
+      box.innerHTML = '<b style="color:var(--ok)">全局生效</b>（' + escapeHtml(s) + '）<br>' +
+        '系统、游戏、温控 HAL 读到的都是伪装后的温度。';
+      box.className = 'note';
+    }
+  }
+
   function stInfo(z) {
     if (!z || num(z.on, 0) !== 1) { return { t: '未开启', c: '' }; }
     var ok = num(z.ok, 0), total = num(z.total, 0);
@@ -453,44 +502,64 @@
     return h;
   }
 
+  /* v2.3：只在文字真的变了才写 DOM。
+     直接 el.textContent = x 即使值相同也会让浏览器标记为「可能变更」，
+     0.5 秒一次 × 十几个节点 × 五个温度区，累积起来就是可感知的卡顿。 */
+  function setTxt(el, v) {
+    var s = String(v);
+    if (el.textContent !== s) { el.textContent = s; }
+  }
+
   function renderTp(o) {
     if (!o || o.ok !== 1) { return; }
     tpLast = o;
     setText('tileTpSub', tpSummary());
+    renderTpNs(o.ns);
     for (var i = 0; i < TP_META.length; i++) {
-      var k = TP_META[i].k;
-      var z = zoneOf(k);
-      var on = z && num(z.on, 0) === 1;
-      var cur = (z && num(z.cur, -1) > 0) ? tempC(z.cur) : '—';
-      var si = stInfo(z);
+      /* v2.3：用 IIFE 把每次迭代的 k/z/on/cur/si 锁住。
+         var 在 for 里是函数级作用域，闭包共享同一份变量；
+         一旦有异步或异常中断，就会读到最后一次迭代的值，
+         表现为「某一格数字和别的一模一样」。包一层最稳。 */
+      var _m = TP_META[i];
+      var _z = zoneOf(_m.k);
+      renderTpZone(_m.k, _z,
+        !!(_z && num(_z.on, 0) === 1),
+        (_z && num(_z.cur, -1) > 0) ? tempC(_z.cur) : '—',
+        stInfo(_z));
+    }
+  }
+
+  /* 单独一路的渲染：参数全部显式传入，不依赖外层循环变量 */
+  function renderTpZone(k, z, on, cur, si) {
       document.querySelectorAll('[data-tp-cur="' + k + '"]').forEach(function (el) {
-        el.textContent = cur;
+        setTxt(el, cur);
         cls(el, 'fake', !!on);
       });
       document.querySelectorAll('[data-tp-tgt="' + k + '"]').forEach(function (el) {
-        el.textContent = z ? num(z.t, 38) : 38;
+        setTxt(el, z ? num(z.t, 38) : 38);
       });
       document.querySelectorAll('[data-tp-top-tgt="' + k + '"]').forEach(function (el) {
-        el.textContent = '目标 ' + (z ? num(z.t, 38) : 38) + '℃';
+        setTxt(el, '目标 ' + (z ? num(z.t, 38) : 38) + '℃');
       });
       document.querySelectorAll('[data-tp-st="' + k + '"]').forEach(function (el) {
-        el.textContent = si.t;
-        el.className = 'tp-status ' + si.c;
+        setTxt(el, si.t);
+        var want = 'tp-status ' + si.c;
+        if (el.className !== want) { el.className = want; }
       });
       document.querySelectorAll('[data-tpsw="' + k + '"]').forEach(function (el) {
-        el.checked = !!on;
+        if (el.checked !== !!on) { el.checked = !!on; }
       });
-      document.querySelectorAll('[data-zcur="' + k + '"]').forEach(function (el) { el.textContent = cur; });
+      document.querySelectorAll('[data-zcur="' + k + '"]').forEach(function (el) { setTxt(el, cur); });
       document.querySelectorAll('[data-zbefore="' + k + '"]').forEach(function (el) {
-        el.textContent = z && num(z.before, -1) >= 0 ? tempC(z.before) : '—';
+        setTxt(el, z && num(z.before, -1) >= 0 ? tempC(z.before) : '—');
       });
       document.querySelectorAll('[data-znodes="' + k + '"]').forEach(function (el) {
-        el.textContent = z ? (num(z.ok, 0) + ' / ' + num(z.total, 0)) : '—';
+        setTxt(el, z ? (num(z.ok, 0) + ' / ' + num(z.total, 0)) : '—');
       });
-      document.querySelectorAll('[data-zmethod="' + k + '"]').forEach(function (el) { el.textContent = mLabel(z && z.m); });
-      document.querySelectorAll('[data-zstate="' + k + '"]').forEach(function (el) { el.textContent = si.t; });
-      document.querySelectorAll('[data-ztotal="' + k + '"]').forEach(function (el) { el.textContent = z ? num(z.total, 0) : 0; });
-      document.querySelectorAll('[data-zok="' + k + '"]').forEach(function (el) { el.textContent = z ? num(z.ok, 0) : 0; });
+      document.querySelectorAll('[data-zmethod="' + k + '"]').forEach(function (el) { setTxt(el, mLabel(z && z.m)); });
+      document.querySelectorAll('[data-zstate="' + k + '"]').forEach(function (el) { setTxt(el, si.t); });
+      document.querySelectorAll('[data-ztotal="' + k + '"]').forEach(function (el) { setTxt(el, z ? num(z.total, 0) : 0); });
+      document.querySelectorAll('[data-zok="' + k + '"]').forEach(function (el) { setTxt(el, z ? num(z.ok, 0) : 0); });
       document.querySelectorAll('[data-zrange="' + k + '"]').forEach(function (el) {
         /* 用户正在拖 / 正在聚焦输入时不要回写，否则一拖就被 0.5 秒刷新拉回去 */
         if (document.activeElement === el) { return; }
@@ -498,14 +567,13 @@
         var tv = z ? num(z.t, 38) : 38;
         if (String(tv) !== String(el.value)) {
           el.value = tv;
-          document.querySelectorAll('[data-zval="' + k + '"]').forEach(function (v) { v.textContent = tv; });
+          document.querySelectorAll('[data-zval="' + k + '"]').forEach(function (v) { setTxt(v, tv); });
         }
       });
       document.querySelectorAll('[data-zval="' + k + '"]').forEach(function (el) {
         if (el.getAttribute('data-drag') === '1') { return; }
-        el.textContent = z ? num(z.t, 38) : 38;
+        setTxt(el, z ? num(z.t, 38) : 38);
       });
-    }
   }
 
   var tpChain = Promise.resolve();
@@ -515,7 +583,12 @@
        这里每步自己 catch，链本身永远不断。 */
     var zoneName = (TP_ZONE[k] && TP_ZONE[k].name) || k;
     tpChain = tpChain.then(function () {
-      return call({ act: 'tpset', z: k, on: on ? 1 : 0, t: t });
+      /* v2.3：关闭时不传温度，避免把「当前显示值」误写进配置。
+         之前关闭也带着 t，后端 do_set 会先 cfg_set _T 再 cfg_set _ON 0，
+         等于用户关一次开关，目标温度就被改成当时的读数了。 */
+      var p = { act: 'tpset', z: k, on: on ? 1 : 0 };
+      if (on && t !== undefined && t !== null && t !== '') { p.t = t; }
+      return call(p);
     }).then(function (o) {
       if (o && o.ok === 1) {
         if (o.data && o.data.zones) { renderTp(o.data); } else { loadTp(true); }
@@ -549,6 +622,10 @@
     mask.hidden = false;
     document.body.classList.add('sheet-open');
     document.body.style.overflow = 'hidden';
+    /* 面板打开：星空降到 12fps，把 GPU 让给磨砂/阴影/动画。
+       之前这里没降帧，canvas 还在 30fps 全屏重绘，和 backdrop-filter 抢合成器，
+       表现就是打开二级/三级面板时闪一下、滑动还发卡。 */
+    if (window.__iqooSky && window.__iqooSky.slow) { window.__iqooSky.slow(); }
     var el = document.createElement('div');
     el.className = 'sheet';
     el.dataset.name = name;
@@ -575,14 +652,21 @@
     var el = item.el;
     if (sheetStack.length) { sheetStack[sheetStack.length - 1].el.classList.remove('lower'); }
     el.classList.add('leaving');
-    setTimeout(function () {
+    /* 等动画真正结束再移除，避免「还没画完就抽掉」造成的闪白 */
+    var removed = false;
+    var doRemove = function () {
+      if (removed) { return; }
+      removed = true;
       if (el.parentNode) { el.parentNode.removeChild(el); }
-    }, 200);
+    };
+    el.addEventListener('animationend', doRemove);
+    setTimeout(doRemove, 260);
     if (!sheetStack.length) {
       var mask = $('sheetMask');
       if (mask) { mask.hidden = true; }
       document.body.classList.remove('sheet-open');
       document.body.style.overflow = '';
+      if (window.__iqooSky && window.__iqooSky.restore) { window.__iqooSky.restore(); }
     }
     syncTimers();
     refreshOpen();
@@ -601,6 +685,7 @@
     if (mask) { mask.hidden = true; }
     document.body.classList.remove('sheet-open');
     document.body.style.overflow = '';
+    if (window.__iqooSky && window.__iqooSky.restore) { window.__iqooSky.restore(); }
     syncTimers();
   }
 
@@ -645,10 +730,14 @@
   function refreshOpen() {
     var top = topSheet();
     if (!top) { return; }
+    /* v2.3：面板里只更新「会变的那几个数」，不要整块重绘。
+       旧实现每次 refresh（0.5 秒）都会把 tp 面板所有 data-* 节点重写一遍，
+       等于每 0.5 秒强制一次全量样式重算，叠加磨砂后就是卡顿的来源。 */
     if (top.name === 'mode') { updateModeSheet(top.el); }
     else if (top.name === 'modeDetail') { updateModeDetail(top.el); }
-    else if (top.name === 'tp') { if (tpLast) { renderTp(tpLast); } }
-    else if (top.name === 'tpZone' || top.name === 'tpNodes') { if (tpLast) { renderTp(tpLast); } }
+    else if (top.name === 'tp' || top.name === 'tpZone') {
+      /* 温度面板自己有 0.5 秒的 tpTimer，这里不重复触发 */
+    }
     else if (top.name === 'chart') { drawPwChart(); updateChartMeta(); }
     else if (top.name === 'tools') { updateToolsSheet(top.el); }
   }
@@ -830,7 +919,8 @@
   function openTpPanel() {
     var body = '<div class="sec"><div class="sec-title">五路温度 · 0.5 秒刷新</div>' +
       '<div class="tp-top" id="tpTop">' + tpTopHTML() + '</div>' +
-      '<div class="note" style="margin-top:9px">这里就是系统此刻读到的温度；开了伪装后，显示的是模块让系统看到的温度。</div></div>' +
+      '<div class="note" style="margin-top:9px">这里就是系统此刻读到的温度；开了伪装后，显示的是模块让系统看到的温度。</div>' +
+      '<div id="tpNs" class="note" style="margin-top:9px">正在检测生效范围…</div></div>' +
       '<div class="sec" style="margin-top:12px"><div class="sec-title">每一路单独设置</div><div id="tpList">' + tpRowsHTML() + '</div>' +
       '<div class="note">开关打开后，模块会让系统读到你设定的温度；真实温度仍用于保护，不会把手机烧了。点某一行可以单独调目标值和看接管方式。</div></div>';
     var foot = '<button id="btnTpAllOff" class="btn btn-danger">全部关闭并还原</button>' +
@@ -841,7 +931,12 @@
         cb.addEventListener('change', function () {
           var k = cb.getAttribute('data-tpsw');
           var z = zoneOf(k);
-          setTp(k, cb.checked ? 1 : 0, z ? num(z.t, 38) : 38);
+          /* v2.3：开启时直接用「配置里的目标温度」生效，不再依赖用户先拖滑块。
+             旧代码这里传的是 z.t（当前值），第一次开时 z 可能还不存在，
+             于是回落到 38℃ 之外的值，看起来像「要先调一下才生效」。 */
+          var t = z ? num(z.t, 38) : 38;
+          if (!z || !num(z.t, 0)) { t = 38; }
+          setTp(k, cb.checked ? 1 : 0, t);
         });
       });
       el.querySelectorAll('.tp-card').forEach(function (card) {
@@ -906,6 +1001,15 @@
         range.addEventListener('touchend', function () { range.removeAttribute('data-drag'); });
         range.addEventListener('change', function () {
           range.removeAttribute('data-drag');
+          var zz = zoneOf(k);
+          var isOn = zz && num(zz.on, 0) === 1;
+          if (!isOn) {
+            /* v2.3：未开启时就拖滑块，不应该偷偷把它打开（旧行为），
+               但也不能什么都不做——直接按「开启并使用这个目标值」处理，并提示。 */
+            setTp(k, 1, num(range.value, 38));
+            toast('已开启这一路并设为 ' + range.value + '℃');
+            return;
+          }
           setTp(k, 1, num(range.value, 38));
         });
       }
@@ -950,16 +1054,15 @@
       '<div class="card" id="pwCard" style="padding:12px 10px 8px">' +
       '<canvas id="pwChart" style="width:100%;height:220px;display:block"></canvas>' +
       '<div style="display:flex;gap:14px;align-items:center;justify-content:center;margin:6px 0 2px;font-size:10.5px;color:var(--fg3)">' +
-      '<span style="display:inline-flex;align-items:center;gap:5px"><i style="width:16px;height:3px;border-radius:2px;background:#f2c14e;display:inline-block"></i>整机功率</span>' +
       '<span style="display:inline-flex;align-items:center;gap:5px"><i style="width:16px;height:3px;border-radius:2px;background:#7fd4e8;display:inline-block"></i>充电功率</span>' +
       '</div></div>' +
       '<div class="sec" style="margin-top:12px"><div class="sec-title">这 60 秒</div><div class="detail-grid" id="pwMeta">' +
-      '<div class="detail-item"><span class="k">当前整机</span><span class="v" data-pwm="pw">—</span></div>' +
-      '<div class="detail-item"><span class="k">当前充电</span><span class="v" data-pwm="pin">—</span></div>' +
+      '<div class="detail-item"><span class="k">当前充电功率</span><span class="v" data-pwm="pin">—</span></div>' +
       '<div class="detail-item"><span class="k">峰值</span><span class="v" data-pwm="max">—</span></div>' +
+      '<div class="detail-item"><span class="k">平均</span><span class="v" data-pwm="avg">—</span></div>' +
       '<div class="detail-item"><span class="k">采样</span><span class="v">0.5<small>秒</small></span></div>' +
       '</div></div>' +
-      '<div class="note">没有充电时曲线会冻结，不会往左推空数据。两条线都是实线，颜色区分。</div>';
+      '<div class="note">只统计真正充进电池的功率（充电口电压×电流）。没有充电时曲线会冻结，不会往左推空数据。</div>';
   }
 
   function openChartPanel() {
@@ -978,14 +1081,18 @@
     var meta = $('pwMeta');
     if (!meta) { return; }
     var lastP = pwHist.length ? pwHist[pwHist.length - 1] : null;
-    var max = 0;
-    for (var i = 0; i < pwHist.length; i++) { if (pwHist[i].pw > max) { max = pwHist[i].pw; } }
-    var a = meta.querySelector('[data-pwm="pw"]');
-    var b = meta.querySelector('[data-pwm="pin"]');
+    var max = 0, sum = 0;
+    for (var i = 0; i < pwHist.length; i++) {
+      if (pwHist[i].pw > max) { max = pwHist[i].pw; }
+      sum += pwHist[i].pw;
+    }
+    var avg = pwHist.length ? sum / pwHist.length : 0;
+    var a = meta.querySelector('[data-pwm="pin"]');
     var c = meta.querySelector('[data-pwm="max"]');
+    var g = meta.querySelector('[data-pwm="avg"]');
     if (a) { a.innerHTML = lastP ? f1(lastP.pw) + '<small>W</small>' : '—'; }
-    if (b) { b.innerHTML = lastP ? f1(lastP.pin) + '<small>W</small>' : '—'; }
     if (c) { c.innerHTML = max > 0 ? f1(max) + '<small>W</small>' : '—'; }
+    if (g) { g.innerHTML = avg > 0 ? f1(avg) + '<small>W</small>' : '—'; }
   }
 
   function drawPwChart() {
@@ -1015,7 +1122,6 @@
     var maxV = 60;
     for (var i = 0; i < pwHist.length; i++) {
       if (pwHist[i].pw > maxV) { maxV = pwHist[i].pw; }
-      if (pwHist[i].pin > maxV) { maxV = pwHist[i].pin; }
     }
     maxV = Math.ceil(maxV / 20) * 20;
     if (maxV < 40) { maxV = 40; }
@@ -1078,40 +1184,35 @@
     areaOf('pw');
     var gx = ctx.createLinearGradient(padL, 0, padL + iw, 0);
     var ph = (Math.sin(tt * 0.6) + 1) / 2;
-    gx.addColorStop(0, 'rgba(242,193,78,0.045)');
-    gx.addColorStop(0.25 + ph * 0.25, 'rgba(242,193,78,0.20)');
-    gx.addColorStop(0.75 + ph * 0.12, 'rgba(127,212,232,0.13)');
-    gx.addColorStop(1, 'rgba(157,140,240,0.05)');
+    gx.addColorStop(0, 'rgba(127,212,232,0.05)');
+    gx.addColorStop(0.25 + ph * 0.25, 'rgba(127,212,232,0.22)');
+    gx.addColorStop(0.75 + ph * 0.12, 'rgba(242,193,78,0.10)');
+    gx.addColorStop(1, 'rgba(157,140,240,0.04)');
     ctx.fillStyle = gx;
     ctx.fill();
 
-    /* 充电功率线（青）+ 整机功率线（金），各带一点呼吸光晕 */
-    ctx.globalAlpha = 0.5 + 0.3 * ph;
-    lineOf('pin', 'rgba(127,212,232,0.9)', 1.8);
-    ctx.globalAlpha = 0.55 + 0.35 * (1 - ph);
-    lineOf('pw', 'rgba(242,193,78,0.95)', 2.6);
+    /* 充电功率：只画一条线（青色），带呼吸光晕 */
+    ctx.globalAlpha = 0.60 + 0.30 * ph;
+    lineOf('pw', 'rgba(127,212,232,0.95)', 2.4);
     ctx.globalAlpha = 1;
 
     var lastIdx = pwHist.length - 1;
 
     /* 当前点：外扩呼吸光圈，暗示「还在长」 */
     var pulse = 1 + 0.35 * Math.sin(tt * 3.2);
-    var pts = [[lastIdx, 'pin', '#7fd4e8'], [lastIdx, 'pw', '#f2c14e']];
-    for (var pi = 0; pi < pts.length; pi++) {
-      var px = xAt(pts[pi][0]);
-      var py = yAt(pwHist[pts[pi][0]][pts[pi][1]]);
-      ctx.beginPath();
-      ctx.arc(px, py, 6.5 * pulse, 0, Math.PI * 2);
-      ctx.fillStyle = 'rgba(247,240,218,0.10)';
-      ctx.fill();
-      ctx.beginPath();
-      ctx.arc(px, py, 3, 0, Math.PI * 2);
-      ctx.fillStyle = '#fff6dd';
-      ctx.fill();
-      ctx.lineWidth = 2;
-      ctx.strokeStyle = pts[pi][2];
-      ctx.stroke();
-    }
+    var px = xAt(lastIdx);
+    var py = yAt(pwHist[lastIdx].pw);
+    ctx.beginPath();
+    ctx.arc(px, py, 6.5 * pulse, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(247,240,218,0.10)';
+    ctx.fill();
+    ctx.beginPath();
+    ctx.arc(px, py, 3, 0, Math.PI * 2);
+    ctx.fillStyle = '#fff6dd';
+    ctx.fill();
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = '#7fd4e8';
+    ctx.stroke();
 
     /* 右边「现在」处的竖向扫描线 */
     ctx.globalAlpha = 0.25;
