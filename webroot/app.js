@@ -10,7 +10,7 @@
   var $ = function (id) { return document.getElementById(id); };
   var APP_NAME = 'Vivo iQOO充电管理';
   var APP_FULL = 'Vivo iQOO充电管理、温度伪装';
-  var APP_VER = 'v2.5';
+  var APP_VER = 'v2.6';
 
   /* ---------------- KSU / APatch 桥接探测 ---------------- */
   var KSU = null;
@@ -1030,6 +1030,7 @@
       '<div class="sec" style="margin-top:12px"><div class="sec-title">每一路单独设置</div><div id="tpList">' + tpRowsHTML() + '</div>' +
       '<div class="note">开关打开后，模块会让系统读到你设定的温度；真实温度仍用于保护，不会把手机烧了。点某一行可以单独调目标值和看接管方式。</div></div>';
     var foot = '<button id="btnTpAllOff" class="btn btn-danger">全部关闭并还原</button>' +
+      '<button id="btnTpSafe" class="btn btn-ghost">强制还原</button>' +
       '<button id="btnTpDone" class="btn btn-primary">完成</button>';
     openSheet('tp', '温度伪装', '让系统只读到你想给的温度', body, foot, function (el) {
       el.querySelectorAll('[data-tpsw]').forEach(function (cb) {
@@ -1061,6 +1062,17 @@
         };
       }
       var done = el.querySelector('#btnTpDone'); if (done) { done.onclick = closeAll; }
+      /* v2.6：强制还原 —— 从原值保险副本再写一遍，用于温度卡住时抢救 */
+      var safe = el.querySelector('#btnTpSafe');
+      if (safe) {
+        safe.onclick = function () {
+          if (!window.confirm('强制还原会用备份把温度写回真实值。\n如果之前没有开过伪装，这个操作不会改变任何东西。\n继续？')) { return; }
+          call({ act: 'tpsafe' }).then(function (o) {
+            if (o && o.ok === 1) { toast(o.msg || '已强制还原'); loadTp(true); }
+            else { toast((o && o.msg) || '强制还原失败', true); }
+          }).catch(function (e) { toast('强制还原失败：' + (e.message || e), true); });
+        };
+      }
       loadTp(true);
     });
   }
