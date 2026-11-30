@@ -1,6 +1,6 @@
 {
-  "version": "v2.6",
-  "versionCode": 20600,
-  "zipUrl": "https://github.com/aa1702501963-debug/iQOO-gt/releases/latest/download/iqoo_gt_v2.6.zip",
-  "changelog": "v2.6 稳定性修复：①修复「关闭伪装后温度没还原」——还原逻辑不再依赖 [ -w ] 判断（这些节点权限位是 -r--r--r-- 但实际可写），改为直接尝试写入；②新增原值保险副本——每次记录原值时同步写一份永不删除的备份，即使主记录丢失也能找回真实值；③新增「强制还原」按钮与 restoresafe 命令，温度卡在伪装值时一键抢救；④全部关闭时自动用备份兜底还原一次。本版不改动温度伪装的核心机制，仍沿用 v2.5 的 bind mount，只加保护。"
+  "version": "v2.7",
+  "versionCode": 20700,
+  "zipUrl": "https://github.com/aa1702501963-debug/iQOO-gt/releases/latest/download/iqoo_gt_v2.7.zip",
+  "changelog": "v2.7：①温度伪装精简为只做电池一路（其他四路对充电没实际作用）；②新增「充电功率」面板，按机型自动给建议电流，也可自己拖；③充电节点改为自动探测——逐个真写并回读验证，哪个能写用哪个，换机型不用改代码；④模块介绍改成大白话，只写真实存在的四个功能（电池温度伪装、充电功率、充电模式、保护进程）。"
 }
