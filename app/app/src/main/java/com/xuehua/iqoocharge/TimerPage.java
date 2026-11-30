@@ -44,7 +44,7 @@ final class TimerPage extends ScrollView {
         setFillViewport(true);
         setBackgroundColor(android.R.color.transparent);
         setClipToPadding(false);
-        setPadding(Ui.dp(host, 16), Ui.dp(host, 6), Ui.dp(host, 16), Ui.dp(host, 24));
+        setPadding(Ui.dp(host, 16), Ui.dp(host, 6), Ui.dp(host, 16), Ui.dp(host, 108));
         LinearLayout content = Ui.col(host);
         addView(content, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
 
@@ -94,7 +94,7 @@ final class TimerPage extends ScrollView {
         custom.setTextSize(12.5f);
         custom.setSingleLine(true);
         custom.setInputType(InputType.TYPE_CLASS_NUMBER);
-        custom.setBackground(Ui.stroke(Ui.CARD_2, 10, 0x14FFFFFF, 1, host));
+        custom.setBackground(Ui.stroke(Ui.CARD_2, 10, Ui.LINE, 1, host));
         custom.setPadding(Ui.dp(host, 10), Ui.dp(host, 7), Ui.dp(host, 10), Ui.dp(host, 7));
         customRow.addView(custom, new LinearLayout.LayoutParams(0,
                 LinearLayout.LayoutParams.WRAP_CONTENT, 1));
@@ -146,7 +146,7 @@ final class TimerPage extends ScrollView {
             boolean on = mins[i] == selectedDuration;
             durationChips[i].setTextColor(on ? Ui.GOLD_SOFT : Ui.MUTED);
             durationChips[i].setBackground(on ? Ui.stroke(0x24D8B46A, 10, 0x7AD8B46A, 1, host)
-                    : Ui.stroke(0x0D0A1128, 10, Ui.LINE, 1, host));
+                    : Ui.stroke(Ui.dark ? 0x0D0A1128 : 0xCCEDF2FA, 10, Ui.LINE, 1, host));
         }
     }
 
@@ -155,7 +155,7 @@ final class TimerPage extends ScrollView {
             boolean on = i == selectedMode;
             modeChips[i].setTextColor(on ? Ui.GOLD_SOFT : Ui.MUTED);
             modeChips[i].setBackground(on ? Ui.stroke(0x24D8B46A, 10, 0x7AD8B46A, 1, host)
-                    : Ui.stroke(0x0D0A1128, 10, Ui.LINE, 1, host));
+                    : Ui.stroke(Ui.dark ? 0x0D0A1128 : 0xCCEDF2FA, 10, Ui.LINE, 1, host));
         }
     }
 

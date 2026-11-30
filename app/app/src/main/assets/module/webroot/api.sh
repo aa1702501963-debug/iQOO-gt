@@ -288,6 +288,15 @@ case "$ACT" in
         _r=$(sh "$CTL" mode "$V" 2>/dev/null)
         write_then_status "${_r:-（无返回）}"; exit 0
         ;;
+    soclimit)
+        # ★ v4.2：充电上限（按电量停充）
+        V=$(qget "$QS" "v")
+        is_int "$V" || { out_err "电量上限必须是整数"; exit 0; }
+        [ "$V" -ge 0 ] && [ "$V" -le 100 ] || { out_err "电量上限需在 0~100%"; exit 0; }
+        _r=$(sh "$CTL" soclimit "$V" 2>/dev/null)
+        write_then_status "${_r:-（无返回）}"; exit 0
+        ;;
+
     timer)
         # v2.9.5：充电定时状态
         _on=$(sget TIMER_ON); case "$_on" in 0|1) ;; *) _on=0 ;; esac

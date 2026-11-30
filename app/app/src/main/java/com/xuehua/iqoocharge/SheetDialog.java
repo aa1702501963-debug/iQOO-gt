@@ -32,7 +32,7 @@ final class SheetDialog {
 
         LinearLayout header = Ui.col(activity);
         header.setPadding(Ui.dp(activity, 16), Ui.dp(activity, 16), Ui.dp(activity, 16), Ui.dp(activity, 12));
-        header.setBackgroundColor(0xDA111B3A);
+        header.setBackgroundColor(Ui.dark ? 0xDA111B3A : 0xF2FFFFFF);
         TextView titleView = Ui.tv(activity, title, 19, Ui.TEXT, true);
         header.addView(titleView);
         if (subtitle != null && subtitle.length() > 0) {
@@ -58,7 +58,7 @@ final class SheetDialog {
 
         footer = Ui.row(activity);
         footer.setPadding(Ui.dp(activity, 14), Ui.dp(activity, 10), Ui.dp(activity, 14), Ui.dp(activity, 12));
-        footer.setBackgroundColor(0xEA0E1732);
+        footer.setBackgroundColor(Ui.dark ? 0xEA0E1732 : 0xF0F3FA);
         sheet.addView(footer, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
 
@@ -143,7 +143,8 @@ final class SheetDialog {
     private static final class GradientDrawableRef extends android.graphics.drawable.GradientDrawable {
         GradientDrawableRef() {
             setOrientation(Orientation.TOP_BOTTOM);
-            setColors(new int[]{0xFF141F42, 0xFF0A112A});
+            setColors(Ui.dark ? new int[]{0xFF141F42, 0xFF0A112A}
+                    : new int[]{0xFFFFFFFF, 0xFFEEF2FA});
             setCornerRadii(new float[]{26, 26, 26, 26, 0, 0, 0, 0});
         }
     }

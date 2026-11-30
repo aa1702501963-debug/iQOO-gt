@@ -8,29 +8,75 @@ import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
 import org.json.JSONObject;
 
-/** 原生界面的尺寸、颜色和常用控件，对齐旧版脚本星月夜主题。 */
+/** 原生界面的尺寸、颜色、图标与常用控件，支持浅色/深色玻璃质感。 */
 final class Ui {
-    static final int BG = Color.rgb(5, 10, 26);
-    static final int CARD = Color.rgb(18, 26, 54);
-    static final int CARD_2 = Color.rgb(24, 34, 68);
-    static final int TEXT = Color.rgb(240, 232, 212);
-    static final int MUTED = Color.rgb(130, 144, 173);
-    static final int DIM = Color.rgb(125, 140, 176);
-    static final int GREEN = Color.rgb(127, 191, 154);
-    static final int GREEN_DARK = Color.rgb(27, 58, 48);
-    static final int GOLD = Color.rgb(216, 180, 106);
-    static final int GOLD_SOFT = Color.rgb(240, 223, 184);
-    static final int RED = Color.rgb(207, 127, 140);
-    static final int RED_DARK = Color.rgb(59, 30, 39);
-    static final int BLUE = Color.rgb(143, 184, 196);
-    static final int LINE = 0x12FFF6DC;
+    static boolean dark = true;
+
+    static int BG;
+    static int CARD;
+    static int CARD_2;
+    static int TEXT;
+    static int MUTED;
+    static int DIM;
+    static int GREEN;
+    static int GREEN_DARK;
+    static int GOLD;
+    static int GOLD_SOFT;
+    static int RED;
+    static int RED_DARK;
+    static int BLUE;
+    static int LINE;
 
     private Ui() {}
+
+    static void applyTheme(boolean isDark) {
+        dark = isDark;
+        if (isDark) {
+            BG = Color.rgb(5, 10, 26);
+            CARD = Color.rgb(18, 26, 54);
+            CARD_2 = Color.rgb(24, 34, 68);
+            TEXT = Color.rgb(240, 232, 212);
+            MUTED = Color.rgb(130, 144, 173);
+            DIM = Color.rgb(125, 140, 176);
+            GREEN = Color.rgb(127, 191, 154);
+            GREEN_DARK = Color.rgb(27, 58, 48);
+            GOLD = Color.rgb(216, 180, 106);
+            GOLD_SOFT = Color.rgb(240, 223, 184);
+            RED = Color.rgb(207, 127, 140);
+            RED_DARK = Color.rgb(59, 30, 39);
+            BLUE = Color.rgb(143, 184, 196);
+            LINE = 0x12FFF6DC;
+        } else {
+            BG = Color.rgb(238, 242, 250);
+            CARD = Color.rgb(255, 255, 255);
+            CARD_2 = Color.rgb(232, 237, 247);
+            TEXT = Color.rgb(23, 32, 51);
+            MUTED = Color.rgb(93, 104, 128);
+            DIM = Color.rgb(123, 134, 157);
+            GREEN = Color.rgb(47, 138, 91);
+            GREEN_DARK = Color.rgb(214, 236, 224);
+            GOLD = Color.rgb(168, 116, 31);
+            GOLD_SOFT = Color.rgb(122, 83, 18);
+            RED = Color.rgb(180, 72, 90);
+            RED_DARK = Color.rgb(247, 223, 227);
+            BLUE = Color.rgb(62, 113, 136);
+            LINE = 0x1A172033;
+        }
+    }
+
+    static int cardColor() {
+        return dark ? 0xD9141C3A : 0xC7FFFFFF;
+    }
+
+    static int cardStroke() {
+        return dark ? LINE : 0x22172033;
+    }
 
     static int dp(Context c, float v) {
         return Math.round(TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v,
@@ -58,6 +104,22 @@ final class Ui {
         t.setTypeface(Typeface.MONOSPACE);
         t.setLineSpacing(0, 1.28f);
         return t;
+    }
+
+    static void setTextIfChanged(TextView t, CharSequence text) {
+        if (t == null) return;
+        CharSequence old = t.getText();
+        if (old == null ? text == null : old.toString().contentEquals(text)) return;
+        t.setText(text);
+    }
+
+    static ImageView icon(Context c, int resId, int sizeDp, int tint) {
+        ImageView v = new ImageView(c);
+        v.setImageResource(resId);
+        v.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+        v.setColorFilter(tint);
+        v.setLayoutParams(new LinearLayout.LayoutParams(dp(c, sizeDp), dp(c, sizeDp)));
+        return v;
     }
 
     static GradientDrawable bg(int color, float radiusDp, Context c) {
@@ -89,7 +151,7 @@ final class Ui {
     static LinearLayout card(Context c) {
         LinearLayout l = col(c);
         l.setPadding(dp(c, 16), dp(c, 15), dp(c, 16), dp(c, 15));
-        l.setBackground(stroke(0xE6141C3A, 18, LINE, 1, c));
+        l.setBackground(stroke(cardColor(), 18, cardStroke(), 1, c));
         return l;
     }
 
@@ -106,7 +168,7 @@ final class Ui {
     }
 
     static TextView dangerButton(Context c, String text) {
-        TextView b = tv(c, text, 13, Color.rgb(226, 164, 173), true);
+        TextView b = tv(c, text, 13, dark ? Color.rgb(226, 164, 173) : RED, true);
         b.setGravity(Gravity.CENTER);
         b.setMinHeight(dp(c, 44));
         b.setPadding(dp(c, 14), dp(c, 10), dp(c, 14), dp(c, 10));
@@ -123,7 +185,7 @@ final class Ui {
         b.setMinHeight(dp(c, 38));
         b.setPadding(dp(c, 10), dp(c, 8), dp(c, 10), dp(c, 8));
         b.setBackground(on ? stroke(0x24D8B46A, 10, 0x7AD8B46A, 1, c)
-                : stroke(0x0D0A1128, 10, LINE, 1, c));
+                : stroke(dark ? 0x0D0A1128 : 0xCCEDF2FA, 10, LINE, 1, c));
         b.setClickable(true);
         b.setFocusable(true);
         return b;
@@ -133,7 +195,7 @@ final class Ui {
         TextView t = tv(c, text, 11.5f, MUTED, false);
         t.setLineSpacing(0, 1.6f);
         t.setPadding(dp(c, 12), dp(c, 10), dp(c, 12), dp(c, 10));
-        t.setBackground(stroke(0x8C101A3A, 13, LINE, 1, c));
+        t.setBackground(stroke(dark ? 0x8C101A3A : 0xD8EDF2FA, 13, LINE, 1, c));
         return t;
     }
 
@@ -151,15 +213,6 @@ final class Ui {
         p.setMargins(dp(parent.getContext(), l), dp(parent.getContext(), t),
                 dp(parent.getContext(), r), dp(parent.getContext(), b));
         parent.addView(child, p);
-    }
-
-    static void margin(View v, float l, float t, float r, float b) {
-        ViewGroup.LayoutParams raw = v.getLayoutParams();
-        if (!(raw instanceof ViewGroup.MarginLayoutParams)) return;
-        ViewGroup.MarginLayoutParams p = (ViewGroup.MarginLayoutParams) raw;
-        Context c = v.getContext();
-        p.setMargins(dp(c, l), dp(c, t), dp(c, r), dp(c, b));
-        v.setLayoutParams(p);
     }
 
     static String str(JSONObject o, String key, String def) {

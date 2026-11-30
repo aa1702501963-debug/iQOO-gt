@@ -1,7 +1,6 @@
 package com.xuehua.iqoocharge;
 
 import android.text.InputType;
-import android.view.Gravity;
 import android.view.View;
 import android.widget.EditText;
 import android.widget.LinearLayout;
@@ -15,11 +14,9 @@ import org.json.JSONObject;
 
 import java.util.Locale;
 
-/** 设置页与各类原生弹层，外观和操作对齐旧版脚本。 */
+/** 设置页：外观、设备、日志与更新；Root/温度/高级参数入口已迁移到其他页面。 */
 final class SettingsPage extends ScrollView {
     private final MainActivity host;
-    private final TextView rootSub;
-    private final TextView deviceSub;
     private JSONObject status;
 
     SettingsPage(MainActivity host) {
@@ -28,41 +25,31 @@ final class SettingsPage extends ScrollView {
         setFillViewport(true);
         setBackgroundColor(android.R.color.transparent);
         setClipToPadding(false);
-        setPadding(Ui.dp(host, 16), Ui.dp(host, 6), Ui.dp(host, 16), Ui.dp(host, 24));
+        setPadding(Ui.dp(host, 16), Ui.dp(host, 6), Ui.dp(host, 16), Ui.dp(host, 108));
         LinearLayout content = Ui.col(host);
         addView(content, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
 
         content.addView(Ui.tv(host, "设置", 23, Ui.TEXT, true));
-        content.addView(Ui.tv(host, "软件 " + BuildConfig.VERSION_NAME + " · 原生界面", 10.5f, Ui.MUTED, false));
 
-        LinearLayout group1 = group("充电与保护");
-        rootSub = addRow(group1, "R", "Root 权限", "检测中…", false,
-                () -> host.checkRoot());
-        addRow(group1, "T", "温度伪装", "让系统读到更低的电池温度", false,
-                this::showTempDialog);
-        addRow(group1, "P", "高级参数", "硬停温度、自控温度线、最大电流", false,
-                () -> host.showAdvancedDialog());
-        addRow(group1, "F", "电流策略 FCCC", "按温度分档自动降电流", false,
-                () -> host.showFcccDialog());
-        addRow(group1, "X", "高级工具", "保护进程、风扇、日志清理", false,
-                this::showToolsDialog);
+        LinearLayout group1 = group("外观");
+        addRow(group1, R.drawable.ic_theme, "浅色 / 深色模式",
+                false, () -> host.setDark(!host.isDark()));
+        addRow(group1, R.drawable.ic_wallpaper, "自定义背景",
+                false, host::pickBackground);
+        addRow(group1, R.drawable.ic_wallpaper, "恢复默认背景",
+                false, host::resetBackground);
         Ui.add(content, group1, 0, 14, 0, 12);
 
         LinearLayout group2 = group("软件");
-        deviceSub = addRow(group2, "D", "设备信息", "读取中…", false,
-                this::showDeviceDialog);
-        addRow(group2, "L", "运行日志", "查看最近的保护与充电记录", false,
+        addRow(group2, R.drawable.ic_cpu, "设备信息", false, this::showDeviceDialog);
+        addRow(group2, R.drawable.ic_log, "运行日志", false,
                 () -> host.showLogDialog());
-        addRow(group2, "U", "检查软件更新", "下载最新 APK 安装包", false,
+        addRow(group2, R.drawable.ic_update, "检查软件更新", false,
                 this::openUpdateDialog);
-        addRow(group2, "A", "关于软件", "版本、作者与赞赏码", false,
+        addRow(group2, R.drawable.ic_info, "关于软件", false,
                 this::showAboutDialog);
         Ui.add(content, group2, 0, 0, 0, 12);
 
-        LinearLayout group3 = group("危险操作");
-        addRow(group3, "!", "一键交还官方", "停止保护进程并还原软件改动", true,
-                this::confirmRelease);
-        Ui.add(content, group3, 0, 0, 0, 8);
         Ui.add(content, Ui.tv(host, "这个软件免费开源。没有 Root 时只能查看，不能改充电参数。",
                 9.5f, Ui.DIM, false), 0, 4, 0, 0);
     }
@@ -92,25 +79,20 @@ final class SettingsPage extends ScrollView {
         }
     }
 
-    private TextView addRow(LinearLayout group, String icon, String title, String sub,
-                            boolean danger, Runnable click) {
+    private void addRow(LinearLayout group, int iconRes, String title,
+                        boolean danger, Runnable click) {
         LinearLayout row = Ui.row(host);
-        row.setPadding(Ui.dp(host, 12), Ui.dp(host, 11), Ui.dp(host, 12), Ui.dp(host, 11));
+        row.setPadding(Ui.dp(host, 12), Ui.dp(host, 14), Ui.dp(host, 12), Ui.dp(host, 14));
         row.setClickable(true);
         row.setFocusable(true);
-        TextView ic = Ui.tv(host, icon, 12, danger ? Ui.RED : Ui.GOLD, true);
-        ic.setGravity(Gravity.CENTER);
-        ic.setBackground(Ui.bg(danger ? Ui.RED_DARK : 0x1AD8B46A, 10, host));
-        LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(Ui.dp(host, 30), Ui.dp(host, 30));
-        row.addView(ic, ilp);
+        LinearLayout iconBox = Ui.row(host);
+        iconBox.setGravity(android.view.Gravity.CENTER);
+        iconBox.setBackground(Ui.bg(danger ? Ui.RED_DARK : 0x1AD8B46A, 10, host));
+        iconBox.addView(Ui.icon(host, iconRes, 22, danger ? Ui.RED : Ui.GOLD));
+        row.addView(iconBox, new LinearLayout.LayoutParams(Ui.dp(host, 34), Ui.dp(host, 34)));
         LinearLayout col = Ui.col(host);
         TextView t = Ui.tv(host, title, 13.5f, danger ? Ui.RED : Ui.TEXT, true);
-        TextView s = Ui.tv(host, sub, 9.5f, Ui.DIM, false);
         col.addView(t);
-        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        slp.topMargin = Ui.dp(host, 2);
-        col.addView(s, slp);
         LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(0,
                 LinearLayout.LayoutParams.WRAP_CONTENT, 1);
         clp.leftMargin = Ui.dp(host, 10);
@@ -121,40 +103,14 @@ final class SettingsPage extends ScrollView {
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT));
         ((GroupLayout) group).addView(row);
-        return s;
     }
 
     void onStatus(JSONObject o) {
         status = o;
-        if (o == null) return;
-        String brand = Ui.clean(Ui.str(o, "brand", ""));
-        String model = Ui.clean(Ui.str(o, "model", ""));
-        String plat = Ui.clean(Ui.str(o, "platName", ""));
-        String sub = (brand + " " + model).trim();
-        if (sub.length() == 0) sub = "未识别";
-        if (plat.length() > 0) sub += " · " + plat;
-        deviceSub.setText(sub);
     }
 
     void setRootState(int state, String message) {
-        if (state == 1) {
-            rootSub.setText("已授权 · " + Ui.clean(message));
-            rootSub.setTextColor(Ui.GREEN);
-        } else if (state == -1) {
-            rootSub.setText("未授权 · 点击重新检测");
-            rootSub.setTextColor(Ui.RED);
-        } else {
-            rootSub.setText("检测中…");
-            rootSub.setTextColor(Ui.GOLD);
-        }
-    }
-
-    private void confirmRelease() {
-        SheetDialog d = SheetDialog.create(host, "一键交还官方", "停止保护进程并还原软件改动");
-        d.addNote("会停止保护进程、还原温度伪装和电流改动，把充电完全交回系统。确定吗？");
-        d.dangerButton("确定交还", () -> host.action("act=release", "已交还官方"));
-        d.ghostButton("取消", null);
-        d.show();
+        // Root 状态只展示在首页右上角，设置页不再重复入口。
     }
 
     private void showDeviceDialog() {
@@ -188,29 +144,10 @@ final class SettingsPage extends ScrollView {
         d.show();
     }
 
-    private void showToolsDialog() {
-        SheetDialog d = SheetDialog.create(host, "高级工具", "守护 · 风扇 · 日志");
-        String[][] items = {
-                {"启动保护进程", "act=daemon&v=start", "保护进程已启动"},
-                {"停止保护进程", "act=daemon&v=stop", "保护进程已停止"},
-                {"重新扫描充电节点", "act=pwrscan", "节点已重新扫描"},
-                {"风扇：开启", "act=fan&v=on", "风扇控制已开启"},
-                {"风扇：关闭", "act=fan&v=off", "风扇控制已关闭"},
-                {"清空运行日志", "act=logclear", "日志已清空"}
-        };
-        for (String[] item : items) {
-            TextView b = Ui.button(host, item[0], false);
-            Ui.add(d.body(), b, 0, 0, 0, 8);
-            b.setOnClickListener(v -> host.action(item[1], item[2]));
-        }
-        d.primaryButton("完成", null);
-        d.show();
-    }
-
     private void openUpdateDialog() {
         SheetDialog d = SheetDialog.create(host, "检查软件更新", "只检查 APK 安装包");
         TextView current = Ui.tv(host, "当前版本：" + BuildConfig.VERSION_NAME, 16, Ui.TEXT, true);
-        current.setGravity(Gravity.CENTER);
+        current.setGravity(android.view.Gravity.CENTER);
         Ui.add(d.body(), current, 0, 4, 0, 10);
         TextView status = Ui.note(host, "正在连接仓库…");
         d.addBody(status);
@@ -274,7 +211,7 @@ final class SettingsPage extends ScrollView {
         return "已开启，但没接管到节点";
     }
 
-    private void showTempDialog() {
+    void showTempDialog() {
         Api.call(host, "act=tpget", o -> {
             JSONObject foundZone = findZone(o == null ? null : o.optJSONArray("zones"), "batt");
             final JSONObject zone = foundZone == null ? new JSONObject() : foundZone;
@@ -293,11 +230,11 @@ final class SettingsPage extends ScrollView {
             d.addBody(head);
 
             TextView big = Ui.tv(host, fmtTemp(zone.optDouble("cur", 0)), 34, Ui.TEXT, true);
-            big.setGravity(Gravity.CENTER);
+            big.setGravity(android.view.Gravity.CENTER);
             Ui.add(d.body(), big, 0, 12, 0, 0);
             TextView target = Ui.tv(host, "目标 " + zone.optInt("t", 38) + "℃ · "
                     + tempState(zone.optString("st", "none"), zone), 11, Ui.MUTED, false);
-            target.setGravity(Gravity.CENTER);
+            target.setGravity(android.view.Gravity.CENTER);
             Ui.add(d.body(), target, 0, 4, 0, 10);
             d.addNote("开关打开后，软件会让系统读到你设定的温度；真实温度仍用于保护，不会把手机烧了。点这一行可单独调目标值。");
 
@@ -323,11 +260,11 @@ final class SettingsPage extends ScrollView {
         SheetDialog d = SheetDialog.create(host, "电池温度", "系统判断能不能快充就看这一路");
 
         TextView current = Ui.tv(host, fmtTemp(z.optDouble("cur", 0)), 42, Ui.TEXT, true);
-        current.setGravity(Gravity.CENTER);
+        current.setGravity(android.view.Gravity.CENTER);
         Ui.add(d.body(), current, 0, 6, 0, 0);
         TextView sub = Ui.tv(host, "系统现在读到的温度\n开启前真实温度：" + fmtTemp(z.optDouble("before", 0)),
                 11, Ui.MUTED, false);
-        sub.setGravity(Gravity.CENTER);
+        sub.setGravity(android.view.Gravity.CENTER);
         Ui.add(d.body(), sub, 0, 4, 0, 12);
 
         LinearLayout sliderRow = Ui.row(host);
@@ -389,7 +326,7 @@ final class SettingsPage extends ScrollView {
                 int idx = r * 2 + c;
                 LinearLayout cell = Ui.col(host);
                 cell.setPadding(Ui.dp(host, 11), Ui.dp(host, 10), Ui.dp(host, 11), Ui.dp(host, 10));
-                cell.setBackground(Ui.stroke(0x99101A3A, 12, Ui.LINE, 1, host));
+                cell.setBackground(Ui.stroke(Ui.dark ? 0x99101A3A : 0xD8EDF2FA, 12, Ui.LINE, 1, host));
                 cell.addView(Ui.tv(host, items[idx][0], 10, Ui.MUTED, false));
                 TextView v = Ui.tv(host, items[idx][1], 12.5f, Ui.TEXT, true);
                 Ui.add(cell, v, 0, 3, 0, 0);
@@ -420,9 +357,9 @@ final class SettingsPage extends ScrollView {
         e.setTextColor(Ui.TEXT);
         e.setTextSize(13);
         e.setSingleLine(true);
-        e.setGravity(Gravity.END);
+        e.setGravity(android.view.Gravity.END);
         e.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL);
-        e.setBackground(Ui.stroke(0xCC0C142C, 9, 0x17FFF6DC, 1, host));
+        e.setBackground(Ui.stroke(Ui.CARD_2, 9, 0x17FFF6DC, 1, host));
         e.setPadding(Ui.dp(host, 8), Ui.dp(host, 5), Ui.dp(host, 8), Ui.dp(host, 5));
         LinearLayout.LayoutParams elp = new LinearLayout.LayoutParams(Ui.dp(host, 96),
                 LinearLayout.LayoutParams.WRAP_CONTENT);

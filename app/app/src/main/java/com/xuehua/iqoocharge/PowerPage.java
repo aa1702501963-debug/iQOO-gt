@@ -33,6 +33,8 @@ final class PowerPage extends ScrollView {
     private int sugMa;
     private boolean suppress;
     private boolean applying;
+    private int lastMode = -1;
+    private int lastMa = -1;
 
     PowerPage(MainActivity host) {
         super(host);
@@ -40,7 +42,7 @@ final class PowerPage extends ScrollView {
         setFillViewport(true);
         setBackgroundColor(android.R.color.transparent);
         setClipToPadding(false);
-        setPadding(Ui.dp(host, 16), Ui.dp(host, 6), Ui.dp(host, 16), Ui.dp(host, 24));
+        setPadding(Ui.dp(host, 16), Ui.dp(host, 6), Ui.dp(host, 16), Ui.dp(host, 108));
         LinearLayout content = Ui.col(host);
         addView(content, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
 
@@ -131,13 +133,18 @@ final class PowerPage extends ScrollView {
 
         // 高级入口
         LinearLayout adv = Ui.card(host);
-        LinearLayout advRow = rowLink("高级参数", "硬停温度、自控温度线、最大电流", "›");
+        LinearLayout advRow = rowLink(R.drawable.ic_slider, "高级参数", "硬停温度、自控温度线、最大电流");
         advRow.setOnClickListener(v -> host.showAdvancedDialog());
         adv.addView(advRow);
         adv.addView(divider());
-        LinearLayout fccc = rowLink("电流策略 FCCC", "按温度分档自动降电流", "›");
+        LinearLayout fccc = rowLink(R.drawable.ic_cpu, "电流策略 FCCC", "按温度分档自动降电流");
         fccc.setOnClickListener(v -> host.showFcccDialog());
         adv.addView(fccc);
+        adv.addView(divider());
+        LinearLayout release = rowLink(R.drawable.ic_power, "一键交还官方",
+                "停止保护进程并还原软件改动", true);
+        release.setOnClickListener(v -> confirmRelease());
+        adv.addView(release);
         Ui.add(content, adv, 0, 0, 0, 0);
 
         seek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
@@ -182,15 +189,26 @@ final class PowerPage extends ScrollView {
         }
     }
 
-    private LinearLayout rowLink(String title, String sub, String arrow) {
+    private LinearLayout rowLink(int iconRes, String title, String sub) {
+        return rowLink(iconRes, title, sub, false);
+    }
+
+    private LinearLayout rowLink(int iconRes, String title, String sub, boolean danger) {
         LinearLayout row = Ui.row(host);
         row.setPadding(0, Ui.dp(host, 4), 0, Ui.dp(host, 4));
+        LinearLayout iconBox = Ui.row(host);
+        iconBox.setGravity(android.view.Gravity.CENTER);
+        iconBox.setBackground(Ui.bg(danger ? Ui.RED_DARK : 0x1AD8B46A, 10, host));
+        iconBox.addView(Ui.icon(host, iconRes, 22, danger ? Ui.RED : Ui.GOLD));
+        row.addView(iconBox, new LinearLayout.LayoutParams(Ui.dp(host, 34), Ui.dp(host, 34)));
         LinearLayout col = Ui.col(host);
-        col.addView(Ui.tv(host, title, 13.5f, Ui.TEXT, true));
+        col.addView(Ui.tv(host, title, 13.5f, danger ? Ui.RED : Ui.TEXT, true));
         col.addView(Ui.tv(host, sub, 9.5f, Ui.DIM, false));
-        row.addView(col, new LinearLayout.LayoutParams(0,
-                LinearLayout.LayoutParams.WRAP_CONTENT, 1));
-        row.addView(Ui.tv(host, arrow, 20, Ui.DIM, false));
+        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(0,
+                LinearLayout.LayoutParams.WRAP_CONTENT, 1);
+        clp.leftMargin = Ui.dp(host, 10);
+        row.addView(col, clp);
+        row.addView(Ui.tv(host, "›", 20, Ui.DIM, false));
         row.setClickable(true);
         row.setFocusable(true);
         return row;
@@ -198,7 +216,7 @@ final class PowerPage extends ScrollView {
 
     private View divider() {
         View v = new View(host);
-        v.setBackgroundColor(0x14FFFFFF);
+        v.setBackgroundColor(Ui.LINE);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(host, 1));
         lp.topMargin = Ui.dp(host, 5);
@@ -219,13 +237,16 @@ final class PowerPage extends ScrollView {
     void onStatus(JSONObject o) {
         if (o == null) return;
         int mode = Ui.integer(o, "mode", 0);
-        for (ModeCard m : modes) m.paintSelected(m.value == mode);
+        if (mode != lastMode) {
+            lastMode = mode;
+            for (ModeCard m : modes) m.paintSelected(m.value == mode);
+        }
         int ma = Ui.integer(o, "maxFcc", 0);
         if (ma < MIN_MA || ma > MAX_MA) ma = MIN_MA;
-        if (!seek.isPressed() && !applying) {
+        if (!seek.isPressed() && !applying && ma != lastMa) {
+            lastMa = ma;
             suppress = true;
             setSeek(ma);
-            currentValue.setText(String.valueOf(ma));
             suppress = false;
         }
     }
@@ -240,10 +261,19 @@ final class PowerPage extends ScrollView {
         if (applying) return;
         applying = true;
         currentHint.setText("正在写入 " + ma + "mA…");
+        seek.postDelayed(() -> applying = false, 1600);
         host.action("act=pwrlimit&v=" + ma, ma + "mA 已写入", () -> {
             applying = false;
             currentHint.setText("已写入；如果数值被系统改回，说明节点被驱动锁住");
         });
+    }
+
+    private void confirmRelease() {
+        SheetDialog d = SheetDialog.create(host, "一键交还官方", "停止保护进程并还原软件改动");
+        d.addNote("会停止保护进程、还原温度伪装和电流改动，把充电完全交回系统。确定吗？");
+        d.dangerButton("确定交还", () -> host.action("act=release", "已交还官方"));
+        d.ghostButton("取消", null);
+        d.show();
     }
 
     private void loadModel() {

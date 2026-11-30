@@ -1,13 +1,16 @@
-# iQOO 充电管理 · 原生软件
+# viq 充电控制 · 原生软件
 
-软件版本：`4.0`（versionCode `40000`）
+软件版本：`4.1`（versionCode `41000`）
 
-- 原生 Android 界面，不使用 WebView，避免旧 WebUI 卡顿
-- 内置星月夜背景与背景音乐，可在顶栏开关音乐
-- 首页未充电时隐藏功率与功率曲线
-- 底部导航为纯文字
-- 设置内所有弹层统一为模块版底部弹层样式
-- 检查更新只读取 APK 发布包，不再检查旧版脚本包
+- 原生 Android 界面，不使用 WebView
+- 液态玻璃卡片质感，支持浅色 / 深色主题切换
+- 可从相册选择自定义背景，也可恢复内置壁纸
+- 底部导航上抬并适配沉浸式状态栏
+- 首页右上角 Root 入口，点击后重新检测 Root 权限
+- 首页温度卡片右上角进入温度伪装
+- 首页功率监测卡片右上角为保护进程开关
+- 高级参数与电流策略 FCCC 放在功率页
+- 检查更新只读取 APK 发布包，不检查旧版脚本包
 - Root 未授权时不执行后端请求
 
 ## 构建
@@ -15,7 +18,7 @@
 ```bash
 export JAVA_HOME=/usr/lib/jvm/java-11-openjdk-amd64
 export ANDROID_HOME=/tmp/android-sdk
-/tmp/android-build/gradle-7.6.4/bin/gradle --no-daemon -p . assembleRelease
+./gradlew --no-daemon assembleRelease
 ```
 
 签名信息只保存在本地 `signing/` 与 `signing.properties`，不提交到 Git。

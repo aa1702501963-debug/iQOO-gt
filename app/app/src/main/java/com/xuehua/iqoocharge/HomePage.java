@@ -9,6 +9,8 @@ import android.view.View;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.ScrollView;
+import android.widget.SeekBar;
+import android.widget.Switch;
 import android.widget.TextView;
 
 import org.json.JSONObject;
@@ -28,14 +30,29 @@ final class HomePage extends ScrollView {
     private final TextView tempSys;
     private final TextView tempReal;
     private final TextView tempNote;
-    private final TextView daemon;
-    private final TextView daemonDot;
+    private Switch daemonSwitch;
+    private boolean suppressDaemon;
     private final TextView mode;
     private final TextView limit;
     private final TextView cap;
     private final TextView log;
     private final ProgressBar socProgress;
     private final PowerChartView chart;
+    private TextView currentMeta;
+    private TextView maxMeta;
+    private TextView avgMeta;
+    private LinearLayout limitCard;
+    private SeekBar limitSeek;
+    private TextView limitValue;
+    private TextView limitState;
+    private Switch limitSwitch;
+    private boolean limitSuppress;
+    private boolean limitApplying;
+    private int limitLast = -1;
+    private boolean wasCharging;
+    private static final int LIMIT_MIN = 50;
+    private static final int LIMIT_MAX = 100;
+    private static final int LIMIT_STEP = 5;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private boolean shown;
     private boolean logBusy;
@@ -54,15 +71,34 @@ final class HomePage extends ScrollView {
         setFillViewport(true);
         setBackgroundColor(android.R.color.transparent);
         setClipToPadding(false);
-        setPadding(Ui.dp(host, 16), Ui.dp(host, 6), Ui.dp(host, 16), Ui.dp(host, 24));
+        setPadding(Ui.dp(host, 16), Ui.dp(host, 6), Ui.dp(host, 16), Ui.dp(host, 108));
 
         LinearLayout content = Ui.col(host);
         addView(content, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
 
         // 功率主卡
         LinearLayout hero = Ui.card(host);
-        hero.setBackground(Ui.stroke(0xFF0B1B32, 20, 0x337FBF9A, 1, host));
-        Ui.add(hero, Ui.tv(host, "当前充电功率", 11.5f, Ui.MUTED, false), 0, 0, 0, 3);
+        hero.setBackground(Ui.stroke(Ui.dark ? 0xFF0B1B32 : 0xCCFFFFFF, 20, 0x337FBF9A, 1, host));
+        LinearLayout heroHead = Ui.row(host);
+        LinearLayout heroTitle = Ui.col(host);
+        heroTitle.addView(Ui.tv(host, "功率监测", 15, Ui.TEXT, true));
+        heroTitle.addView(Ui.tv(host, "当前充电功率", 10.5f, Ui.MUTED, false));
+        heroHead.addView(heroTitle, new LinearLayout.LayoutParams(0,
+                LinearLayout.LayoutParams.WRAP_CONTENT, 1));
+        TextView daemonLabel = Ui.tv(host, "保护进程", 10.5f, Ui.MUTED, true);
+        daemonSwitch = new Switch(host);
+        daemonSwitch.setChecked(false);
+        daemonSwitch.setOnCheckedChangeListener((button, checked) -> {
+            if (suppressDaemon) return;
+            host.action(checked ? "act=daemon&v=start" : "act=daemon&v=stop",
+                    checked ? "保护进程已启动" : "保护进程已停止", host::refreshNow);
+        });
+        heroHead.addView(daemonLabel);
+        LinearLayout.LayoutParams dLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        dLp.leftMargin = Ui.dp(host, 4);
+        heroHead.addView(daemonSwitch, dLp);
+        Ui.add(hero, heroHead, 0, 0, 0, 6);
         powerRow = Ui.row(host);
         power = Ui.tv(host, "0.0", 46, Ui.TEXT, true);
         powerUnit = Ui.tv(host, "W", 15, Ui.MUTED, false);
@@ -110,22 +146,95 @@ final class HomePage extends ScrollView {
         chartTitle.addView(Ui.tv(host, "最近 2 分钟", 10, Ui.MUTED, false));
         chartHead.addView(chartTitle, new LinearLayout.LayoutParams(0,
                 LinearLayout.LayoutParams.WRAP_CONTENT, 1));
-        TextView chartHint = Ui.tv(host, "实时", 10, Ui.GREEN, true);
-        chartHead.addView(chartHint);
         Ui.add(chartCard, chartHead, 0, 0, 0, 6);
         chart = new PowerChartView(host);
         LinearLayout.LayoutParams chartLp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(host, 150));
         chartCard.addView(chart, chartLp);
+
+        LinearLayout metaRow = Ui.row(host);
+        currentMeta = chartMeta(metaRow, "实时", Ui.GREEN);
+        maxMeta = chartMeta(metaRow, "最高", Ui.GOLD);
+        avgMeta = chartMeta(metaRow, "平均", Ui.BLUE);
+        Ui.add(chartCard, metaRow, 0, 8, 0, 0);
         Ui.add(content, chartCard, 0, 0, 0, 12);
+
+        // 充电上限
+        limitCard = Ui.card(host);
+        LinearLayout limitHead = Ui.row(host);
+        LinearLayout limitTitle = Ui.col(host);
+        limitTitle.addView(Ui.tv(host, "充电上限", 15, Ui.TEXT, true));
+        limitTitle.addView(Ui.tv(host, "充到设定电量自动停充", 10, Ui.MUTED, false));
+        limitHead.addView(limitTitle, new LinearLayout.LayoutParams(0,
+                LinearLayout.LayoutParams.WRAP_CONTENT, 1));
+        limitSwitch = new Switch(host);
+        limitHead.addView(limitSwitch);
+        Ui.add(limitCard, limitHead, 0, 0, 0, 4);
+
+        LinearLayout limitBody = Ui.row(host);
+        limitValue = Ui.tv(host, "—", 34, Ui.GREEN, true);
+        limitBody.addView(limitValue);
+        limitState = Ui.tv(host, "", 10.5f, Ui.MUTED, false);
+        LinearLayout.LayoutParams lslp = new LinearLayout.LayoutParams(0,
+                LinearLayout.LayoutParams.WRAP_CONTENT, 1);
+        lslp.leftMargin = Ui.dp(host, 12);
+        limitBody.addView(limitState, lslp);
+        Ui.add(limitCard, limitBody, 0, 2, 0, 4);
+
+        limitSeek = new SeekBar(host);
+        limitSeek.setMax((LIMIT_MAX - LIMIT_MIN) / LIMIT_STEP);
+        limitSeek.setProgressTintList(android.content.res.ColorStateList.valueOf(Ui.GREEN));
+        limitSeek.setProgressBackgroundTintList(android.content.res.ColorStateList.valueOf(0x22FFFFFF));
+        limitSeek.setThumbTintList(android.content.res.ColorStateList.valueOf(Ui.GREEN));
+        Ui.add(limitCard, limitSeek, 0, 0, 0, 0);
+        Ui.add(limitCard, Ui.tv(host, "拔掉充电器再插上会重新判断，低于上限就继续充",
+                9.5f, Ui.DIM, false), 0, 2, 0, 0);
+        Ui.add(content, limitCard, 0, 0, 0, 12);
+
+        limitSeek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override
+            public void onProgressChanged(SeekBar bar, int progress, boolean fromUser) {
+                int v = LIMIT_MIN + progress * LIMIT_STEP;
+                if (fromUser) {
+                    limitValue.setText(v + "%");
+                    limitState.setText("松手后生效");
+                }
+            }
+
+            @Override
+            public void onStartTrackingTouch(SeekBar bar) {
+            }
+
+            @Override
+            public void onStopTrackingTouch(SeekBar bar) {
+                applyLimit(LIMIT_MIN + bar.getProgress() * LIMIT_STEP);
+            }
+        });
+        limitSwitch.setOnCheckedChangeListener((button, checked) -> {
+            if (limitSuppress) return;
+            if (checked) {
+                int v = limitLast >= LIMIT_MIN ? limitLast : 80;
+                applyLimit(v);
+            } else {
+                applyLimit(0);
+            }
+        });
 
         // 温度
         LinearLayout tempCard = Ui.card(host);
         LinearLayout tempHead = Ui.row(host);
-        tempHead.addView(Ui.tv(host, "温度", 15, Ui.TEXT, true), new LinearLayout.LayoutParams(0,
-                LinearLayout.LayoutParams.WRAP_CONTENT, 1));
+        LinearLayout tempTitle = Ui.col(host);
+        tempTitle.addView(Ui.tv(host, "温度", 15, Ui.TEXT, true));
         tempNote = Ui.tv(host, "", 10, Ui.DIM, false);
-        tempHead.addView(tempNote);
+        tempTitle.addView(tempNote);
+        tempHead.addView(tempTitle, new LinearLayout.LayoutParams(0,
+                LinearLayout.LayoutParams.WRAP_CONTENT, 1));
+        android.widget.ImageView tempEntry = Ui.icon(host, R.drawable.ic_thermo, 24, Ui.GOLD);
+        tempEntry.setPadding(Ui.dp(host, 4), Ui.dp(host, 4), Ui.dp(host, 4), Ui.dp(host, 4));
+        tempEntry.setClickable(true);
+        tempEntry.setFocusable(true);
+        tempEntry.setOnClickListener(v -> host.showTempDialog());
+        tempHead.addView(tempEntry);
         Ui.add(tempCard, tempHead, 0, 0, 0, 10);
         LinearLayout tempRow = Ui.row(host);
         LinearLayout sysCol = Ui.col(host);
@@ -148,15 +257,12 @@ final class HomePage extends ScrollView {
         // 保护进程
         LinearLayout protect = Ui.card(host);
         LinearLayout protectHead = Ui.row(host);
-        protectHead.addView(Ui.tv(host, "保护进程", 15, Ui.TEXT, true),
-                new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
-        daemonDot = Ui.tv(host, "●", 11, Ui.RED, false);
-        daemon = Ui.tv(host, "未运行", 11, Ui.RED, true);
-        protectHead.addView(daemonDot);
-        LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        dlp.leftMargin = Ui.dp(host, 4);
-        protectHead.addView(daemon, dlp);
+        protectHead.addView(Ui.icon(host, R.drawable.ic_shield, 22, Ui.GOLD));
+        TextView protectTitle = Ui.tv(host, "保护策略", 15, Ui.TEXT, true);
+        LinearLayout.LayoutParams pLp = new LinearLayout.LayoutParams(0,
+                LinearLayout.LayoutParams.WRAP_CONTENT, 1);
+        pLp.leftMargin = Ui.dp(host, 10);
+        protectHead.addView(protectTitle, pLp);
         Ui.add(protect, protectHead, 0, 0, 0, 10);
         LinearLayout lines = Ui.col(host);
         mode = addLine(lines, "当前档位", "—");
@@ -194,6 +300,18 @@ final class HomePage extends ScrollView {
         return v;
     }
 
+    private TextView chartMeta(LinearLayout row, String label, int color) {
+        LinearLayout col = Ui.col(host);
+        col.setGravity(Gravity.CENTER);
+        TextView value = Ui.tv(host, "—", 14, color, true);
+        value.setGravity(Gravity.CENTER);
+        col.addView(value);
+        col.addView(Ui.tv(host, label, 9.5f, Ui.DIM, false));
+        row.addView(col, new LinearLayout.LayoutParams(0,
+                LinearLayout.LayoutParams.WRAP_CONTENT, 1));
+        return value;
+    }
+
     private TextView addLine(LinearLayout col, String label, String value) {
         LinearLayout row = Ui.row(host);
         row.setPadding(0, Ui.dp(host, 3), 0, Ui.dp(host, 3));
@@ -221,46 +339,118 @@ final class HomePage extends ScrollView {
     void onStatus(JSONObject o) {
         if (o == null) return;
         double pw = Ui.num(o, "pw", 0);
-        power.setText(Ui.one(pw));
         String st = Ui.chargingState(Ui.str(o, "status", "Unknown"));
-        boolean charging = "正在充电".equals(st) || "已充满".equals(st) || pw > 0.4;
-        powerRow.setVisibility(charging ? View.VISIBLE : View.GONE);
-        chartCard.setVisibility(charging ? View.VISIBLE : View.GONE);
-        state.setText(st);
+        // 未充电时不显示功率和曲线（只认充电状态，不看电流读数）
+        boolean charging = "正在充电".equals(st);
+        int powerVisibility = charging ? View.VISIBLE : View.GONE;
+        if (powerRow.getVisibility() != powerVisibility) powerRow.setVisibility(powerVisibility);
+        if (chartCard.getVisibility() != powerVisibility) chartCard.setVisibility(powerVisibility);
+        if (charging && !wasCharging) chart.reset();
+        wasCharging = charging;
+        Ui.setTextIfChanged(power, Ui.one(pw));
+        Ui.setTextIfChanged(state, st);
         state.setTextColor(charging ? Ui.GREEN : Ui.GOLD);
         state.setBackground(Ui.bg(charging ? 0x227FBF9A : 0x22D8B46A, 8, host));
 
         double ibat = Math.abs(Ui.num(o, "ibat", 0));
-        current.setText(ibat > 0 ? String.format(java.util.Locale.US, "%.0f mA", ibat) : "—");
+        Ui.setTextIfChanged(current, ibat > 0
+                ? String.format(java.util.Locale.US, "%.0f mA", ibat) : "—");
         double vbat = Ui.num(o, "vbat", 0) / 1000.0;
-        voltage.setText(vbat > 0.1 ? Ui.one(vbat) + " V" : "—");
+        Ui.setTextIfChanged(voltage, vbat > 0.1 ? Ui.one(vbat) + " V" : "—");
 
         int socVal = Ui.integer(o, "soc", 0);
-        soc.setText(socVal > 0 ? socVal + "%" : "—");
+        Ui.setTextIfChanged(soc, socVal > 0 ? socVal + "%" : "—");
         socProgress.setProgress(Math.max(0, Math.min(100, socVal)));
-        socBarText.setText(socVal > 0 ? "电池电量 " + socVal + "%" : "电池电量 —");
+        Ui.setTextIfChanged(socBarText, socVal > 0 ? "电池电量 " + socVal + "%" : "电池电量 —");
 
         String tc = Ui.str(o, "tempC", "");
-        tempSys.setText(tc.length() > 0 && !"0.0".equals(tc) ? tc + "℃" : "—");
+        Ui.setTextIfChanged(tempSys, tc.length() > 0 && !"0.0".equals(tc) ? tc + "℃" : "—");
         double rt = Ui.num(o, "realTemp", -1);
         if (rt > 0 && rt < 700) rt = rt / 10.0;
-        tempReal.setText(rt > 0 ? Ui.one(rt) + "℃" : "—");
+        Ui.setTextIfChanged(tempReal, rt > 0 ? Ui.one(rt) + "℃" : "—");
         int tpoff = Ui.integer(o, "tpoffActive", 0);
-        tempNote.setText(tpoff == 1 ? "伪装中" : "未伪装");
+        Ui.setTextIfChanged(tempNote, tpoff == 1 ? "伪装中" : "未伪装");
         tempNote.setTextColor(tpoff == 1 ? Ui.GOLD : Ui.DIM);
 
         boolean on = Ui.integer(o, "daemon", 0) == 1;
-        daemon.setText(on ? "运行中" : "未运行");
-        daemon.setTextColor(on ? Ui.GREEN : Ui.RED);
-        daemonDot.setTextColor(on ? Ui.GREEN : Ui.RED);
+        suppressDaemon = true;
+        daemonSwitch.setChecked(on);
+        suppressDaemon = false;
 
-        mode.setText(Ui.clean(Ui.str(o, "modeName", "—")));
+        Ui.setTextIfChanged(mode, Ui.clean(Ui.str(o, "modeName", "—")));
         double up = Ui.num(o, "effTUp", 0);
-        limit.setText(up > 0 ? Ui.one(up / 10.0) + "℃" : "—");
+        Ui.setTextIfChanged(limit, up > 0 ? Ui.one(up / 10.0) + "℃" : "—");
         double cw = Ui.num(o, "effPwrCap", 0);
-        cap.setText(cw > 0 ? Ui.one(cw) + " W" : "不限");
+        Ui.setTextIfChanged(cap, cw > 0 ? Ui.one(cw) + " W" : "不限");
 
-        if (charging) chart.add((float) Math.max(0, pw));
+        if (charging && pw > 0.2) chart.add((float) pw);
+        updateChartMeta();
+        applyLimitStatus(o);
+    }
+
+    private void applyLimitStatus(JSONObject o) {
+        int lim = Ui.integer(o, "socLimit", 0);
+        if (lim < 0 || lim > 100) lim = 0;
+        if (lim != limitLast && !limitApplying && !limitSeek.isPressed()) {
+            limitLast = lim;
+            limitSuppress = true;
+            limitSwitch.setChecked(lim > 0);
+            limitSuppress = false;
+            limitSeek.setEnabled(lim > 0);
+            if (lim > 0) {
+                int prog = (lim - LIMIT_MIN) / LIMIT_STEP;
+                limitSeek.setProgress(Math.max(0, Math.min(limitSeek.getMax(), prog)));
+                limitValue.setText(lim + "%");
+            } else {
+                limitValue.setText("不限");
+            }
+        }
+        if (lim > 0) {
+            int socNow = Ui.integer(o, "soc", 0);
+            boolean hold = Ui.integer(o, "socHold", 0) == 1;
+            if (hold || socNow >= lim) {
+                limitState.setText("已达 " + socNow + "%，已停充");
+                limitState.setTextColor(Ui.GOLD);
+            } else {
+                limitState.setText("到 " + lim + "% 停止充电");
+                limitState.setTextColor(Ui.MUTED);
+            }
+        } else {
+            limitState.setText("未开启，一直充到满");
+            limitState.setTextColor(Ui.MUTED);
+        }
+    }
+
+    private void applyLimit(int v) {
+        if (limitApplying) return;
+        limitApplying = true;
+        limitLast = v;
+        limitSuppress = true;
+        limitSwitch.setChecked(v > 0);
+        limitSuppress = false;
+        limitSeek.setEnabled(v > 0);
+        if (v > 0) {
+            limitSeek.setProgress((v - LIMIT_MIN) / LIMIT_STEP);
+            limitValue.setText(v + "%");
+            limitState.setText("正在写入…");
+        } else {
+            limitValue.setText("不限");
+            limitState.setText("正在关闭…");
+        }
+        limitSeek.postDelayed(() -> limitApplying = false, 2500);
+        host.action("act=soclimit&v=" + v,
+                v > 0 ? ("充电到 " + v + "% 自动停") : "已关闭充电上限",
+                () -> {
+                    limitApplying = false;
+                    host.refreshNow();
+                });
+    }
+
+    private void updateChartMeta() {
+        boolean empty = chart.latest() <= 0f && chart.max() <= 0f;
+        Ui.setTextIfChanged(currentMeta, empty ? "—" : Ui.one(chart.latest()) + " W");
+        Ui.setTextIfChanged(maxMeta, empty ? "—" : Ui.one(chart.max()) + " W");
+        Ui.setTextIfChanged(avgMeta, empty ? "—" : Ui.one(chart.avg()) + " W");
     }
 
     private void loadLog() {

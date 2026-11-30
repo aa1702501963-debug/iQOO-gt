@@ -20,6 +20,8 @@ MODDIR=${0%/*}
 
 ensure_conf
 ORIG=$(orig_upper)
+# ★ v4.2：充电上限日志去重标记（内存里维护，避免每拍读文件）
+SOC_LOGGED=$(state_get SOC_LOGGED)
 
 # 通用通道（2026-11-09 新增，其它厂商机型）：记录限流节点的原始值，释放/退出时还原
 if [ -n "$GEN_PWR" ] && [ -w "$GEN_PWR" ]; then
@@ -377,6 +379,19 @@ while :; do
     read_all
     EV="IDLE"; SET=""
 
+    # ★ v4.2：充电上限（按电量停充）
+    #   SOC_LIMIT=0 关闭；1~100 到点停充；拔掉充电器后清掉保持标记，
+    #   下次插上重新判断（低于上限就继续充）
+    SOC_LIM=$(conf_get SOC_LIMIT 0)
+    case "$SOC_LIM" in ''|*[!0-9]*) SOC_LIM=0 ;; esac
+    [ "$SOC_LIM" -gt 100 ] && SOC_LIM=0
+    SOC_HOLD=$(state_get SOC_HOLD)
+    [ "$SOC_HOLD" = "1" ] || SOC_HOLD=0
+    if [ "$UON" != "1" ] && [ "$SOC_HOLD" = "1" ]; then
+        state_set SOC_HOLD 0
+        SOC_HOLD=0
+    fi
+
     # ★ v2.4：维护快照需要的两个慢变字段（不 fork）
     case "$MODE" in
         1) MODE_NAME="低温慢充" ;;
@@ -521,6 +536,28 @@ while :; do
             else
                 EV="HARD_DIRECT"
             fi
+        elif [ "$SOC_LIM" -gt 0 ] && [ "${SOC:-0}" -ge "$SOC_LIM" ]; then
+            # ---------------- 充电上限：到设定电量自动停充 ----------------
+            if [ "$SOC_HOLD" != "1" ] || [ "$(rd $KEEPSOC/force_active)" != "1" ]; then
+                if keep_on "$SOC"; then
+                    SOC_HOLD=1
+                    state_set SOC_HOLD 1
+                    DIRECT=1; state_set DIRECT 1
+                    EV="SOC_HOLD"
+                    [ "$SOC_LOGGED" = "$SOC_LIM" ] || {
+                        log "充到 ${SOC}%，已达到设定上限 ${SOC_LIM}%，已停止充电"
+                        SOC_LOGGED="$SOC_LIM"; state_set SOC_LOGGED "$SOC_LIM"
+                    }
+                else
+                    EV="SOC_HOLD_FAIL"
+                    [ "$SOC_LOGGED" = "fail$SOC_LIM" ] || {
+                        log "到 ${SOC}% 了，但这台手机停不住充电（没找到可用的停充通道）"
+                        SOC_LOGGED="fail$SOC_LIM"; state_set SOC_LOGGED "fail$SOC_LIM"
+                    }
+                fi
+            else
+                EV="SOC_HOLD"
+            fi
         elif [ "$DIRECT" = "1" ]; then
             # ---------------- 直驱中：等温度降下来再恢复充电 ----------------
             #  ★★ 2026-10-16 修（v1.2.4）：这里必须【自检并补写】keep！——
@@ -528,7 +565,7 @@ while :; do
             #     重装时的 ctl.sh stop、内核重置… 而守护内存里的 DIRECT 还是 1
             #     ⇒ 会一直停在 DIRECT_HOLD 却其实没直驱
             #     （实机现象：模块自报 direct=1，内核 keep=0/0，电池在 3.3A 充电）
-            if [ "$POLICY_DIRECT" != "1" ] && [ "${TB:-0}" -le "$T_DOWN" ] && [ "${TB:-0}" -lt "$HARD" ]; then
+            if [ "$POLICY_DIRECT" != "1" ] && [ "$SOC_HOLD" != "1" ] && [ "${TB:-0}" -le "$T_DOWN" ] && [ "${TB:-0}" -lt "$HARD" ]; then
                 # ★ v2.9.1：恢复前先把停充前的限流顶回去，再放开 keep。
                 #   下一拍正常逻辑会把它抬到新目标，这一拍不会满流。
                 _DL=$(state_get DIRECT_LIMIT); case "$_DL" in ''|*[!0-9]*) _DL=0 ;; esac
@@ -557,6 +594,9 @@ while :; do
             # ---------------- 充电中：判温度墙 + 功率/电流目标 ----------------
             # 防御：若内核里还残留着直驱的 keep（例如上次守护被强杀），先释放
             [ "$(rd $KEEPSOC/force_active)" = "1" ] && { keep_off; log "发现上次残留的停充接管，已自动放开"; }
+            # 电量低于上限（或上限已关）时，清掉上次的停充记忆，下次到点还能再记一条日志
+            [ "$SOC_HOLD" = "1" ] && { SOC_HOLD=0; state_set SOC_HOLD 0; }
+            [ -n "$SOC_LOGGED" ] && { SOC_LOGGED=""; state_set SOC_LOGGED ""; }
             # ================= ★ v2.9 修复：FCCC 必须【先算】再判温度墙 =================
             #  旧版把这一层写在温度墙之后 ⇒ 温度一到档位软墙（低温 40℃ / 极致 42℃ /
             #  自控 42℃）就直接「停充」，而 FCCC 的降档线默认是 43℃ —— 永远到不了，
