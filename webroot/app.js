@@ -416,6 +416,9 @@
       } else {
         setText('socLimitNow', '到 ' + lim + '% 停充');
       }
+    } else if (num(o.socHold, 0) === 1) {
+      /* 刚关上限、守护还没走到下一拍：别显示「未开启」却其实还在停充 */
+      setText('socLimitNow', '已关闭，正在恢复充电…');
     } else {
       setText('socLimitNow', '未开启');
     }
@@ -461,7 +464,7 @@
     if (num(o.tpoffActive, 0) === 1 && num(o.realTemp, -1) >= 0) {
       warns.push('温度伪装开着：界面读数已伪装，控温仍按真实温度 ' + realTempC(o) + '℃ 判断。');
     }
-    if (num(o.socHold, 0) === 1) {
+    if (num(o.socHold, 0) === 1 && lim > 0) {
       warns.push('已达到本次充电上限，模块已暂停充电；关闭上限或重新插拔充电器后恢复。');
       /* ★ v3.8.2：上限停充时温度也可能已经到硬停线，两条都要说，不能只显示上限 */
       if (num(o.direct, 0) === 1 && num(o.hardT, 0) > 0 && num(o.realTemp, -1) >= num(o.hardT, 0)) {
