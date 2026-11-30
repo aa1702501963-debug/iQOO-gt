@@ -1,6 +1,6 @@
 {
-  "version": "v2.9.3",
-  "versionCode": 20903,
-  "zipUrl": "https://github.com/aa1702501963-debug/iQOO-gt/releases/latest/download/iqoo_gt_v2.9.3.zip",
-  "changelog": "v2.9.3（修复）：①功率曲线时间口径纠正（1 秒采样后 120 点=2 分钟，旧标签还写 60 秒）；②调电流不再反复重启守护进程（新增 ctl pwrconf，只写配置）；③「还原」会连配置里的 MAX_FCC/CUS_PWR_W 一起还原，不再被守护进程写回去；④网页允许 300W、守护却夹 200W 的口径对齐；⑤节点直写失败时仍下发限流配置，交给守护进程执行；⑥温度单位在拿不到电池参考值时增加兜底；⑦WebUI 切后台不再轮询。"
+  "version": "v2.9.4",
+  "versionCode": 20904,
+  "zipUrl": "https://github.com/aa1702501963-debug/iQOO-gt/releases/latest/download/iqoo_gt_v2.9.4.zip",
+  "changelog": "v2.9.4（修复）：①原厂档首页改为「正在生效：原厂策略」，并不再误报「保护进程没在运行」；②真实温度合理性兜底：电池 25.9℃ 时热区读数 36 不再显示成 3.6℃；③温度伪装时若所有电池传感器都被改写，改用 tpspoof 记录的伪装前电池温度兜底（30.3℃→40.3℃）。"
 }

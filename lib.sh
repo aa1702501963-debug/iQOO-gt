@@ -695,6 +695,31 @@ real_temp() {
         done
     fi
 
+    # 4) 合理性兜底：电池 25.9℃ 时不可能有个热区只有 3.6℃，这种「个位数」读数
+    #    基本是某平台直接给 ℃ 被当成 0.1℃（_norm_temp2 的参照判断偶发失效时兜底）。
+    if [ -n "$_best" ] && [ "$_best" -ge 20 ] && [ "$_best" -lt 70 ] && \
+       [ -n "$_rt_ref" ] && [ "$_rt_ref" -gt 150 ] && [ $(( _rt_ref - _best )) -gt 100 ]; then
+        _best=$(( _best * 10 ))
+    fi
+
+    # 5) 温度伪装开着时：如果所有电池传感器都被改写，扫到的就是伪装值。
+    #    tpspoof 的 real 文件记了伪装前的电池温度（batt|<0.1℃>），
+    #    读数贴着伪目标、而原始值明显更高时，用原始值兜底。
+    if [ -n "$_best" ] && [ "$(state_get EXT_TPOFF_ACTIVE 2>/dev/null)" = "1" ]; then
+        _tp_st="${TP_ST:-/data/adb/iqoo_gt.tpspoof.st}"
+        _tp_rc="${TP_REAL_FILE:-${MODDIR:-/data/adb/modules/iqoo_gt}/ext/run/real}"
+        _tg=$(sed -n 's/^BATT=[^|]*|\([0-9][0-9]*\)|.*/\1/p' "$_tp_st" 2>/dev/null | head -n1)
+        _rc=$(awk -F'|' '$1=="batt"{print $2; exit}' "$_tp_rc" 2>/dev/null)
+        case "$_tg" in ''|*[!0-9]*) _tg="" ;; *) _tg=$(( _tg * 10 )) ;; esac
+        case "$_rc" in ''|*[!0-9]*) _rc="" ;; esac
+        if [ -n "$_tg" ] && [ -n "$_rc" ]; then
+            _dd=$(( _best - _tg )); [ "$_dd" -lt 0 ] && _dd=$(( -_dd ))
+            if [ "$_dd" -le 10 ] && [ "$_rc" -gt $(( _best + 30 )) ] && [ "$_rc" -le 1200 ]; then
+                _best=$_rc
+            fi
+        fi
+    fi
+
     echo "$_best"
 }
 

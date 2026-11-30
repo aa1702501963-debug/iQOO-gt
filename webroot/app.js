@@ -10,7 +10,7 @@
   var $ = function (id) { return document.getElementById(id); };
   var APP_NAME = 'Vivo iQOO充电管理';
   var APP_FULL = 'Vivo iQOO充电管理、温度伪装';
-  var APP_VER = 'v2.9.3';
+  var APP_VER = 'v2.9.4';
 
   /* ---------------- KSU / APatch 桥接探测 ---------------- */
   var KSU = null;
@@ -385,10 +385,16 @@
 
     var effT = num(o.effTUp, 0);
     var effP = num(o.effPwrCap, 0);
-    setHTML('effLine', '正在生效：<b>' + (effT > 0 ? (effT / 10).toFixed(1) + '℃' : '不限') +
-      '</b> 停充 · <b>' + (effP > 0 ? effP + 'W' : '不限') + '</b> 功率上限');
-
     var m = num(o.mode, 4);
+    /* ★ v2.9.4：原厂档模块完全不介入，写「不限 停充 · 不限 功率上限」会让人
+       以为模块还在管但没设上限。直接说清楚是原厂策略。 */
+    if (m === 4) {
+      setHTML('effLine', '正在生效：<b>原厂策略</b>（模块不介入，电流与停充全由手机决定）');
+    } else {
+      setHTML('effLine', '正在生效：<b>' + (effT > 0 ? (effT / 10).toFixed(1) + '℃' : '不限') +
+        '</b> 停充 · <b>' + (effP > 0 ? effP + 'W' : '不限') + '</b> 功率上限');
+    }
+
     var mm = MODE_META[m] || MODE_META[4];
     setText('tileModeSub', mm.name + (m === 1 ? ' · ' + (num(o.effPwrCap, 15)) + 'W' : ''));
     setText('tilePwSub', pw > 0.2 ? (f1(pw) + ' W') : '还没有数据');
@@ -400,7 +406,7 @@
       warns.push('温度伪装开着：界面读数已伪装，控温仍按真实温度 ' + tempC(o.realTemp) + '℃ 判断。');
     }
     if (num(o.direct, 0) === 1) { warns.push('温度到线，模块已暂停充电降温；温度降下来会自动恢复。'); }
-    if (num(o.daemon, 1) !== 1) { warns.push('保护进程没在运行，温度保护不会生效；去「高级工具」启动。'); }
+    if (m !== 4 && num(o.daemon, 1) !== 1) { warns.push('保护进程没在运行，温度保护不会生效；去「高级工具」启动。'); }
     var wb = $('warnBox');
     if (wb) {
       if (warns.length) {
