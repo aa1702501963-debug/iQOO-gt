@@ -291,7 +291,7 @@ case "$ACT" in
     soclimit)
         # ★ v3.6：单次充电上限（按电量停充）
         V=$(qget "$QS" "v")
-        is_int "$V" || { out_err "电量上限必须是整数"; exit 0; }
+        case "$V" in ''|*[!0-9]*) out_err "电量上限必须是整数"; exit 0 ;; esac
         if [ "$V" != "0" ] && { [ "$V" -lt 50 ] || [ "$V" -gt 100 ]; }; then
             out_err "电量上限需填 0 或 50~100%"; exit 0
         fi

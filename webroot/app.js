@@ -400,14 +400,14 @@
     var lim = num(o.socLimit, 0);
     if (lim !== 0 && (lim < 50 || lim > 100)) { lim = 0; }
     var limRng = $('socLimitRange');
-    if (limRng && document.activeElement !== limRng) {
+    var limDrag = !!(limRng && limRng.matches && limRng.matches(':active'));
+    if (limRng && !limDrag) {
       var limWant = lim > 0 ? lim : num(limRng.value, 80);
       if (num(limRng.value, 0) !== limWant) { limRng.value = limWant; }
       setText('socLimitVal', limWant);
     }
     if (lim > 0) {
-      var socNow = num(o.soc, 0);
-      if (num(o.socHold, 0) === 1 || socNow >= lim) {
+      if (num(o.socHold, 0) === 1) {
         setText('socLimitNow', '已到 ' + lim + '%，已停充');
       } else {
         setText('socLimitNow', '到 ' + lim + '% 停充');
