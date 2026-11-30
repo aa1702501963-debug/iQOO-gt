@@ -552,6 +552,10 @@ restore_all() {
         fi
         rm -rf "$TPFS" 2>/dev/null
     fi
+    # ★ v3.8.4：MOUNTED/ORIG 可能丢了，最后按挂载源再扫一遍
+    purge_spoof_mounts
+    # 真实温度有 8 秒缓存，还原后必须清掉，否则界面还要假 8 秒
+    rm -f /data/adb/iqoo_gt.rt 2>/dev/null
     set_active 0
 }
 
@@ -596,6 +600,23 @@ restore_all_force() {
     return 0
 }
 
+# 清理所有由本模块制造的 bind mount。
+# 不依赖 MOUNTED / ORIG 还在：只看 /proc/mounts 的挂载源是否在我们的 TPFS 下。
+# 这样即使上次被 kill -9、状态文件被删、或旧版没记全，也能把残留卸掉。
+purge_spoof_mounts() {
+    _psc=0
+    if [ -r /proc/mounts ]; then
+        while read -r _pss _pst _psr; do
+            case "$_pss" in "$TPFS"/*) ;; *) continue ;; esac
+            [ -n "$_pst" ] || continue
+            umount_node "$_pst"
+            _psc=$(( _psc + 1 ))
+        done < /proc/mounts
+    fi
+    [ "$_psc" -gt 0 ] && log "清理残留温度挂载 $_psc 处"
+    return 0
+}
+
 # ---------------- 全局命名空间还原 ----------------
 # 旧版 stop 只在自己所在的 mount ns 里 umount；如果引擎当初是在 init ns
 # 挂的（daemon watch / su --mount-master），杀掉进程后当前 ns 看不到那份
@@ -610,13 +631,27 @@ restore_global() {
         fi
     fi
     if [ "$_rg" = "0" ] && command -v nsenter >/dev/null 2>&1; then
+        # 不同 toybox/busybox 对 nsenter 参数顺序支持不一样，全部试一遍
         nsenter -t 1 -m sh "$SELF" _restore_only >/dev/null 2>&1 && _rg=1
+        if [ "$_rg" = "0" ]; then
+            nsenter -m -t 1 sh "$SELF" _restore_only >/dev/null 2>&1 && _rg=1
+        fi
+        if [ "$_rg" = "0" ]; then
+            nsenter --mount=/proc/1/ns/mnt sh "$SELF" _restore_only >/dev/null 2>&1 && _rg=1
+        fi
         if [ "$_rg" = "0" ]; then
             nsenter -t 1 -m -U -i -p -f sh "$SELF" _restore_only >/dev/null 2>&1 && _rg=1
         fi
     fi
+    # 再不行：让 init 命名空间里的 su 自己执行 nsenter（部分 KernelSU 版本
+    # 直接调用 nsenter 会被 SELinux 拦，但 su -c 可以）
+    if [ "$_rg" = "0" ] && command -v su >/dev/null 2>&1 && command -v nsenter >/dev/null 2>&1; then
+        su -c "nsenter -t 1 -m sh '$SELF' _restore_only" >/dev/null 2>&1 && _rg=1
+    fi
     restore_all >/dev/null 2>&1
     restore_all_force >/dev/null 2>&1
+    purge_spoof_mounts >/dev/null 2>&1
+    log "温度还原：init_ns=$_rg"
     return 0
 }
 

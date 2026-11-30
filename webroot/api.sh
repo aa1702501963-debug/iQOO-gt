@@ -414,7 +414,7 @@ case "$ACT" in
     setall)
         # 网页「自控参数」一次性保存（一次请求写多个键，避免多次往返）
         _pairs=""
-        for _k in HARD_T CUS_T_UP CUS_T_DOWN CUS_PWR_W MAX_FCC RAMP_STEP_MA SCHED_OFF_DELAY BOOST_MAX_SOC \
+        for _k in HARD_T CUS_T_UP CUS_T_DOWN CUS_PWR_W CUS_FORCE_MAX MAX_FCC RAMP_STEP_MA SCHED_OFF_DELAY BOOST_MAX_SOC \
                   FCCC_ENABLE FCCC_MODE FCCC_TARGET_MA FCCC_TEMP_UP FCCC_TEMP_DOWN FCCC_DEADZONE FCCC_MAX_CLAMP; do
             _v=$(qget "$QS" "$_k")
             [ -n "$_v" ] || continue

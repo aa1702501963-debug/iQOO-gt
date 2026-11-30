@@ -723,8 +723,19 @@ real_temp() {
     #   旧逻辑仍然去扫 thermal_zone，可能挑到 20.1℃ 这种环境/外壳传感器，
     #   于是界面出现「电池 25.0℃ / 真实 20.1℃」这种明显矛盾。
     if [ "$(state_get EXT_TPOFF_ACTIVE 2>/dev/null)" != "1" ] && [ -n "$_rt_ref" ]; then
-        echo "$_rt_ref"
-        return 0
+        # 没有残留挂载：电池节点就是真值，直接返回。
+        if [ "$(spoof_mount_count 2>/dev/null || echo 0)" = "0" ]; then
+            echo "$_rt_ref"
+            return 0
+        fi
+        # 有残留挂载但状态是「未开启」：电池节点仍可能是假的。优先用伪装前的
+        # 原始备份（tpspoof real 文件里的 batt 行），拿不到再去扫热区。
+        _rt_rf="${TP_REAL_FILE:-${MODDIR:-/data/adb/modules/iqoo_gt}/ext/run/real}"
+        _rt_rc=$(awk -F'|' '$1=="batt"{print $2; exit}' "$_rt_rf" 2>/dev/null)
+        case "$_rt_rc" in
+            ''|*[!0-9]*) ;;
+            *) echo "$_rt_rc"; return 0 ;;
+        esac
     fi
 
     _best=""; _best_pri=99
@@ -811,6 +822,19 @@ real_temp() {
     fi
 
     echo "$_best"
+}
+
+# 统计本模块残留的温度 bind mount 数量（不碰系统自带挂载）
+# 只认挂载源在 /data/adb/iqoo_gt.tpfs 下的条目；旧版/异常退出留下的也能数出来。
+spoof_mount_count() {
+    _smc=0
+    _smfs=${TP_FS:-/data/adb/iqoo_gt.tpfs}
+    if [ -r /proc/mounts ]; then
+        while read -r _sms _smt _smrest; do
+            case "$_sms" in "$_smfs"/*) _smc=$((_smc + 1)) ;; esac
+        done < /proc/mounts
+    fi
+    echo "$_smc"
 }
 
 # 带 8 秒缓存的 real_temp（网页端每秒轮询 status，避免每次遍历全部 thermal_zone）

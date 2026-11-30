@@ -1,6 +1,6 @@
 {
-  "version": "3.8.3",
-  "versionCode": 38003,
-  "zipUrl": "https://github.com/aa1702501963-debug/iQOO-gt/releases/download/module-v3.8.3/iqoo_gt_v3.8.3.zip",
-  "changelog": "v3.8.3：修复关闭温度伪装后仍读到 25℃（跨命名空间还原）、真实温度误取冷点；首页区分本次/原厂上限；功率曲线新增真实温度线和手动开始/结束记录，不限 2 分钟。"
+  "version": "3.8.4",
+  "versionCode": 38004,
+  "zipUrl": "https://github.com/aa1702501963-debug/iQOO-gt/releases/download/module-v3.8.4/iqoo_gt_v3.8.4.zip",
+  "changelog": "v3.8.4：修复未开伪装仍卡 25℃（旧分项被 watch 重新挂回、残留 mount 清不净）；参数页加显眼「强制最大电流」；58% 停充增加 0.5 秒提前响应；功率曲线固定窗口、充电结束自动停止并完整回看。"
 }

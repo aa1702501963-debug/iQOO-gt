@@ -67,6 +67,7 @@ state_set DIRECT_SRC ""
 state_set DIRECT_LIMIT ""      # v2.9.1：清掉上次运行残留的「停充前限流」
 PROTO_TOUCHED=0
 TICK=0
+SOC_FAST_F=/data/adb/iqoo_gt.socfast   # 接近上限时的提前唤醒标记
 APPLIED=""
 RAMP_CUR=""
 LOW_STOP_N=0          # 低温档连续“没在充电”的拍数
@@ -266,6 +267,7 @@ apply_policies() {
 }
 
 while :; do
+    rm -f "$SOC_FAST_F" 2>/dev/null
     ensure_conf
     MODE=$(conf_get MODE 4)
     case "$MODE" in 1|2|3|4) ;; *) MODE=4 ;; esac
@@ -874,6 +876,22 @@ while :; do
     _snap_i=0
     while [ "$_snap_i" -lt 6 ]; do
         sleep 0.5
+        # ★ v3.8.4：3 秒控制拍对 58% 这种整数上限太慢，快充时可能在下一拍
+        #   已经跳到 59% 才停。这里每 0.5 秒读一次电量，一到线就打断快照循环，
+        #   让下一拍控制逻辑立刻执行 keep_on，实际停充点更贴近设定值。
+        if [ "${SOC_LIM:-0}" -gt 0 ] && [ "${SOC_HOLD:-0}" != "1" ] && [ ! -f "$SOC_FAST_F" ]; then
+            _snap_soc=""
+            read -r _snap_soc < "$BAT/capacity" 2>/dev/null
+            case "$_snap_soc" in
+                ''|*[!0-9]*) ;;
+                *)
+                    if [ "$_snap_soc" -ge "$SOC_LIM" ]; then
+                        : > "$SOC_FAST_F" 2>/dev/null
+                        break
+                    fi
+                    ;;
+            esac
+        fi
         snapshot_write "$(date +%s)"
         _snap_i=$(( _snap_i + 1 ))
     done

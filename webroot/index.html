@@ -93,6 +93,8 @@
           <div class="tempitem"><span>伪装目标</span><b id="tFake">—</b><i>℃</i></div>
         </div>
         <div id="tRealHint" class="note" style="margin-top:8px">未开温度伪装时，真实温度直接取电池读数。</div>
+        <button id="btnTpSafeHome" class="btn btn-ghost btn-sm" style="margin-top:8px">强制还原温度</button>
+        <div id="tpMount" class="note" hidden></div>
         <div id="tpNs" class="note" hidden></div>
       </section>
 
@@ -166,6 +168,15 @@
       </section>
 
       <section class="card home-card">
+        <div class="card-head"><h2>充电电流</h2><span>「自己调」档</span></div>
+        <div class="swline">
+          <span class="swtxt"><b>强制最大电流</b><small>打开后忽略功率上限，直接按「最大充电电流」跑</small></span>
+          <label class="switch"><input type="checkbox" id="parForceMax"><i></i></label>
+        </div>
+        <div class="note ok" style="margin-top:8px">日常建议关着；只有想让充电器一直满电流时再打开。</div>
+      </section>
+
+      <section class="card home-card">
         <div class="card-head"><h2>温度</h2><span>让系统只读到你想给的温度</span></div>
         <button class="setrow" id="setTp"><span>温度伪装</span><b id="setTpSub">未开启 ›</b></button>
       </section>
@@ -228,7 +239,7 @@
 
       <footer class="foot">
         <p>Vivo iQOO充电管理、温度伪装 · 星月夜主题</p>
-        <p class="tiny" id="footVer">v3.8.3 · 雪花</p>
+        <p class="tiny" id="footVer">v3.8.4 · 雪花</p>
       </footer>
     </section>
 

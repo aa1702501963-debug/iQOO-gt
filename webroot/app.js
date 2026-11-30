@@ -10,7 +10,7 @@
   var $ = function (id) { return document.getElementById(id); };
   var APP_NAME = 'Vivo iQOO充电管理';
   var APP_FULL = 'Vivo iQOO充电管理、温度伪装';
-  var APP_VER = 'v3.8.3';
+  var APP_VER = 'v3.8.4';
 
   /* ---------------- KSU / APatch 桥接探测 ---------------- */
   var KSU = null;
@@ -52,7 +52,11 @@
   var recView = false;
   var recStart = 0;
   var recEnd = 0;
+  var recLastCharge = 0;
+  var recAutoStopped = false;
+  var REC_WINDOW = 600000;   /* 记录中固定 10 分钟窗口，避免横轴每秒拉伸导致“赛跑” */
   var chargingNow = false;
+  var tempFixTried = false;
   var pollBusy = false;
   var sheetStack = [];
   var currentPage = 'home';
@@ -495,6 +499,32 @@
       warns.push('温度到线，模块已暂停充电降温；温度降下来会自动恢复。');
     }
     if (m !== 4 && num(o.daemon, 1) !== 1) { warns.push('保护进程没在运行，温度保护不会生效；去「高级工具」启动。'); }
+    /* ★ v3.8.4：界面说没开伪装，但还挂着我们的 bind mount ⇒ 读到的是假温度。
+       先自动尝试还原一次；失败就提示用户点温度卡里的「强制还原温度」。 */
+    var tm = num(o.tempMount, 0);
+    var tpm = $('tpMount');
+    if (tpm) {
+      if (num(o.tpoffActive, 0) === 1) {
+        tpm.hidden = true;
+      } else if (tm > 0) {
+        tpm.hidden = false;
+        tpm.textContent = '温度节点：检测到 ' + tm + ' 处残留挂载，温度可能还是假值';
+      } else {
+        tpm.hidden = false;
+        tpm.textContent = '温度节点：干净（没有残留挂载）';
+      }
+    }
+    if (tm > 0 && num(o.tpoffActive, 0) !== 1) {
+      warns.push('检测到 ' + tm + ' 处温度伪装挂载残留（开关显示未开启），当前温度可能不是实际值。已尝试自动清理，没清掉就点温度卡里的「强制还原温度」。');
+      if (!tempFixTried) {
+        tempFixTried = true;
+        setTimeout(function () {
+          call({ act: 'tpsafe' }).then(function () {
+            return refresh(true, true);
+          })['catch'](function () {});
+        }, 600);
+      }
+    }
     var wb = $('warnBox');
     if (wb) {
       if (warns.length) {
@@ -530,9 +560,21 @@
     /* 只记录充电功率：放电/未充电时不进历史（曲线会冻结而不是往左推空数据） */
     var pw = chgPower(o);
     var st = String(o.status || '');
-    var charging = (st === 'Charging' || st === 'Full') && pw > 0.2;
-    if (!charging) { chargingNow = false; return; }
+    /* 到设定电量后守护会进入 hold：pwin 可能还有输入功率，但电池已经不再进电，
+       这时必须算“充电结束”，否则记录永远不自动停。 */
+    var holding = num(o.socHold, 0) === 1;
+    var charging = (st === 'Charging' || st === 'Full') && pw > 0.2 && !holding;
+    if (!charging) {
+      chargingNow = false;
+      /* ★ v3.8.4：记录不再只靠手停；充电结束/拔线后 5 秒自动收尾，
+         并把结束时间定在最后一次有效充电采样，曲线保留完整一段。 */
+      if (recActive && recLastCharge && (Date.now() - recLastCharge > 5000)) {
+        stopRec(true);
+      }
+      return;
+    }
     chargingNow = true;
+    recLastCharge = Date.now();
     var smp = { t: Date.now(), pw: pw, temp: realTempNum(o) };
     pwHist.push(smp);
     while (pwHist.length > PW_MAX) { pwHist.shift(); }
@@ -1579,6 +1621,24 @@
     });
   }
 
+  var forceMaxBusy = false;
+  function setForceMax(on) {
+    if (forceMaxBusy) { return; }
+    forceMaxBusy = true;
+    var cb = $('parForceMax');
+    if (cb) { cb.disabled = true; }
+    call({ act: 'setall', CUS_FORCE_MAX: on ? 1 : 0 }).then(function (o) {
+      if (!o || o.ok !== 1) { throw new Error((o && o.msg) || '保存失败'); }
+      toast(on ? '已打开强制最大电流（自己调档生效）' : '已关闭强制最大电流');
+      return refresh(true, true);
+    })['catch'](function (e) {
+      toast('保存失败：' + (e.message || e), true);
+    }).then(function () {
+      forceMaxBusy = false;
+      if (cb) { cb.disabled = false; }
+    });
+  }
+
   function saveParams(el, btn) {
     var keys = [
       ['pHardT', 'HARD_T', 10], ['pCusUp', 'CUS_T_UP', 10], ['pCusDown', 'CUS_T_DOWN', 10],
@@ -1836,19 +1896,20 @@
     if (live) { live.hidden = !(recView && !recActive); }
     var st = $('pwChartState');
     if (st) {
-      st.textContent = recActive ? '记录中 · 不限时长'
+      st.textContent = recActive ? '记录中 · 10 分钟窗口'
         : (recView ? '本次记录 · ' + fmtLen(recEnd - recStart) : '最近 2 分钟 · 1 秒一采样');
     }
     var note = $('pwRecNote');
     if (note) {
       if (recActive) {
-        note.textContent = '记录中 ' + fmtLen(Date.now() - recStart) + ' · 点「结束记录」停止';
+        note.textContent = '记录中 ' + fmtLen(Date.now() - recStart) + ' · 拔线/停充 5 秒后自动结束';
       } else if (recView && recHist.length) {
         var s = chartStats();
-        note.textContent = '已记录 ' + fmtLen(recEnd - recStart) + ' · 平均 ' + f1(s.avg) + 'W' +
+        note.textContent = (recAutoStopped ? '充电结束，已自动停止 · ' : '已记录 ') +
+          fmtLen(recEnd - recStart) + ' · 平均 ' + f1(s.avg) + 'W' +
           (s.tAvg !== null ? ' · 温度 ' + f1(s.tAvg) + '℃' : '');
       } else {
-        note.textContent = '点「开始记录」，手动结束，不限时长';
+        note.textContent = '点「开始记录」，充电结束会自动停止';
       }
     }
   }
@@ -1862,6 +1923,8 @@
     recHist = [];
     recStart = Date.now();
     recEnd = 0;
+    recLastCharge = recStart;
+    recAutoStopped = false;
     recActive = true;
     recView = true;
     var s = pwHist[pwHist.length - 1];
@@ -1872,15 +1935,19 @@
     toast('开始记录，手动点「结束记录」停止');
   }
 
-  function stopRec() {
+  function stopRec(auto) {
     if (!recActive) { return; }
     recActive = false;
-    recEnd = Date.now();
+    recAutoStopped = !!auto;
+    recEnd = auto && recLastCharge ? recLastCharge : Date.now();
     if (!recHist.length) { recView = false; }
     updateRecUI();
     drawPwChart();
     updateChartMeta();
-    if (recHist.length) { toast('记录结束：' + fmtLen(recEnd - recStart)); }
+    if (recHist.length) {
+      toast(auto ? '充电结束，记录已自动停止：' + fmtLen(recEnd - recStart)
+                 : '记录结束：' + fmtLen(recEnd - recStart));
+    }
   }
 
   function backLive() {
@@ -1889,6 +1956,8 @@
     recHist = [];
     recStart = 0;
     recEnd = 0;
+    recLastCharge = 0;
+    recAutoStopped = false;
     updateRecUI();
     drawPwChart();
     updateChartMeta();
@@ -1901,11 +1970,25 @@
     }
     var live = $('pwLiveBtn');
     if (live) { live.onclick = backLive; }
+    var ts = $('btnTpSafeHome');
+    if (ts) {
+      ts.onclick = function () {
+        if (!window.confirm('会把温度节点从备份还原回真实值。\n如果当前还开着伪装，请先关闭伪装。继续？')) { return; }
+        ts.disabled = true;
+        call({ act: 'tpsafe' }).then(function (o) {
+          toast((o && (o.msg || o.err)) || '已尝试还原');
+          return refresh(true, true);
+        })['catch'](function (e) {
+          toast('还原失败：' + (e.message || e), true);
+        }).then(function () { ts.disabled = false; });
+      };
+    }
     updateRecUI();
   }
 
   function updateChartMeta() {
-    var off = isDischarging();
+    /* 记录结束后即使已经拔线，也保留曲线让用户回看完整一段 */
+    var off = isDischarging() && !recActive && !recView;
     var card = $('pwCard');
     var empty = $('chartEmpty');
     if (card) { card.hidden = off; }
@@ -1948,15 +2031,22 @@
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, w, h);
 
-    if (isDischarging()) { return; }
+    if (isDischarging() && !recActive && !recView) { return; }
 
     var raw = chartData();
     var recMode = recActive || (recView && recHist.length > 0);
     var now = Date.now();
     var t0, t1;
     if (recMode) {
-      t0 = recStart || (raw.length ? raw[0].t : now);
-      t1 = recActive ? now : (recEnd || (raw.length ? raw[raw.length - 1].t : now));
+      if (recActive) {
+        /* 固定 10 分钟窗口：开始时横轴不跟着 1 秒采样拉伸，线不会“赛跑”；
+           超过 10 分钟就整体向左滚。结束后再按 recStart..recEnd 完整压缩展示。 */
+        t0 = Math.max(recStart, now - REC_WINDOW);
+        t1 = t0 + REC_WINDOW;
+      } else {
+        t0 = recStart || (raw.length ? raw[0].t : now);
+        t1 = recEnd || (raw.length ? raw[raw.length - 1].t : now);
+      }
     } else {
       t0 = now - 120000;
       t1 = now;
@@ -2120,9 +2210,9 @@
     ctx.fillStyle = '#93a6cf';
     ctx.font = '10px -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif';
     ctx.textAlign = 'left';
-    ctx.fillText(recMode ? '开始' : '−2min', padL, h - 8);
+    ctx.fillText(recActive ? (t0 > recStart + 1000 ? '−10min' : '开始') : (recMode ? '开始' : '−2min'), padL, h - 8);
     ctx.textAlign = 'right';
-    ctx.fillText(recActive ? '现在' : (recMode ? '结束' : '现在'), padL + iw, h - 8);
+    ctx.fillText(recActive ? '记录中' : (recMode ? '结束' : '现在'), padL + iw, h - 8);
   }
 
   /* =============================================================
@@ -2139,6 +2229,11 @@
     else if (paused) { sub = '已开启 · 本档暂停 ›'; }
     else { sub = '已开启 · 实发 ' + num(o.fcccEff, 0) + 'mA ›'; }
     setText('parFcccSub', sub);
+    var fm = $('parForceMax');
+    if (fm && document.activeElement !== fm) {
+      var wantFm = num(o.cusForceMax, 0) === 1;
+      if (fm.checked !== wantFm) { fm.checked = wantFm; }
+    }
     setText('setTpSub', tpSummary() + ' ›');
     setText('setToolsSub', num(o.daemon, 0) === 1 ? '保护进程运行中 · 风扇 · 设备 ›' : '保护进程已停止 · 风扇 · 设备 ›');
   }
@@ -2525,6 +2620,8 @@
     function on(id, fn) { var el = $(id); if (el) { el.onclick = fn; } }
     on('setUpdate', function () { openUpdatePanel(); });
     on('setTools', function () { openToolsPanel(); });
+    var fm = $('parForceMax');
+    if (fm) { fm.onchange = function () { setForceMax(fm.checked); }; }
     on('setTp', function () { openTpPanel(); });
     on('setAbout', function () { openAbout(); });
     var qr = $('quickRelease');

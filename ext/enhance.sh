@@ -84,6 +84,17 @@ tpspoof_any_on() {
     return 1
 }
 
+# 本脚本不 source lib.sh，单独数一次残留挂载（和 lib.sh spoof_mount_count 同口径）
+spoof_mount_count() {
+    _smc=0
+    if [ -r /proc/mounts ]; then
+        while read -r _sms _smt _smrest; do
+            case "$_sms" in /data/adb/iqoo_gt.tpfs/*) _smc=$((_smc + 1)) ;; esac
+        done < /proc/mounts
+    fi
+    echo "$_smc"
+}
+
 tpspoof_start() {
     # 纯 shell 实现，不再依赖 aarch64 二进制（旧版 tpoff 才需要架构校验）
     [ -f "$EXT/tpspoof.sh" ] || { _log "温度伪装跳过：程序文件缺失"; return 1; }
@@ -212,7 +223,17 @@ DO_WATCH=$(_cfg EXT_WATCH 1)     # 巡检：组件意外退出时自动重启（
 
 case "$1" in
     start)
-        { [ "$DO_TPOFF" = "1" ] || tpspoof_any_on; } && tpspoof_start
+        # ★ v3.8.4：总开关关着就一律清理，不再看 BATT_ON 等分项。
+        #   升级后旧配置里 BATT_ON=1、EXT_TPOFF=0 很常见，旧逻辑会把它当成
+        #   “还有伪装要保活”，开机又把 25℃ 挂回去，界面却显示未开启。
+        if [ "$DO_TPOFF" != "1" ]; then
+            # 只有确实还留着分项/挂载时才动，避免每次开机都跑一遍 su/nsenter。
+            if tpspoof_any_on || [ "$(spoof_mount_count 2>/dev/null || echo 0)" != "0" ]; then
+                sh "$EXT/tpspoof.sh" alloff >/dev/null 2>&1
+            fi
+        else
+            tpspoof_start
+        fi
         [ "$DO_FAN" = "1" ] && fanctld_start
         [ "$DO_THERMAL" = "1" ] && thermal_off_start
         ;;
@@ -231,8 +252,13 @@ case "$1" in
     watch)
         # 单次巡检（由 daemon.sh 每 N 拍调用一次，不常驻）
         [ "$DO_WATCH" = "1" ] || exit 0
-        # 温度伪装：全部关掉时停引擎并还原，有开启项时保活
-        sh "$EXT/tpspoof.sh" watch >/dev/null 2>&1
+        # 温度伪装：总开关开着才保活；关着就清掉旧配置里残留的分项，
+        # 避免「界面未开启、watch 每 30 秒又挂回去」。
+        if [ "$DO_TPOFF" = "1" ]; then
+            sh "$EXT/tpspoof.sh" watch >/dev/null 2>&1
+        elif tpspoof_any_on; then
+            sh "$EXT/tpspoof.sh" alloff >/dev/null 2>&1
+        fi
         if [ "$DO_FAN" = "1" ]; then
             case "$(fanctld_status)" in running:*) : ;; *) fanctld_start ;; esac
         fi
