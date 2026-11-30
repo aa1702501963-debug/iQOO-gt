@@ -16,8 +16,8 @@ android {
         applicationId 'com.xuehua.iqoocharge'
         minSdk 24
         targetSdk 33
-        versionCode 1
-        versionName '1.0.0'
+        versionCode 2
+        versionName '2.0.0'
     }
 
     signingConfigs {
@@ -48,10 +48,10 @@ android {
 
     // WebUI 中的 mp3 / jpg / webp 等资源必须保持原样，不能二次压缩。
     aaptOptions {
-        noCompress 'mp3', 'jpg', 'webp', 'sh', 'jq', 'prop'
+        noCompress 'sh', 'jq', 'prop'
     }
 }
 
 dependencies {
-    // 原生 Java + WebView，无第三方运行库。
+    // 原生 Java View，无第三方运行库。
 }

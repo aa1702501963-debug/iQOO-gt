@@ -1,28 +1,41 @@
-# iQOO充电管理 · Root 软件版
+# iQOO充电管理 · 原生 Root 软件版
 
-把 iQOO GT 模块的完整后端封装成独立 Android 应用，不依赖 KernelSU / Magisk 的 WebUI。模块版本仍为 **v2.9.6 (20906)**，软件版本独立为 **v1.0.0 (1)**。
+Android 原生界面，不再使用 WebView。所有充电操作通过 Root 执行，软件版本独立管理。
 
+- 软件版本：**2.0.0 (2)**
 - 包名：`com.xuehua.iqoocharge`
 - 最低系统：Android 7.0（API 24）
-- 目标系统：Android 13（API 33）
-- APK：[`app-release/iQOO-Charge-Root-v1.0.0.apk`](../app-release/iQOO-Charge-Root-v1.0.0.apk)
-- APK SHA-256：`9df094b03e515b32c98cd2857702e337529bc6ff8be40f1c22705b84338e6ce9`
+- APK：`app-release/iQOO-Charge-Root-v2.0.0.apk`
+- APK SHA-256：`9890720e67723cd0880a4ba280807cd5932b849c6fccceae0597ed151deadd54`
 
-## 它是怎么跑的
+## 界面
 
-1. 首次启动把 `assets/module/` 里的模块后端释放到应用私有目录 `files/iqoo_gt_backend`。
-2. WebUI 的每一次请求都通过 `IqooRoot.exec()` → `su -c` 执行 `webroot/api.sh`，应用进程本身不直接读写充电节点。
-3. 开机广播触发后，已授权 Root 的情况下用 `su` 执行 `service.sh`，续跑保护进程和定时任务；未授权则静默跳过。
-4. 首页右上角徽章显示 **Root 已授权 / Root 未授权 / Root 检测中**，点一下可重新申请。
+底部四页，全部是原生 Android View：
 
-## 版本关系
+- **首页**：当前功率、功率曲线、系统温度 / 真实温度、保护进程、最近日志
+- **功率**：四个档位、电流上限滑块、机型建议值、手动指定机型
+- **定时**：常用时长、自定义分钟、本次档位、倒计时、取消
+- **设置**：Root 状态、温度伪装、高级参数、FCCC、高级工具、设备信息、日志、软件更新入口、关于
 
-| 项目 | 版本 |
-|---|---|
-| 软件（APK） | 1.0.0 (1) |
-| 模块后端 | v2.9.6 (20906) |
+首页右上角显示 `Root 检测中 / Root 已授权 / Root 未授权`，点一下重新检测。
 
-App 额外内置了 arm64 静态 `jq`（`assets/module/bin/jq`），FCCC 策略引擎首次使用不需要联网下载；模块后端逻辑与版本号没有改动。软件后续升级只改 `app/build.gradle` 里的 `versionCode` / `versionName`。
+## 启动赞赏码
+
+每次打开软件会弹出赞赏码：
+
+- **永久关闭**：记住选择，以后启动不再自动弹出
+- **关闭一次**：本次关闭，下次启动还会弹出
+
+设置 → 关于软件 → 赞赏码，可以手动再次打开。
+
+## 运行方式
+
+1. 首次启动把 `assets/module/` 里的后端脚本释放到应用私有目录。
+2. 每次请求通过 `su -c` 执行 `webroot/api.sh`，应用进程不直接读写充电节点。
+3. 开机广播在已授权 Root 时执行 `service.sh`，续跑保护进程和定时任务。
+4. 没有 Root 只能看界面，不能改充电参数。
+
+旧版模块发布不再更新，软件内也不再显示旧版本号。软件版本由 `app/build.gradle` 单独管理。
 
 ## 自己编译
 
@@ -43,10 +56,10 @@ keyAlias=******
 keyPassword=******
 ```
 
-没有签名配置时也能编译，但产物是未签名的 release APK，不能直接安装。
+没有签名配置也能编译，但产物是未签名的 release APK，不能直接安装。
 
 ## 注意
 
-- 必须授予 Root（Magisk / KernelSU / APatch 的 su）才能使用功能；没有 Root 只能打开界面。
-- 温度伪装、电流上限都会真实影响充电，先用小幅度参数试，别一上来拉满。
+- 必须授予 Root（Magisk / KernelSU / APatch）才能使用功能。
+- 温度伪装、电流上限都会真实影响充电，先用小幅度参数试。
 - 本项目免费开源。如果你花钱买了它，说明你被骗了。

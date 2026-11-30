@@ -11,7 +11,7 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 
-/** 将模块后端原样释放到应用私有目录，所有执行仍由 RootShell 通过 su 完成。 */
+/** 将后端原样释放到应用私有目录，所有执行仍由 RootShell 通过 su 完成。 */
 final class AssetInstaller {
     private static final String ASSET_ROOT = "module";
     private static final String DIR_NAME = "iqoo_gt_backend";

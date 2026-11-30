@@ -6,14 +6,15 @@
 
 ---
 
-## Android Root 软件版（APK）
+## Android Root 软件版（APK · 原生界面）
 
-模块后端已经封装成独立 App，不装模块、不用 KernelSU WebUI，直接装 APK 并授予 Root 即可。
+把充电管理做成了独立 Android 软件，原生界面，不用 WebView，也不用 KernelSU WebUI。
 
-- 软件版本：**v1.0.0 (1)**（模块后端仍为 **v2.9.6 / 20906**）
-- 下载：[iQOO-Charge-Root-v1.0.0.apk](https://github.com/aa1702501963-debug/iQOO-gt/releases/download/app-v1.0.0/iQOO-Charge-Root-v1.0.0.apk)
+- 软件版本：**v2.0.0 (2)**；旧版脚本发布已停止更新
+- 下载：[iQOO-Charge-Root-v2.0.0.apk](https://github.com/aa1702501963-debug/iQOO-gt/releases/download/app-v2.0.0/iQOO-Charge-Root-v2.0.0.apk)
 - 源码与编译说明：[app/README.md](app/README.md)
-- 首页右上角会显示 Root 授权状态；所有后端操作都通过 `su -c` 执行。
+- 首页右上角显示 Root 授权状态；所有后端操作都通过 `su -c` 执行
+- 打开软件会弹出赞赏码，可选「永久关闭」或「关闭一次」
 
 ---
 
