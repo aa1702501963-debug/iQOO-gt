@@ -282,8 +282,10 @@ case "$ACT" in
         printf '{"ok":1,"pong":1,"ts":%s}' "$(date +%s 2>/dev/null || echo 0)"
         ;;
     reward)
-        # v3.7：赞赏弹窗是否被永久关闭（标记文件跨 WebUI 端口/浏览器都有效）
-        if [ -f "$MODDIR/.reward_off" ]; then
+        # v3.8：赞赏弹窗是否被永久关闭。
+        #   标记写到 /data/adb（模块升级会整目录替换，写在模块里会丢），
+        #   同时兼容 v3.7 写在模块目录里的旧标记。
+        if [ -f /data/adb/iqoo_gt.reward_off ] || [ -f "$MODDIR/.reward_off" ]; then
             printf '{"ok":1,"off":1}'
         else
             printf '{"ok":1,"off":0}'
@@ -291,8 +293,18 @@ case "$ACT" in
         exit 0
         ;;
     rewardoff)
-        : > "$MODDIR/.reward_off" 2>/dev/null
-        printf '{"ok":1,"off":1}'
+        # 注意：`:` 是特殊内建命令，重定向失败会把整个脚本直接退出，
+        #       所以这里必须放进子 shell 里试，失败才能安全回退到模块目录。
+        _rf=/data/adb/iqoo_gt.reward_off
+        if ! ( : > "$_rf" ) 2>/dev/null; then
+            _rf="$MODDIR/.reward_off"
+            ( : > "$_rf" ) 2>/dev/null
+        fi
+        if [ -f "$_rf" ]; then
+            printf '{"ok":1,"off":1}'
+        else
+            printf '{"ok":0,"off":0,"msg":"标记写入失败"}'
+        fi
         exit 0
         ;;
     mode)

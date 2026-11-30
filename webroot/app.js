@@ -10,7 +10,7 @@
   var $ = function (id) { return document.getElementById(id); };
   var APP_NAME = 'Vivo iQOO充电管理';
   var APP_FULL = 'Vivo iQOO充电管理、温度伪装';
-  var APP_VER = 'v3.7';
+  var APP_VER = 'v3.8';
 
   /* ---------------- KSU / APatch 桥接探测 ---------------- */
   var KSU = null;
@@ -409,6 +409,10 @@
     if (lim > 0) {
       if (num(o.socHold, 0) === 1) {
         setText('socLimitNow', '已到 ' + lim + '%，已停充');
+      } else if (num(o.mode, 4) === 4) {
+        setText('socLimitNow', '原厂档不生效');
+      } else if (num(o.daemon, 0) !== 1) {
+        setText('socLimitNow', '守护未运行，暂不生效');
       } else {
         setText('socLimitNow', '到 ' + lim + '% 停充');
       }
@@ -433,8 +437,7 @@
     setText('tHard', _hdT > 0 ? (_hdT / 10).toFixed(1) : '—');
     setText('tFake', tpFakeTarget());
     setText('tpHeadState', tpSummary());
-    setText('setTpSub', tpSummary() + ' ›');
-    setText('setToolsSub', num(o.daemon, 0) === 1 ? '保护进程运行中 · 风扇 · 设备 ›' : '保护进程已停止 · 风扇 · 设备 ›');
+    updateParamsSub();
 
     var effT = num(o.effTUp, 0);
     var effP = num(o.effPwrCap, 0);
@@ -1962,9 +1965,16 @@
         if (never) {
           never.onclick = function () {
             try { localStorage.setItem(REWARD_LS, '1'); } catch (e) {}
-            call({ act: 'rewardoff' })['catch'](function () {});
+            call({ act: 'rewardoff' }).then(function (o) {
+              if (o && o.ok === 1 && num(o.off, 0) === 1) {
+                toast('已永久关闭，以后不再弹出');
+              } else {
+                toast('已在本浏览器关闭；标记写入失败，换浏览器可能再弹', true);
+              }
+            })['catch'](function () {
+              toast('已在本浏览器关闭；标记写入失败，换浏览器可能再弹', true);
+            });
             closeAll();
-            toast('已永久关闭，以后不再弹出');
           };
         }
         var once = el.querySelector('#rewardOnce');

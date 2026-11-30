@@ -474,7 +474,10 @@ case "$1" in
         if [ "$_v" = "0" ]; then
             log "已关闭充电上限"
             echo "已关闭充电上限，会一直充到满"
-            [ "$(conf_get MODE 4)" = "4" ] || do_start >/dev/null
+            # ★ v3.8：只在守护没在跑的时候自己放开停充保持，
+            #   不顺带启动守护——有人是手动把「保护进程」停掉省电的，
+            #   关个上限不该把它偷偷拉起来。
+            [ -n "$(daemon_pid)" ] || keep_off 2>/dev/null
         else
             _mode=$(conf_get MODE 4)
             if [ "$_mode" = "4" ]; then
@@ -748,6 +751,7 @@ case "$1" in
 Vivo iQOO充电管理、温度伪装 控制台
   ctl.sh status                单行 JSON 状态
   ctl.sh mode 1|2|3|4          1=低温 2=极致 3=自控 4=原厂
+  ctl.sh soclimit 0|50-100     单次充电上限（0=关闭）
   ctl.sh conf KEY=VALUE ...    例: ctl.sh conf CUS_PWR_W=50 CUS_T_UP=410
   ctl.sh start|stop|restart
   ctl.sh release               立即交还官方
