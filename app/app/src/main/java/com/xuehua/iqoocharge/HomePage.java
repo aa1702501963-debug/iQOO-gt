@@ -186,6 +186,7 @@ final class HomePage extends ScrollView {
         limitSeek.setProgressTintList(android.content.res.ColorStateList.valueOf(Ui.GREEN));
         limitSeek.setProgressBackgroundTintList(android.content.res.ColorStateList.valueOf(0x22FFFFFF));
         limitSeek.setThumbTintList(android.content.res.ColorStateList.valueOf(Ui.GREEN));
+        limitSeek.setProgress((80 - LIMIT_MIN) / LIMIT_STEP);
         Ui.add(limitCard, limitSeek, 0, 0, 0, 0);
         Ui.add(limitCard, Ui.tv(host, "拔掉充电器再插上会重新判断，低于上限就继续充",
                 9.5f, Ui.DIM, false), 0, 2, 0, 0);
@@ -396,7 +397,6 @@ final class HomePage extends ScrollView {
             limitSuppress = true;
             limitSwitch.setChecked(lim > 0);
             limitSuppress = false;
-            limitSeek.setEnabled(lim > 0);
             if (lim > 0) {
                 int prog = (lim - LIMIT_MIN) / LIMIT_STEP;
                 limitSeek.setProgress(Math.max(0, Math.min(limitSeek.getMax(), prog)));
@@ -428,7 +428,6 @@ final class HomePage extends ScrollView {
         limitSuppress = true;
         limitSwitch.setChecked(v > 0);
         limitSuppress = false;
-        limitSeek.setEnabled(v > 0);
         if (v > 0) {
             limitSeek.setProgress((v - LIMIT_MIN) / LIMIT_STEP);
             limitValue.setText(v + "%");
