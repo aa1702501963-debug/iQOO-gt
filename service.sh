@@ -137,5 +137,14 @@ if [ -f "$MODDIR/ext/enhance.sh" ]; then
     setsid sh "$MODDIR/ext/enhance.sh" start >/dev/null 2>&1 &
 fi
 
+# 充电定时：手机重启后如果还没到点，继续计时；已经到点的由 run 立刻执行停充
+if [ -f "$MODDIR/ext/timer.sh" ] && [ -f "$STATE" ]; then
+    _tmr_on=$(sed -n 's/^TIMER_ON=//p' "$STATE" 2>/dev/null | head -n1)
+    if [ "$_tmr_on" = "1" ]; then
+        setsid sh "$MODDIR/ext/timer.sh" resume >/dev/null 2>&1 &
+        log "充电定时：已恢复未到点的计时"
+    fi
+fi
+
 log "开机启动完成"
 exit 0

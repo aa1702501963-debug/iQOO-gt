@@ -10,7 +10,7 @@
   var $ = function (id) { return document.getElementById(id); };
   var APP_NAME = 'Vivo iQOO充电管理';
   var APP_FULL = 'Vivo iQOO充电管理、温度伪装';
-  var APP_VER = 'v2.9.4';
+  var APP_VER = 'v2.9.5';
 
   /* ---------------- KSU / APatch 桥接探测 ---------------- */
   var KSU = null;
@@ -48,6 +48,14 @@
   var chargingNow = false;
   var pollBusy = false;
   var sheetStack = [];
+  var currentPage = 'home';
+  var timerEnd = 0;
+  var timerOn = 0;
+  var timerDone = 0;
+  var timerFail = 0;
+  var timerMode = 0;
+  var timerTick = null;
+  var tempTimer = null;
 
   /* ---------------- 基础工具 ---------------- */
   function qs(params) {
@@ -383,6 +391,19 @@
     setText('vRtemp', tempC(o.realTemp));
     setText('dmTxt', num(o.daemon, 0) === 1 ? '运行中' : '已停止');
 
+    /* 第 1 页「温度」区：把模块用到的所有温度口径都摊开 */
+    setText('tBatt', tempC(o.temp));
+    setText('tReal', tempC(o.realTemp));
+    var _upT = num(o.effTUp, 0);
+    var _dnT = num(o.effTDown, 0);
+    var _hdT = num(o.hardT, 0);
+    setText('tUp', _upT > 0 ? (_upT / 10).toFixed(1) : '—');
+    setText('tDown', _dnT > 0 ? (_dnT / 10).toFixed(1) : '—');
+    setText('tHard', _hdT > 0 ? (_hdT / 10).toFixed(1) : '—');
+    setText('tFake', tpFakeTarget());
+    setText('tpHeadState', tpSummary());
+    setText('setTpSub', tpSummary() + ' ›');
+
     var effT = num(o.effTUp, 0);
     var effP = num(o.effPwrCap, 0);
     var m = num(o.mode, 4);
@@ -426,6 +447,12 @@
       if (num(tpLast.zones[i].on, 0) === 1) { n++; }
     }
     return n ? ('已开 ' + n + ' 项') : '未开启';
+  }
+
+  function tpFakeTarget() {
+    var z = zoneOf('batt');
+    if (!z || num(z.on, 0) !== 1) { return '—'; }
+    return num(z.t, 0) > 0 ? String(num(z.t, 0)) : '—';
   }
 
   function isDischarging() {
@@ -544,16 +571,17 @@
     return call({ act: 'log', n: 200 }).then(function (o) {
       logBusy = false;
       if (!o || o.ok !== 1) { return; }
-      var box = $('logBox');
       /* 后端 log 走 write_then_status，真正的文本在 o.data 里（o.log 只是历史兼容） */
       var text = String(o.log !== undefined && o.log !== null ? o.log : (o.data || ''));
-      if (box) {
+      ['logBox', 'logBoxSheet'].forEach(function (id) {
+        var box = $(id);
+        if (!box) { return; }
         var atBottom = box.scrollTop + box.clientHeight >= box.scrollHeight - 24;
         if (box.textContent !== (text || '（还没有日志）')) {
           box.textContent = text || '（还没有日志）';
           if (atBottom) { box.scrollTop = box.scrollHeight; }
         }
-      }
+      });
     }).catch(function () {
       logBusy = false;
       /* 日志失败不打扰 */
@@ -681,6 +709,9 @@
     if (!o || o.ok !== 1) { return; }
     tpLast = o;
     setText('tileTpSub', tpSummary());
+    setText('tpHeadState', tpSummary());
+    setText('tFake', tpFakeTarget());
+    setText('setTpSub', tpSummary() + ' ›');
     renderTpNs(o.ns, o.gk, o.lk, o.uk);
     for (var i = 0; i < TP_META.length; i++) {
       /* v2.3：用 IIFE 把每次迭代的 k/z/on/cur/si 锁住。
@@ -874,25 +905,23 @@
     /* 温度伪装面板只在「温度伪装 / 单路详情」里自动刷新。
        tpNodes（节点详情）主键是「重新检测」，不能被 0.5 秒轮询覆盖掉，
        否则刚跑完一次检测又被旧的 tpLast 刷回去，看起来像点了没反应。 */
-    if (hasSheet('tp') || hasSheet('tpZone')) {
-      if (!tpTimer) { tpTimer = setInterval(function () { loadTp(true); }, 500); }
+    if (hasSheet('tp') || hasSheet('tpZone') || currentPage === 'home') {
+      if (!tpTimer) { tpTimer = setInterval(function () { loadTp(true); }, 1000); }
     } else if (tpTimer) {
       clearInterval(tpTimer); tpTimer = null;
     }
-    if (hasSheet('log')) {
-      if (!logTimer) { logTimer = setInterval(loadLog, 500); }
+    if (hasSheet('log') || currentPage === 'home') {
+      if (!logTimer) { logTimer = setInterval(loadLog, 1500); }
     } else if (logTimer) {
       clearInterval(logTimer); logTimer = null;
     }
     /* 功率曲线：改成每帧重画，而不是只跟着 0.5 秒的状态刷新画，
        这样平移、呼吸、区域渐变都是连贯的，不会一卡一卡 */
-    if (hasSheet('chart')) {
+    if (hasSheet('chart') || currentPage === 'home') {
       if (!tickTimer) {
         tickTimer = setInterval(function () {
-          /* 250ms 全量重画在手机上就是卡顿主因之一；400ms 足够顺，成本降 40%。
-             页面切到后台（WebView 隐藏）时直接跳过。 */
           if (document.hidden) { return; }
-          if (hasSheet('chart')) { drawPwChart(); updateChartMeta(); }
+          if (hasSheet('chart') || currentPage === 'home') { drawPwChart(); updateChartMeta(); }
         }, 400);
       }
     } else if (tickTimer) {
@@ -901,6 +930,7 @@
   }
 
   function refreshOpen() {
+    if (currentPage === 'power' && !topSheet()) { updatePowerPage(); }
     var top = topSheet();
     if (!top) { return; }
     /* ★ v2.8（治闪第 3 刀）：面板里正在打字 / 拖滑块时，这一拍完全跳过实时刷新。
@@ -1848,9 +1878,324 @@
     ctx.fillStyle = '#93a6cf';
     ctx.font = '10px -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif';
     ctx.textAlign = 'left';
-    ctx.fillText('−60s', padL, h - 8);
+    ctx.fillText('−2min', padL, h - 8);
     ctx.textAlign = 'right';
     ctx.fillText('现在', padL + iw, h - 8);
+  }
+
+  /* =============================================================
+   * v2.9.5 四页导航：首页 / 功率 / 定时 / 设置
+   * ============================================================= */
+  function showPage(name) {
+    if (name !== 'home' && name !== 'power' && name !== 'timer' && name !== 'settings') { name = 'home'; }
+    currentPage = name;
+    document.querySelectorAll('.page').forEach(function (p) {
+      cls(p, 'on', p.id === 'page-' + name);
+    });
+    document.querySelectorAll('#tabbar button').forEach(function (b) {
+      cls(b, 'on', b.getAttribute('data-page') === name);
+    });
+    try { window.scrollTo(0, 0); } catch (e) {}
+    syncTimers();
+    if (name === 'home') {
+      setTimeout(function () { drawPwChart(); updateChartMeta(); }, 30);
+      loadTp(true); loadLog();
+    } else if (name === 'power') {
+      updatePowerPage();
+      loadPowerMeta();
+    } else if (name === 'timer') {
+      loadTimer();
+    } else if (name === 'settings') {
+      var v = $('setVer'); if (v) { v.textContent = APP_VER; }
+    }
+  }
+
+  /* ---------------- 第 2 页：功率 ---------------- */
+  var powerReady = false;
+  var powerSug = 0;
+
+  function initPowerPage() {
+    if (powerReady) { return; }
+    powerReady = true;
+    var box = $('modeCards');
+    if (box) {
+      box.innerHTML = modeCardsHTML();
+      box.addEventListener('click', function (e) {
+        var card = e.target.closest ? e.target.closest('.modecard') : null;
+        if (!card) { return; }
+        var m = num(card.getAttribute('data-m'), 4);
+        if (last && num(last.mode, 4) === m) { toast('已经是「' + MODE_META[m].name + '」'); return; }
+        applyModeQuick(m);
+      });
+    }
+    var rng = $('pwrRange');
+    var val = $('pwrVal');
+    if (rng) {
+      var pushPwr = debounce(function (v) {
+        call({ act: 'pwrlimit', v: v }).then(function (o) {
+          if (!o || o.ok !== 1) { throw new Error((o && o.msg) || '设置失败'); }
+          guardFull();
+          toast(v + 'mA · ' + (o.msg || '已设置'));
+        })['catch'](function (e) { toast('设置失败：' + (e.message || e), true); });
+      }, 500);
+      rng.addEventListener('input', function () { if (val) { val.textContent = rng.value; } });
+      rng.addEventListener('change', function () { pushPwr(num(rng.value, 5000)); });
+    }
+    var sug = $('pwrUseSug');
+    if (sug) {
+      sug.onclick = function () {
+        if (!powerSug) { toast('还没有读到机型建议值', true); return; }
+        if (rng) { rng.value = powerSug; }
+        if (val) { val.textContent = powerSug; }
+        call({ act: 'pwrlimit', v: powerSug }).then(function (o) {
+          if (!o || o.ok !== 1) { throw new Error((o && o.msg) || '设置失败'); }
+          guardFull();
+          toast('已用机型建议值 ' + powerSug + 'mA');
+        })['catch'](function (e) { toast('设置失败：' + (e.message || e), true); });
+      };
+    }
+    var rst = $('pwrReset');
+    if (rst) {
+      rst.onclick = function () {
+        call({ act: 'pwrrelease' }).then(function (o) {
+          if (!o || o.ok !== 1) { throw new Error((o && o.msg) || '还原失败'); }
+          guardFull(); toast('已还原充电电流');
+          return refresh(true, true);
+        })['catch'](function (e) { toast('还原失败：' + (e.message || e), true); });
+      };
+    }
+    document.querySelectorAll('[data-open]').forEach(function (b) {
+      b.addEventListener('click', function () {
+        var t = b.getAttribute('data-open');
+        if (t === 'params') { openParams(); }
+        else if (t === 'fccc') { openFcccPanel(); }
+      });
+    });
+  }
+
+  function loadPowerMeta() {
+    if (window.__powerMetaLoaded) { return; }
+    window.__powerMetaLoaded = true;
+    call({ act: 'modelgear' }).then(function (o) {
+      if (!o || o.ok !== 1) { return; }
+      powerSug = num(o.ma, 0);
+      var box = $('pwrSug');
+      if (box) {
+        box.className = 'note';
+        box.innerHTML = '机型：<b>' + escapeHtml(o.name || '未适配') + '</b> · 建议 ' + num(o.pw, 0) + 'W / ' + powerSug + 'mA';
+      }
+      var rng = $('pwrRange');
+      if (rng && powerSug && !num($('pwrVal') ? $('pwrVal').textContent : 0, 0)) {
+        rng.value = powerSug;
+        if ($('pwrVal')) { $('pwrVal').textContent = powerSug; }
+      }
+    })['catch'](function () {
+      var box = $('pwrSug');
+      if (box) { box.className = 'note warn'; box.textContent = '机型建议值读取失败'; }
+    });
+    call({ act: 'pwrscan' }).then(function (o) {
+      if (!o || o.ok !== 1) { return; }
+      var box = $('pwrNodeBox');
+      if (!box) { return; }
+      if (o.node) {
+        box.className = 'note';
+        box.textContent = '使用的节点：' + o.node + '（单位 ' + (o.unit || '?') + '，当前 ' + (o.cur || 0) + 'mA）';
+      } else {
+        box.className = 'note warn';
+        box.textContent = '没有找到可写的电流节点。这台手机的充电电流可能由驱动独占，改不了；档位和温度保护仍可用。';
+      }
+    })['catch'](function () {
+      var box = $('pwrNodeBox');
+      if (box) { box.className = 'note warn'; box.textContent = '节点探测失败（可能没有 root 权限）'; }
+    });
+  }
+
+  function updatePowerPage() {
+    var o = last || {};
+    var box = $('modeCards');
+    if (box && !box.children.length) { box.innerHTML = modeCardsHTML(); }
+    if (box && last) { updateModeSheet(box); }
+    var m = num(o.mode, 4);
+    setText('pwrModeNow', (MODE_META[m] || MODE_META[4]).name);
+    var fcc = num(o.maxFcc, 0);
+    var rng = $('pwrRange');
+    var val = $('pwrVal');
+    if (rng && document.activeElement !== rng && fcc > 0 && String(rng.value) !== String(fcc)) {
+      rng.value = fcc;
+    }
+    if (val && rng && document.activeElement !== rng) { val.textContent = rng.value; }
+    setText('pwrNow', fcc > 0 ? (fcc + ' mA') : '未单独限制');
+  }
+
+  function applyModeQuick(m) {
+    toast('正在切到「' + (MODE_META[m] || MODE_META[4]).name + '」…');
+    guardFull();
+    call({ act: 'mode', v: m }).then(function (o) {
+      if (!o || o.ok !== 1) { throw new Error((o && o.msg) || '切换失败'); }
+      if (o.data && o.data.ok === 1) { last = o.data; renderHome(o.data); }
+      updatePowerPage();
+      toast('已切到「' + (MODE_META[m] || MODE_META[4]).name + '」' + (o.msg ? ' · ' + o.msg : ''));
+      return refresh(true, true);
+    })['catch'](function (e) { toast(e.message || String(e), true); });
+  }
+
+  /* ---------------- 第 3 页：充电定时 ---------------- */
+  function initTimerPage() {
+    var presets = $('timerPresets');
+    var minInp = $('timerMin');
+    if (presets && minInp) {
+      presets.addEventListener('click', function (e) {
+        var b = e.target.closest ? e.target.closest('button[data-min]') : null;
+        if (!b) { return; }
+        minInp.value = b.getAttribute('data-min');
+        presets.querySelectorAll('button').forEach(function (x) { cls(x, 'on', x === b); });
+      });
+      minInp.addEventListener('input', function () {
+        presets.querySelectorAll('button').forEach(function (x) {
+          cls(x, 'on', String(x.getAttribute('data-min')) === String(minInp.value));
+        });
+      });
+    }
+    var st = $('timerStart');
+    if (st) { st.onclick = startTimer; }
+    var cc = $('timerCancel');
+    if (cc) { cc.onclick = cancelTimer; }
+    timerTick = setInterval(tickTimerCountdown, 1000);
+    loadTimer();
+  }
+
+  function fmtDur(sec) {
+    sec = Math.max(0, Math.floor(sec));
+    var h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), s = sec % 60;
+    function p2(n) { return (n < 10 ? '0' : '') + n; }
+    return p2(h) + ':' + p2(m) + ':' + p2(s);
+  }
+
+  function loadTimer() {
+    return call({ act: 'timer' }).then(function (o) {
+      if (!o || o.ok !== 1) { return; }
+      timerOn = num(o.on, 0);
+      timerEnd = num(o.end, 0);
+      timerDone = num(o.done, 0);
+      timerFail = num(o.fail, 0);
+      timerMode = num(o.mode, 0);
+      paintTimer();
+    })['catch'](function () { /* 定时状态读不到不打扰 */ });
+  }
+
+  function paintTimer() {
+    var state = $('timerState');
+    var count = $('timerCount');
+    var hint = $('timerHint');
+    var cancel = $('timerCancel');
+    var start = $('timerStart');
+    if (timerFail) {
+      if (state) { state.className = 'pill pill-warn'; state.textContent = '到点但停止失败'; }
+      if (count) { count.textContent = '00:00:00'; }
+      if (hint) { hint.textContent = '这台机器没有可用的停充通道，请手动拔线或切原厂档'; }
+      if (cancel) { cancel.hidden = false; cancel.textContent = '清除提示'; }
+      if (start) { start.textContent = '重新定时'; }
+      return;
+    }
+    if (timerDone) {
+      if (state) { state.className = 'pill pill-warn'; state.textContent = '已到点 · 已停止充电'; }
+      if (count) { count.textContent = '00:00:00'; }
+      if (hint) { hint.textContent = '充电已停止，手机由充电器供电；恢复后按当前档位继续'; }
+      if (cancel) { cancel.hidden = false; cancel.textContent = '恢复充电'; }
+      if (start) { start.textContent = '重新定时'; }
+    } else if (timerOn && timerEnd > 0) {
+      if (state) { state.className = 'pill pill-ok'; state.textContent = '定时中'; }
+      if (hint) { hint.textContent = '到点后自动停止充电'; }
+      if (cancel) { cancel.hidden = false; cancel.textContent = '取消并恢复充电'; }
+      if (start) { start.textContent = '重新定时'; }
+      tickTimerCountdown();
+    } else {
+      if (state) { state.className = 'pill pill-wait'; state.textContent = '未设置'; }
+      if (count) { count.textContent = '--:--:--'; }
+      if (hint) { hint.textContent = '设置一个时长，到点模块会停止充电'; }
+      if (cancel) { cancel.hidden = true; }
+      if (start) { start.textContent = '开始定时'; }
+    }
+  }
+
+  function tickTimerCountdown() {
+    if (!timerOn || timerDone) { return; }
+    var remain = timerEnd - Math.floor(Date.now() / 1000);
+    var count = $('timerCount');
+    if (count) { count.textContent = fmtDur(remain); }
+    if (remain <= 0) {
+      timerOn = 0;
+      setTimeout(loadTimer, 1200);
+      refresh(true, true);
+    }
+  }
+
+  function startTimer() {
+    var inp = $('timerMin');
+    var sel = $('timerMode');
+    var minutes = num(inp ? inp.value : 60, 60);
+    minutes = Math.floor(minutes);
+    if (minutes < 1 || minutes > 1440) { toast('定时时长需在 1~1440 分钟', true); return; }
+    var mode = num(sel ? sel.value : 0, 0);
+    if (mode < 0 || mode > 4) { mode = 0; }
+    var btn = $('timerStart');
+    if (btn) { btn.disabled = true; }
+    toast('正在设置 ' + minutes + ' 分钟定时…');
+    call({ act: 'timerstart', minutes: minutes, mode: mode }).then(function (o) {
+      if (!o || o.ok !== 1) { throw new Error((o && o.msg) || '设置失败'); }
+      timerEnd = num(o.end, 0);
+      timerOn = 1; timerDone = 0;
+      paintTimer();
+      toast((o.msg || '定时已开始') + ' · ' + minutes + ' 分钟');
+      return loadTimer();
+    })['catch'](function (e) { toast('设置失败：' + (e.message || e), true); })
+      .then(function () { if (btn) { btn.disabled = false; } });
+  }
+
+  function cancelTimer() {
+    var btn = $('timerCancel');
+    if (btn) { btn.disabled = true; }
+    toast('正在取消定时…');
+    call({ act: 'timercancel' }).then(function (o) {
+      if (!o || o.ok !== 1) { throw new Error((o && o.msg) || '取消失败'); }
+      timerOn = 0; timerDone = 0; timerFail = 0; timerEnd = 0;
+      paintTimer();
+      toast(o.msg || '已取消定时，恢复充电');
+      return refresh(true, true);
+    })['catch'](function (e) { toast('取消失败：' + (e.message || e), true); })
+      .then(function () { if (btn) { btn.disabled = false; } loadTimer(); });
+  }
+
+  /* ---------------- 第 4 页：设置 ---------------- */
+  function initSettingsPage() {
+    var v = $('setVer'); if (v) { v.textContent = APP_VER; }
+    var fv = $('footVer'); if (fv) { fv.textContent = APP_VER + ' · 雪花'; }
+    var ab = $('setAboutSub'); if (ab) { ab.textContent = '雪花 ›'; }
+    function on(id, fn) { var el = $(id); if (el) { el.onclick = fn; } }
+    on('setUpdate', function () { openUpdatePanel(); });
+    on('setTools', function () { openToolsPanel(); });
+    on('setTp', function () { openTpPanel(); });
+    on('setParams', function () { openParams(); });
+    on('setDevice', function () { openDevicePanel(); });
+    on('setAbout', function () { openAbout(); });
+    on('setLog', function () {
+      showPage('home');
+      setTimeout(function () {
+        var b = $('logBox');
+        if (b) { b.scrollIntoView({ behavior: 'smooth', block: 'center' }); }
+      }, 80);
+    });
+    var qr = $('quickRelease');
+    if (qr) { qr.addEventListener('click', doRelease); }
+    var lc = $('logClearHome');
+    if (lc) {
+      lc.onclick = function () {
+        call({ act: 'logclear' }).then(function (o) {
+          if (o && o.ok === 1) { toast('日志已清空'); loadLog(); }
+          else { toast((o && o.msg) || '清空失败', true); }
+        })['catch'](function (e) { toast('清空失败：' + (e.message || e), true); });
+      };
+    }
   }
 
   /* ---------------- 高级工具 ---------------- */
@@ -2011,7 +2356,7 @@
 
   function openLogPanel() {
     var body = '<div class="sec"><div class="sec-title">运行日志 · 0.5 秒刷新</div>' +
-      '<pre id="logBox" class="logbox">读取中…</pre>' +
+      '<pre id="logBoxSheet" class="logbox">读取中…</pre>' +
       '<div class="note" style="margin-top:9px">日志里出现「充电被限流憋停了」是低温档的防停充保护在工作，不是报错。</div></div>';
     var foot = '<button id="logClear" class="btn btn-danger">清空日志</button>' +
       '<button id="logClose" class="btn btn-primary">完成</button>';
@@ -2332,11 +2677,14 @@
       if (/Android/i.test(navigator.userAgent || '')) { document.body.classList.add('lite'); }
     } catch (e) {}
 
-    document.querySelectorAll('.tile').forEach(function (b) {
-      b.addEventListener('click', function () { openPanel(b.getAttribute('data-panel')); });
+    document.querySelectorAll('#tabbar button').forEach(function (b) {
+      b.addEventListener('click', function () { showPage(b.getAttribute('data-page')); });
     });
-    var qr = $('quickRelease');
-    if (qr) { qr.addEventListener('click', doRelease); }
+    initPowerPage();
+    initTimerPage();
+    initSettingsPage();
+    var _pg = String((location.hash || '').replace('#', ''));
+    showPage((_pg === 'power' || _pg === 'timer' || _pg === 'settings') ? _pg : 'home');
 
     var stack = $('sheetStack');
     if (stack) {
@@ -2374,8 +2722,8 @@
     call({ act: 'meta' }).then(function (o) {
       if (!o || o.ok !== 1 || !o.version) { return; }
       APP_VER = String(o.version);
-      var ft = document.querySelector('.foot .tiny');
-      if (ft) { ft.textContent = APP_VER + ' · 雪花'; }
+      var ft = $('footVer'); if (ft) { ft.textContent = APP_VER + ' · 雪花'; }
+      var sv = $('setVer'); if (sv) { sv.textContent = APP_VER; }
     })['catch'](function () {});
 
     /* 更新提示条：点条打开面板；× 只忽略当前这个版本 */
@@ -2398,7 +2746,7 @@
     /* 首屏数据先出来，再在后台查更新；后端有 30 分钟缓存 */
     setTimeout(autoCheckUpdate, 1200);
     statusTimer = setInterval(function () { refresh(true).catch(function () {}); }, 1000);
-    window.addEventListener('resize', function () { drawPwChart(); });
+    window.addEventListener('resize', function () { if (currentPage === 'home') { drawPwChart(); } });
   }
 
   if (document.readyState === 'loading') {

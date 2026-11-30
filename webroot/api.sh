@@ -12,6 +12,8 @@ MODDIR=$(cd "${0%/*}/.." 2>/dev/null && pwd)
 [ -f "$MODDIR/lib.sh" ] || MODDIR=/data/adb/modules/iqoo_gt
 CTL="$MODDIR/ctl.sh"
 LOGF="$MODDIR/webroot/webui.log"
+STFILE=${CC_STATE:-/data/adb/iqoo_gt.state}
+sget() { sed -n "s/^$1=//p" "$STFILE" 2>/dev/null | head -n1; }
 
 # ---------- 小工具 ----------
 urldec() {
@@ -286,6 +288,36 @@ case "$ACT" in
         _r=$(sh "$CTL" mode "$V" 2>/dev/null)
         write_then_status "${_r:-（无返回）}"; exit 0
         ;;
+    timer)
+        # v2.9.5：充电定时状态
+        _on=$(sget TIMER_ON); case "$_on" in 0|1) ;; *) _on=0 ;; esac
+        _done=$(sget TIMER_DONE); case "$_done" in 0|1) ;; *) _done=0 ;; esac
+        _end=$(sget TIMER_END); case "$_end" in ''|*[!0-9]*) _end=0 ;; esac
+        _mode=$(sget TIMER_MODE); case "$_mode" in 0|1|2|3|4) ;; *) _mode=0 ;; esac
+        _fail=$(sget TIMER_FAIL); case "$_fail" in 0|1) ;; *) _fail=0 ;; esac
+        _now=$(date +%s)
+        _rem=$(( _end - _now )); [ "$_rem" -lt 0 ] && _rem=0
+        printf '{"ok":1,"on":%s,"done":%s,"fail":%s,"end":%s,"remain":%s,"mode":%s}' \
+            "$_on" "$_done" "$_fail" "$_end" "$_rem" "$_mode"
+        ;;
+    timerstart)
+        _min=$(qget "$QS" "minutes")
+        _mode=$(qget "$QS" "mode")
+        is_int "$_min" || { out_err "定时分钟数必须是整数"; exit 0; }
+        [ "$_min" -ge 1 ] && [ "$_min" -le 1440 ] || { out_err "定时需在 1~1440 分钟"; exit 0; }
+        is_int "$_mode" || _mode=0
+        [ "$_mode" -ge 0 ] && [ "$_mode" -le 4 ] || _mode=0
+        _r=$(sh "$MODDIR/ext/timer.sh" start "$_min" "$_mode" 2>/dev/null)
+        _end=$(sget TIMER_END); case "$_end" in ''|*[!0-9]*) _end=0 ;; esac
+        printf '{"ok":1,"msg":"%s","end":%s}' "$(jstr "${_r:-定时已开始}")" "$_end"
+        exit 0
+        ;;
+    timercancel)
+        _r=$(sh "$MODDIR/ext/timer.sh" cancel 2>/dev/null)
+        printf '{"ok":1,"msg":"%s"}' "$(jstr "${_r:-已取消}")"
+        exit 0
+        ;;
+
     set)
         # 走 ctl.sh saveparams：写参数 + 自动切到「自控」档（3）
         K=$(qget "$QS" "k")

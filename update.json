@@ -1,6 +1,6 @@
 {
-  "version": "v2.9.4",
-  "versionCode": 20904,
-  "zipUrl": "https://github.com/aa1702501963-debug/iQOO-gt/releases/latest/download/iqoo_gt_v2.9.4.zip",
-  "changelog": "v2.9.4（修复）：①原厂档首页改为「正在生效：原厂策略」，并不再误报「保护进程没在运行」；②真实温度合理性兜底：电池 25.9℃ 时热区读数 36 不再显示成 3.6℃；③温度伪装时若所有电池传感器都被改写，改用 tpspoof 记录的伪装前电池温度兜底（30.3℃→40.3℃）。"
+  "version": "v2.9.5",
+  "versionCode": 20905,
+  "zipUrl": "https://github.com/aa1702501963-debug/iQOO-gt/releases/latest/download/iqoo_gt_v2.9.5.zip",
+  "changelog": "v2.9.5（界面改版）：①底部四页导航：首页（功率曲线+所有温度+日志）/功率档位与电流/充电定时/设置；②新增充电定时：选时长和本次档位，到点停充并保持电量，可取消恢复，锁屏和退出 WebUI 仍生效；③功率页集中档位卡片、电流滑块、机型建议值；④设置页集中检查更新、温度伪装、高级参数、设备信息、日志与一键交还。"
 }

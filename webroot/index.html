@@ -9,11 +9,6 @@
 </head>
 <body>
 
-<!-- 星月夜背景 v2.8：
-     换成一张本地压缩过的油画《星月夜》静态图（webroot/bg.jpg，约 150KB，零网络请求），
-     上面盖一层暗色对比层，再叠暗角和极淡颗粒。
-     旧版是 sky.js 每帧重绘画布，全屏 canvas 和磨砂玻璃抢合成器，
-     打开二级面板会闪一下、滑动发卡；静态图没有这个开销。 -->
 <div class="bg" aria-hidden="true">
   <div id="bgImg"></div>
   <div id="bgShade"></div>
@@ -37,112 +32,196 @@
   </header>
 
   <main id="home">
-    <!-- v2.9：打开 WebUI 自动检查更新，有新版本时显示这条（可忽略，不再骚扰同一版本） -->
-    <div id="updBar" class="updbar" hidden>
-      <span class="updbar-ico">↑</span>
-      <span class="updbar-txt"><b id="updBarT1">发现新版本</b><small id="updBarT2">点此查看更新内容</small></span>
-      <span class="updbar-go">查看 ›</span>
-      <button id="updBarX" class="updbar-x" type="button" aria-label="本次忽略">×</button>
-    </div>
 
-    <section class="hero card">
-      <div class="hero-head">
-        <span id="statusTag" class="pill pill-wait">读取中…</span>
-        <span class="hero-hint">每 1 秒刷新</span>
+    <!-- ================= 第 1 页：功率曲线 / 温度 / 日志 ================= -->
+    <section class="page on" id="page-home">
+      <div id="updBar" class="updbar" hidden>
+        <span class="updbar-ico">↑</span>
+        <span class="updbar-txt"><b id="updBarT1">发现新版本</b><small id="updBarT2">点此查看更新内容</small></span>
+        <span class="updbar-go">查看 ›</span>
+        <button id="updBarX" class="updbar-x" type="button" aria-label="本次忽略">×</button>
       </div>
 
-      <div class="ringwrap">
-        <svg class="ring" viewBox="0 0 120 120" aria-hidden="true">
-          <defs>
-            <linearGradient id="ringGrad" x1="0" y1="0" x2="1" y2="1">
-              <!-- v2.5：从「亮金→橙」的高饱和渐变，改成「浅象牙→哑光金」的低反差渐变 -->
-              <stop offset="0" stop-color="#f5e6c0"></stop>
-              <stop offset="0.55" stop-color="#d8b46a"></stop>
-              <stop offset="1" stop-color="#b08f52"></stop>
-            </linearGradient>
-          </defs>
-          <circle class="ring-bg" cx="60" cy="60" r="52"></circle>
-          <circle id="ringFg" class="ring-fg" cx="60" cy="60" r="52"></circle>
-        </svg>
-        <div class="ring-center">
-          <div class="ring-pw"><b id="vPw">—</b><i>W</i><em id="vPwApprox" class="approx" hidden title="本机读不到充电口电流，这里用电池侧功率估算">≈</em></div>
-          <span>充电功率</span>
+      <section class="hero card">
+        <div class="hero-head">
+          <span id="statusTag" class="pill pill-wait">读取中…</span>
+          <span class="hero-hint">每 1 秒刷新</span>
         </div>
-      </div>
 
-      <div class="statgrid">
-        <div class="stat"><b id="vSoc">—</b><span>剩余电量 <i>%</i></span></div>
-        <div class="stat"><b id="vTemp">—</b><span>电池温度 <i>℃</i></span></div>
-        <div class="stat"><b id="vIbat">—</b><span>电池电流 <i>mA</i></span></div>
-        <div class="stat"><b id="vVbat">—</b><span>电池电压 <i>V</i></span></div>
-      </div>
+        <div class="ringwrap">
+          <svg class="ring" viewBox="0 0 120 120" aria-hidden="true">
+            <defs>
+              <linearGradient id="ringGrad" x1="0" y1="0" x2="1" y2="1">
+                <stop offset="0" stop-color="#f5e6c0"></stop>
+                <stop offset="0.55" stop-color="#d8b46a"></stop>
+                <stop offset="1" stop-color="#b08f52"></stop>
+              </linearGradient>
+            </defs>
+            <circle class="ring-bg" cx="60" cy="60" r="52"></circle>
+            <circle id="ringFg" class="ring-fg" cx="60" cy="60" r="52"></circle>
+          </svg>
+          <div class="ring-center">
+            <div class="ring-pw"><b id="vPw">—</b><i>W</i><em id="vPwApprox" class="approx" hidden title="读不到充电口电流，用电池侧功率估算">≈</em></div>
+            <span>充电功率</span>
+          </div>
+        </div>
 
-      <div class="hero-foot" id="effLine">正在读取当前策略…</div>
+        <div class="statgrid">
+          <div class="stat"><b id="vSoc">—</b><span>剩余电量 <i>%</i></span></div>
+          <div class="stat"><b id="vTemp">—</b><span>电池温度 <i>℃</i></span></div>
+          <div class="stat"><b id="vIbat">—</b><span>电池电流 <i>mA</i></span></div>
+          <div class="stat"><b id="vVbat">—</b><span>电池电压 <i>V</i></span></div>
+        </div>
 
-      <div class="chips">
-        <span class="chip"><i>上限</i><b id="vUpper">—</b></span>
-        <span class="chip"><i>真实温度</i><b id="vRtemp">—</b></span>
-        <span class="chip"><i>保护进程</i><b id="dmTxt">—</b></span>
-      </div>
+        <div class="hero-foot" id="effLine">正在读取当前策略…</div>
+        <div class="chips">
+          <span class="chip"><i>上限</i><b id="vUpper">—</b></span>
+          <span class="chip"><i>真实温度</i><b id="vRtemp">—</b></span>
+          <span class="chip"><i>保护进程</i><b id="dmTxt">—</b></span>
+        </div>
+        <div id="warnBox" class="warnbox" hidden></div>
+      </section>
 
-      <div id="warnBox" class="warnbox" hidden></div>
+      <section class="card home-card">
+        <div class="card-head"><h2>温度</h2><span id="tpHeadState">读取中…</span></div>
+        <div class="tempgrid">
+          <div class="tempitem"><span>电池温度</span><b id="tBatt">—</b><i>℃</i></div>
+          <div class="tempitem"><span>真实温度</span><b id="tReal">—</b><i>℃</i></div>
+          <div class="tempitem"><span>停充线</span><b id="tUp">—</b><i>℃</i></div>
+          <div class="tempitem"><span>恢复线</span><b id="tDown">—</b><i>℃</i></div>
+          <div class="tempitem"><span>硬停线</span><b id="tHard">—</b><i>℃</i></div>
+          <div class="tempitem"><span>伪装目标</span><b id="tFake">—</b><i>℃</i></div>
+        </div>
+        <div id="tpNs" class="note" hidden></div>
+      </section>
+
+      <section class="card home-card" id="pwCard">
+        <div class="card-head"><h2>充电功率曲线</h2><span>最近 2 分钟 · 1 秒一采样</span></div>
+        <canvas id="pwChart" class="pwchart"></canvas>
+        <div id="pwMeta" class="pwmeta">
+          <div><span>当前</span><b data-pwm="pin">—</b></div>
+          <div><span>峰值</span><b data-pwm="max">—</b></div>
+          <div><span>平均</span><b data-pwm="avg">—</b></div>
+        </div>
+      </section>
+      <div id="chartEmpty" class="note" hidden>现在没有在充电，曲线会冻结。</div>
+
+      <section class="card home-card">
+        <div class="card-head"><h2>运行日志</h2><span>每 2 秒刷新</span></div>
+        <pre id="logBox" class="logbox">读取中…</pre>
+        <button id="logClearHome" class="btn btn-ghost btn-sm">清空日志</button>
+      </section>
     </section>
 
-    <section class="tiles" aria-label="主要功能">
-      <button class="tile t-mode" data-panel="mode">
-        <span class="tile-ico">
-          <!-- 闪电：两笔折线，不用实心块 -->
-          <svg viewBox="0 0 24 24"><path d="M13 3 6.5 13H11l-.8 8L17.5 11H12.6L13 3Z"/></svg>
-        </span>
-        <span class="tile-txt"><b>充电模式</b><small id="tileModeSub">交给手机</small></span>
-        <span class="chev">›</span>
-      </button>
-      <button class="tile t-tp" data-panel="tp">
-        <span class="tile-ico">
-          <!-- 温度计：细管 + 水银柱，去掉外圈装饰 -->
-          <svg viewBox="0 0 24 24"><path d="M10.5 4.5a1.5 1.5 0 0 1 3 0v8.2a4.2 4.2 0 1 1-3 0V4.5Z"/><path d="M12 12.6v3.6"/></svg>
-        </span>
-        <span class="tile-txt"><b>温度伪装</b><small id="tileTpSub">未开启</small></span>
-        <span class="chev">›</span>
-      </button>
-      <button class="tile t-chart" data-panel="chart">
-        <span class="tile-ico">
-          <!-- 曲线：一条折线 + 基线，不用箭头装饰 -->
-          <svg viewBox="0 0 24 24"><path d="M4 19h16"/><path d="M6.5 15.5 10 11l3.2 2.4L19 7"/></svg>
-        </span>
-        <span class="tile-txt"><b>功率曲线</b><small id="tilePwSub">还没有数据</small></span>
-        <span class="chev">›</span>
-      </button>
-      <button class="tile t-tools" data-panel="tools">
-        <span class="tile-ico">
-          <!-- 调节：两条滑轨 + 圆点，比双拨杆更简洁 -->
-          <svg viewBox="0 0 24 24"><path d="M4 8h6"/><path d="M14 8h6"/><circle cx="12" cy="8" r="2"/><path d="M4 16h10"/><path d="M18 16h2"/><circle cx="16" cy="16" r="2"/></svg>
-        </span>
-        <span class="tile-txt"><b>高级工具</b><small id="tileToolsSub">守护 · 风扇 · 日志</small></span>
-        <span class="chev">›</span>
-      </button>
+    <!-- ================= 第 2 页：功率档位 / 电流参数 ================= -->
+    <section class="page" id="page-power">
+      <div class="page-head"><h2>功率档位</h2><p>选充电档位，再决定电流上限</p></div>
+
+      <section class="card home-card">
+        <div class="card-head"><h2>充电档位</h2><span id="pwrModeNow">—</span></div>
+        <div id="modeCards" class="modegrid"></div>
+      </section>
+
+      <section class="card home-card">
+        <div class="card-head"><h2>电流上限</h2><span id="pwrNow">—</span></div>
+        <div class="slider-row"><input type="range" id="pwrRange" min="500" max="30000" step="100" value="5000"><span class="rangeval"><b id="pwrVal">5000</b><small>mA</small></span></div>
+        <div class="pwr-actions">
+          <button id="pwrUseSug" class="btn btn-ghost btn-sm">用机型建议值</button>
+          <button id="pwrReset" class="btn btn-ghost btn-sm">还原</button>
+        </div>
+        <div id="pwrSug" class="note">建议值读取中…</div>
+        <div id="pwrNodeBox" class="note" style="margin-top:8px">正在探测可写节点…</div>
+      </section>
+
+      <section class="card home-card">
+        <div class="card-head"><h2>更多参数</h2><span>按需再进</span></div>
+        <button class="setrow" data-open="params"><span>高级参数</span><b>停充温度 · 功率 · 电流 ›</b></button>
+        <button class="setrow" data-open="fccc"><span>电流策略 FCCC</span><b>按温度分档降流 ›</b></button>
+      </section>
     </section>
 
-    <button id="quickRelease" class="release-strip">一键交还手机（停止全部干预）</button>
+    <!-- ================= 第 3 页：充电定时 ================= -->
+    <section class="page" id="page-timer">
+      <div class="page-head"><h2>充电定时</h2><p>到点自动停止充电，适合睡前充</p></div>
 
-    <footer class="foot">
-      <p>Vivo iQOO充电管理、温度伪装 · 星月夜主题</p>
-      <p class="tiny">v2.9.1 · 雪花</p>
-    </footer>
+      <section class="card home-card">
+        <div class="timer-state">
+          <span id="timerState" class="pill pill-wait">未设置</span>
+          <b id="timerCount">--:--:--</b>
+          <small id="timerHint">设置一个时长，到点模块会停止充电</small>
+        </div>
+
+        <div class="sec-title" style="margin-top:14px">充多久</div>
+        <div class="timer-presets" id="timerPresets">
+          <button data-min="30">30 分钟</button>
+          <button data-min="60" class="on">1 小时</button>
+          <button data-min="90">1.5 小时</button>
+          <button data-min="120">2 小时</button>
+        </div>
+        <div class="timer-custom"><span>自定义</span><input id="timerMin" type="number" inputmode="numeric" min="1" max="1440" value="60"><span>分钟</span></div>
+
+        <div class="sec-title" style="margin-top:14px">本次充电档位</div>
+        <select id="timerMode" class="select">
+          <option value="0">保持当前档位</option>
+          <option value="1">低温慢充</option>
+          <option value="2">极速快充</option>
+          <option value="3">自己调</option>
+          <option value="4">原厂（不干预）</option>
+        </select>
+
+        <div class="timer-btns">
+          <button id="timerStart" class="btn btn-primary">开始定时</button>
+          <button id="timerCancel" class="btn btn-ghost" hidden>取消并恢复充电</button>
+        </div>
+        <div class="note" style="margin-top:10px">到点后会停止充电并保持停止，手机仍可用充电器供电；点「取消并恢复充电」即可恢复当前档位继续充。</div>
+      </section>
+    </section>
+
+    <!-- ================= 第 4 页：设置 ================= -->
+    <section class="page" id="page-settings">
+      <div class="page-head"><h2>设置</h2><p>更新、工具与关于</p></div>
+
+      <section class="card home-card">
+        <div class="card-head"><h2>模块</h2><span id="setVer">—</span></div>
+        <button class="setrow" id="setUpdate"><span>检查更新</span><b>GitHub 仓库 ›</b></button>
+        <button class="setrow" id="setTools"><span>高级工具</span><b>守护 · 风扇 · 日志 ›</b></button>
+        <button class="setrow" id="setTp"><span>温度伪装</span><b id="setTpSub">未开启 ›</b></button>
+        <button class="setrow" id="setParams"><span>高级参数</span><b>默认值最稳 ›</b></button>
+        <button class="setrow" id="setDevice"><span>设备信息</span><b>型号 · 平台 · 温控档 ›</b></button>
+      </section>
+
+      <section class="card home-card">
+        <div class="card-head"><h2>查看</h2><span>当前版本</span></div>
+        <button class="setrow" id="setLog"><span>运行日志</span><b>跳到首页日志 ›</b></button>
+        <button class="setrow" id="setAbout"><span>关于</span><b id="setAboutSub">雪花 ›</b></button>
+      </section>
+
+      <button id="quickRelease" class="release-strip">一键交还手机（停止全部干预）</button>
+
+      <footer class="foot">
+        <p>Vivo iQOO充电管理、温度伪装 · 星月夜主题</p>
+        <p class="tiny" id="footVer">v2.9.5 · 雪花</p>
+      </footer>
+    </section>
+
   </main>
 </div>
+
+<nav class="tabbar" id="tabbar" aria-label="页面导航">
+  <button class="on" data-page="home"><svg viewBox="0 0 24 24"><path d="M4 13h6V4H4v9Zm10 7h6v-9h-6v9ZM4 20h6v-4H4v4Zm10-13h6V4h-6v3Z"/></svg><span>首页</span></button>
+  <button data-page="power"><svg viewBox="0 0 24 24"><path d="M13 3 6.5 13H11l-.8 8L17.5 11H12.6L13 3Z"/></svg><span>功率</span></button>
+  <button data-page="timer"><svg viewBox="0 0 24 24"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2M9 3h6"/></svg><span>定时</span></button>
+  <button data-page="settings"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19 12a7 7 0 0 0-.1-1.2l2-1.5-2-3.4-2.3 1a7 7 0 0 0-2-1.2L14.2 3h-4l-.4 2.7a7 7 0 0 0-2 1.2l-2.3-1-2 3.4 2 1.5A7 7 0 0 0 5 12c0 .4 0 .8.1 1.2l-2 1.5 2 3.4 2.3-1a7 7 0 0 0 2 1.2l.4 2.7h4l.4-2.7a7 7 0 0 0 2-1.2l2.3 1 2-3.4-2-1.5c.1-.4.1-.8.1-1.2Z"/></svg><span>设置</span></button>
+</nav>
 
 <div id="sheetMask" class="sheet-mask" hidden>
   <div id="sheetStack" class="sheet-stack"></div>
 </div>
 
 <div id="toast" class="toast" role="status" aria-live="polite"></div>
-
-<!-- 背景音乐：内嵌在 bgm.js 里，避开 WebView 对 mp3 的 MIME / 路径限制 -->
 <audio id="bgm" loop preload="auto" playsinline webkit-playsinline></audio>
 
 <script>
-/* 模块根目录探测：不同管理器/版本注入位置不同，这里统一兜底 */
 (function () {
   try {
     if (typeof window.MODDIR === 'string' && window.MODDIR) { return; }
@@ -158,7 +237,5 @@
 </script>
 <script src="bgm.js"></script>
 <script src="app.js"></script>
-<!-- 星月夜动态背景 v2.2：独立文件，它出问题也不会影响上面的业务逻辑 -->
-<!-- v2.8：星空动效 sky.js 不再加载（背景已改为静态油画图，省 GPU 也省一次全屏重绘） -->
 </body>
 </html>
