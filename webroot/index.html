@@ -9,11 +9,14 @@
 </head>
 <body>
 
-<!-- 星月夜背景 v2.2：
-     canvas 负责「整个天空」——旋涡笔触、柏树、村庄、月亮、星辰、流星全部画在同一张画布上，
-     避免多层 CSS 半透明叠在一起导致的糊、发灰、错位。 -->
+<!-- 星月夜背景 v2.8：
+     换成一张本地压缩过的油画《星月夜》静态图（webroot/bg.jpg，约 150KB，零网络请求），
+     上面盖一层暗色对比层，再叠暗角和极淡颗粒。
+     旧版是 sky.js 每帧重绘画布，全屏 canvas 和磨砂玻璃抢合成器，
+     打开二级面板会闪一下、滑动发卡；静态图没有这个开销。 -->
 <div class="bg" aria-hidden="true">
-  <canvas id="sky"></canvas>
+  <div id="bgImg"></div>
+  <div id="bgShade"></div>
   <div class="vignette"></div>
   <div class="grain"></div>
 </div>
@@ -34,6 +37,14 @@
   </header>
 
   <main id="home">
+    <!-- v2.9：打开 WebUI 自动检查更新，有新版本时显示这条（可忽略，不再骚扰同一版本） -->
+    <div id="updBar" class="updbar" hidden>
+      <span class="updbar-ico">↑</span>
+      <span class="updbar-txt"><b id="updBarT1">发现新版本</b><small id="updBarT2">点此查看更新内容</small></span>
+      <span class="updbar-go">查看 ›</span>
+      <button id="updBarX" class="updbar-x" type="button" aria-label="本次忽略">×</button>
+    </div>
+
     <section class="hero card">
       <div class="hero-head">
         <span id="statusTag" class="pill pill-wait">读取中…</span>
@@ -116,7 +127,7 @@
 
     <footer class="foot">
       <p>Vivo iQOO充电管理、温度伪装 · 星月夜主题</p>
-      <p class="tiny">v2.5 · 雪花</p>
+      <p class="tiny">v2.9 · 雪花</p>
     </footer>
   </main>
 </div>
@@ -148,6 +159,6 @@
 <script src="bgm.js"></script>
 <script src="app.js"></script>
 <!-- 星月夜动态背景 v2.2：独立文件，它出问题也不会影响上面的业务逻辑 -->
-<script src="sky.js"></script>
+<!-- v2.8：星空动效 sky.js 不再加载（背景已改为静态油画图，省 GPU 也省一次全屏重绘） -->
 </body>
 </html>

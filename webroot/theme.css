@@ -54,7 +54,18 @@ button{border:0;background:none;color:inherit}
     radial-gradient(900px 620px at 108% 6%,#12235c 0%,rgba(18,35,92,0) 60%),
     radial-gradient(760px 520px at 50% 118%,#101f52 0%,rgba(16,31,82,0) 62%),
     linear-gradient(180deg,#0a1234 0%,#070d24 46%,#04081a 100%)}
-#sky{position:absolute;top:0;left:0;width:100%;height:100%;display:block}
+/* v2.8：油画《星月夜》静态背景（本地 bg.jpg，零网络请求）。
+   旧版由 sky.js 每帧重绘画布，全屏 canvas 和磨砂玻璃抢 GPU/合成器，
+   打开二级面板时会闪一下、滑动发卡；现在换成一张压过的静态图 + 一层暗色叠加，
+   开面板/滚动都不再触发全屏重绘。图缺失时自动回落到底色渐变（上面的 .bg background）。 */
+#bgImg{position:absolute;top:0;right:0;bottom:0;left:0;
+  background-image:url("bg.jpg");background-size:cover;background-position:center 34%;background-repeat:no-repeat}
+/* 文本对比层：上半部轻一点，底部压重一点，保证卡片/标题在亮的笔触上也读得清 */
+#bgShade{position:absolute;top:0;right:0;bottom:0;left:0;pointer-events:none;
+  background:linear-gradient(180deg,rgba(5,10,26,.60) 0%,rgba(5,10,26,.52) 40%,rgba(4,8,20,.74) 100%),
+    radial-gradient(120% 82% at 50% 0%,rgba(6,12,30,.34) 0%,rgba(6,12,30,0) 62%)}
+/* 兼容：旧包残留的 canvas（如果浏览器缓存了老 HTML）直接不显示 */
+#sky{display:none}
 .vignette{position:absolute;top:0;right:0;bottom:0;left:0;pointer-events:none;
   background:radial-gradient(120% 92% at 50% 38%,rgba(0,0,0,0) 48%,rgba(2,5,16,.55) 100%)}
 /* 很淡的一层噪点，模拟油画布，静态不耗性能 */
@@ -456,8 +467,8 @@ body.sheet-open .toast{bottom:calc(96px + var(--safe-b))}
 }
 /* =============================================================
  * 星月夜 · 动效层 v2.2
- * 说明：天空的流动全部在 sky.js 里用 canvas 画（旋涡、流场笔触、星辰、流星、
- *       月亮、柏树、村庄、窗火）。这里的 CSS 只负责 UI 的轻量动效：
+ * 说明：天空背景 v2.8 起改为一张静态油画图（#bgImg → bg.jpg），
+ *       不再由 sky.js 每帧重绘画布。这里的 CSS 只负责 UI 的轻量动效：
  *       卡片流光、功率环、图标呼吸、窗火式的状态灯等。
  *       全部是 transform / opacity / filter，走合成层，开销低；
  *       系统开启「减弱动效」时统一关掉。
@@ -524,3 +535,53 @@ body.sheet-open .ringwrap::before{animation-duration:16s}
 body.sheet-open .ringwrap{animation:none!important}
 /* 面板打开时主页面整体不再重绘（离屏），减少合成层数量 */
 body.sheet-open #home{content-visibility:auto;contain:content}
+
+/* =============================================================
+   v2.8 新增：电流策略（FCCC）面板 + 机型选择器
+   沿用上一节的设计变量：暖金强调色 var(--accent)、磨砂玻璃卡面、12px 小圆角。
+   ============================================================= */
+.swline{display:flex;align-items:center;gap:12px;padding:10px 0}
+.swtxt{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
+.swtxt b{font-size:13px;color:var(--fg);font-weight:600}
+.swtxt small{font-size:10.5px;color:var(--fg3);line-height:1.35}
+.seg3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin-top:9px}
+.segbtn{padding:9px 4px;border-radius:12px;background:rgba(255,246,220,.025);
+  border:1px solid var(--line2);color:var(--fg2);font-size:12px;font-family:inherit;
+  cursor:pointer;transition:background .18s,border-color .18s,color .18s;white-space:nowrap}
+.segbtn.on{background:rgba(216,180,106,.16);border-color:rgba(216,180,106,.5);
+  color:#f2dcae;font-weight:600}
+.segbtn:active{transform:scale(.97)}
+.mg-sel-row{display:flex;align-items:center;gap:8px;margin-top:10px}
+.mg-sel{flex:1;min-width:0;background:rgba(12,20,44,.8);border:1px solid var(--line2);
+  border-radius:12px;padding:9px 10px;color:var(--fg);font-size:12px;
+  font-family:inherit;outline:none;max-width:100%}
+.mg-sel:focus{border-color:rgba(216,180,106,.5)}
+.mg-sel option{background:#0a1230;color:#efe7d4}
+.mg-badge{flex:0 0 auto;padding:4px 9px;border-radius:999px;font-size:10.5px;
+  background:rgba(143,184,196,.14);border:1px solid rgba(143,184,196,.3);
+  color:#bcdde6;white-space:nowrap}
+.mg-badge.warn{background:rgba(217,162,95,.14);border-color:rgba(217,162,95,.34);color:#f4c98a}
+
+/* =============================================================
+   v2.9 新增：打开 WebUI 自动检查更新的提示条
+   设计上只占一行、金色描边，不抢首页数据的注意力；同一版本可忽略。
+   ============================================================= */
+.updbar{display:flex;align-items:center;gap:10px;margin:0 0 12px;padding:10px 12px;
+  border-radius:14px;background:linear-gradient(180deg,rgba(216,180,106,.16),rgba(216,180,106,.07));
+  border:1px solid rgba(216,180,106,.38);cursor:pointer;
+  box-shadow:0 1px 0 rgba(255,246,220,.05) inset,0 8px 20px rgba(0,0,0,.20)}
+.updbar[hidden]{display:none}
+.updbar:active{transform:scale(.995)}
+.updbar-ico{flex:0 0 auto;width:26px;height:26px;border-radius:9px;display:flex;align-items:center;justify-content:center;
+  background:rgba(216,180,106,.20);border:1px solid rgba(216,180,106,.42);font-size:14px;font-weight:700;color:#f6e6c3}
+.updbar-txt{flex:1;min-width:0;display:flex;flex-direction:column;gap:1px}
+.updbar-txt b{font-size:12.5px;font-weight:600;color:#f6e6c3}
+.updbar-txt small{font-size:10.5px;color:#c9bb9d;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.updbar-go{flex:0 0 auto;font-size:11.5px;color:#e8cd94}
+.updbar-x{flex:0 0 auto;width:24px;height:24px;border:0;background:transparent;padding:0;
+  color:#c9bb9d;font-size:17px;line-height:1;cursor:pointer}
+.updbar-x:active{color:#f6e6c3}
+.upd-dl{display:inline-block;margin-top:10px;padding:8px 14px;border-radius:11px;
+  background:rgba(216,180,106,.92);color:#1b1408;font-size:12px;font-weight:600;
+  text-decoration:none;border:1px solid rgba(255,246,220,.4)}
+.upd-dl:active{transform:scale(.98)}

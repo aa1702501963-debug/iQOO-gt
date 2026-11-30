@@ -54,7 +54,12 @@ PENDING=$RUN/pending
 TPFS=${TP_FS:-/data/adb/iqoo_gt.tpfs}
 SYS=${TP_SYS:-/sys}
 
-ZONES="batt cpu gpu ddr cam"
+# ★ v2.7：温度伪装只保留电池一路。
+#   原来有 batt/cpu/gpu/ddr/cam 五路，实测：
+#     · 除电池外，其他四路对充电速度和温度保护没有直接作用
+#     · 每多一路就多一批 bind 挂载，启动更慢、出错面更大
+#   现在只做电池温度，减少复杂度，专注把这一路做稳。
+ZONES="batt"
 
 log() {
     { echo "$(date '+%H:%M:%S') $*" >> "$LOG"; } 2>/dev/null

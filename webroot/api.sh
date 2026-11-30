@@ -113,7 +113,8 @@ vcheck() {   # $1=键 $2=值；合法返回 0，非法打印原因并返回 1
         LOW_PWR_W|LOW_PWR_W_OFF|FAIR_SCHED|LOW_T_UP_OFF|LOW_T_DOWN_OFF|CUS_PWR_W_OFF|\
         CUS_T_UP_OFF|CUS_T_DOWN_OFF|LOW_T_UP|LOW_T_DOWN|EXT_T_UP|EXT_T_DOWN|\
         EXT_T_UP_ON|EXT_T_DOWN_ON|CUS_PWR_W|CUS_T_UP|CUS_T_DOWN|CUS_FORCE_MAX|HARD_T|\
-        MAX_FCC|BOOST_MAX_SOC|SCHED_OFF_DELAY|SCHED_ON_DELAY|RAMP_STEP_MA|PROTO_MASK|MODE)
+        MAX_FCC|BOOST_MAX_SOC|SCHED_OFF_DELAY|SCHED_ON_DELAY|RAMP_STEP_MA|PROTO_MASK|MODE|\
+        FCCC_ENABLE|FCCC_MODE|FCCC_TARGET_MA|FCCC_TEMP_UP|FCCC_TEMP_DOWN|FCCC_DEADZONE|FCCC_MAX_CLAMP)
             ;;
         *) echo "键不在白名单"; return 1 ;;
     esac
@@ -138,6 +139,16 @@ vcheck() {   # $1=键 $2=值；合法返回 0，非法打印原因并返回 1
             [ "$2" -ge 0 ] && [ "$2" -le 63 ] || { echo "协议编号需在 0~63"; return 1; } ;;
         FAIR_SCHED|CUS_FORCE_MAX)
             in_list "$2" 0 1 || { echo "只能填 0 或 1"; return 1; } ;;
+        FCCC_TEMP_UP|FCCC_TEMP_DOWN)
+            [ "$2" -ge 200 ] && [ "$2" -le 1000 ] || { echo "温度需在 20.0~100.0℃"; return 1; } ;;
+        FCCC_TARGET_MA|FCCC_MAX_CLAMP)
+            [ "$2" -ge 0 ] && [ "$2" -le 30000 ] || { echo "电流需在 0~30000mA"; return 1; } ;;
+        FCCC_DEADZONE)
+            [ "$2" -ge 0 ] && [ "$2" -le 3000 ] || { echo "死区需在 0~3000mA"; return 1; } ;;
+        FCCC_ENABLE)
+            in_list "$2" 0 1 || { echo "只能填 0 或 1"; return 1; } ;;
+        FCCC_MODE)
+            in_list "$2" 1 2 3 || { echo "策略模式需在 1~3"; return 1; } ;;
         MODE)
             in_list "$2" 1 2 3 4 || { echo "档位需在 1~4"; return 1; } ;;
     esac
@@ -215,6 +226,27 @@ write_then_status() {
         return
     fi
     printf '{"ok":1,"msg":"%s","data":%s}' "$(jstr "$_msg")" "$_st"
+}
+
+# ★ v2.8：机型识别结果 → JSON 片段（modelgear / modelgearset 共用）
+#   modelgear.sh detect 现在输出 5 段："代码|机型名|功率|电流|代码类型"
+#   代码类型：vivo型号 / 自造标识（社区自造的代码，未验证）/ 通用 / 手工指定
+mg_json() {
+    _g=$(sh "$MODDIR/ext/modelgear.sh" detect 2>/dev/null)
+    [ -n "$_g" ] || _g="GEN|未适配机型|120|15600|通用"
+    _code=$(printf '%s' "$_g" | cut -d'|' -f1)
+    _name=$(printf '%s' "$_g" | cut -d'|' -f2)
+    _pw=$(printf '%s' "$_g" | cut -d'|' -f3)
+    _ma=$(printf '%s' "$_g" | cut -d'|' -f4)
+    _ty=$(printf '%s' "$_g" | cut -d'|' -f5)
+    case "$_pw" in ''|*[!0-9]*) _pw=0 ;; esac
+    case "$_ma" in ''|*[!0-9]*) _ma=0 ;; esac
+    [ -n "$_ty" ] || _ty="未知"
+    # 是否处于「手动指定」状态（存在覆盖文件）
+    _mf=0
+    [ -f /data/adb/iqoo_gt.model ] && _mf=1
+    printf '"code":"%s","name":"%s","pw":%s,"ma":%s,"type":"%s","manual":%s' \
+        "$(jstr "$_code")" "$(jstr "$_name")" "$_pw" "$_ma" "$(jstr "$_ty")" "$_mf"
 }
 
 # ---------- 主分发 ----------
@@ -302,7 +334,8 @@ case "$ACT" in
     setall)
         # 网页「自控参数」一次性保存（一次请求写多个键，避免多次往返）
         _pairs=""
-        for _k in HARD_T CUS_T_UP CUS_T_DOWN CUS_PWR_W MAX_FCC RAMP_STEP_MA SCHED_OFF_DELAY BOOST_MAX_SOC; do
+        for _k in HARD_T CUS_T_UP CUS_T_DOWN CUS_PWR_W MAX_FCC RAMP_STEP_MA SCHED_OFF_DELAY BOOST_MAX_SOC \
+                  FCCC_ENABLE FCCC_MODE FCCC_TARGET_MA FCCC_TEMP_UP FCCC_TEMP_DOWN FCCC_DEADZONE FCCC_MAX_CLAMP; do
             _v=$(qget "$QS" "$_k")
             [ -n "$_v" ] || continue
             _e=$(vcheck "$_k" "$_v") || { out_err "$_e"; exit 0; }
@@ -359,6 +392,74 @@ case "$ACT" in
         exit 0
         ;;
 
+    modelgear)
+        # ★ v2.7：按机型匹配充电档位；v2.8 增加 type（代码类型）与 manual（是否手动指定）
+        printf '{"ok":1,%s}' "$(mg_json)"
+        exit 0
+        ;;
+
+    modelgearlist)
+        # ★ v2.8：一次吐出整张机型表（35 行）+ 当前识别结果，
+        #   网页端不用为了 35 行发 35 次请求。
+        _j=$(sh "$MODDIR/ext/modelgear.sh" json 2>/dev/null)
+        case "$_j" in
+            \{*) printf '%s' "$_j" ;;
+            *)   out_err "机型表读取失败" ;;
+        esac
+        exit 0
+        ;;
+
+    modelgearset)
+        # ★ v2.8：手动指定机型（v=型号代码）或恢复自动识别（v=auto）
+        #   自动识别错了就手动覆盖；覆盖优先级高于所有自动探测。
+        V=$(qget "$QS" "v")
+        case "$V" in
+            ''|auto|reset|clear) _r=$(sh "$MODDIR/ext/modelgear.sh" clear 2>/dev/null) ;;
+            *)
+                case "$V" in
+                    *[!A-Za-z0-9_]*) out_err "型号代码只能是字母/数字/下划线"; exit 0 ;;
+                esac
+                _r=$(sh "$MODDIR/ext/modelgear.sh" set "$V" 2>/dev/null)
+                ;;
+        esac
+        printf '{"ok":1,"msg":"%s",%s}' "$(jstr "${_r:-已处理}")" "$(mg_json)"
+        exit 0
+        ;;
+
+    pwrscan)
+        # ★ v2.7：扫描可写充电电流节点
+        _r=$(sh "$MODDIR/ext/pwrprobe.sh" scan 2>/dev/null)
+        _g=$(sh "$MODDIR/ext/pwrprobe.sh" get 2>/dev/null)
+        _cur=0; _node=""; _unit=""
+        if [ -n "$_g" ] && [ "$_g" != "|" ]; then
+            _node=$(printf '%s' "$_g" | cut -d'|' -f1)
+            _unit=$(printf '%s' "$_g" | cut -d'|' -f2)
+            _cur=$(printf '%s' "$_g" | cut -d'|' -f3)
+            case "$_cur" in ''|*[!0-9]*) _cur=0 ;; esac
+        fi
+        printf '{"ok":1,"msg":"%s","node":"%s","unit":"%s","cur":%s}' \
+            "$(jstr "$_r")" "$(jstr "$_node")" "$(jstr "$_unit")" "$_cur"
+        exit 0
+        ;;
+
+    pwrlimit)
+        # ★ v2.7：设置充电电流上限（mA）
+        V=$(qget "$QS" "v")
+        [ -n "$V" ] || { out_err "缺少 v"; exit 0; }
+        is_int "$V" || { out_err "电流必须是整数"; exit 0; }
+        [ "$V" -ge 500 ] && [ "$V" -le 30000 ] || { out_err "电流需在 500~30000mA"; exit 0; }
+        _r=$(sh "$MODDIR/ext/pwrprobe.sh" set "$V" 2>/dev/null)
+        printf '{"ok":1,"msg":"%s"}' "$(jstr "${_r:-已处理}")"
+        exit 0
+        ;;
+
+    pwrrelease)
+        # ★ v2.7：还原充电电流上限
+        _r=$(sh "$MODDIR/ext/pwrprobe.sh" restore 2>/dev/null)
+        printf '{"ok":1,"msg":"%s"}' "$(jstr "${_r:-已还原}")"
+        exit 0
+        ;;
+
     logclear)
         _r=$(sh "$CTL" logclear 2>/dev/null)
         printf '{"ok":1,"msg":"%s"}' "$(jstr "${_r:-日志已清空}")"
@@ -373,9 +474,24 @@ case "$ACT" in
         BODY=$(sh "$CTL" log "$N" 2>/dev/null)
         printf '{"ok":1,"data":"%s"}' "$(jstr "$BODY")"
         ;;
+    meta)
+        # 模块自身版本（前端不再写死版本号）
+        _v=$(grep '^version=' "$MODDIR/module.prop" 2>/dev/null | head -n1 | cut -d= -f2)
+        _c=$(grep '^versionCode=' "$MODDIR/module.prop" 2>/dev/null | head -n1 | cut -d= -f2)
+        _n=$(grep '^name=' "$MODDIR/module.prop" 2>/dev/null | head -n1 | cut -d= -f2)
+        case "$_c" in ''|*[!0-9]*) _c=0 ;; esac
+        printf '{"ok":1,"version":"%s","versionCode":%s,"name":"%s"}' \
+            "$(jstr "${_v:-未知}")" "$_c" "$(jstr "${_n:-iQOO GT}")"
+        exit 0
+        ;;
     update)
         # 检查更新：转发 ctl.sh update（对接 GitHub 仓库）
-        _u=$(sh "$CTL" update 2>/dev/null)
+        # force=1 绕过 30 分钟缓存（用户手动点「重新检查」时用）
+        if [ "$(qget "$QS" force)" = "1" ]; then
+            _u=$(sh "$CTL" update force 2>/dev/null)
+        else
+            _u=$(sh "$CTL" update 2>/dev/null)
+        fi
         case "$_u" in
             \{*) printf '%s' "$_u" ;;
             *) out_err "检查更新失败，稍后再试" ;;

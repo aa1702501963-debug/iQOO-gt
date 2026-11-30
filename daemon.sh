@@ -80,6 +80,9 @@ enter_direct() {
     force_off
     APPLIED=""
     RAMP_CUR=""
+    # ★ v2.9：已经停充了，网页端就不该再显示 FCCC 的「实发电流」
+    state_set FCCC_ACTIVE 0
+    state_set FCCC_LAST 0
     return 0
 }
 
@@ -541,7 +544,107 @@ while :; do
             # ---------------- 充电中：判温度墙 + 功率/电流目标 ----------------
             # 防御：若内核里还残留着直驱的 keep（例如上次守护被强杀），先释放
             [ "$(rd $KEEPSOC/force_active)" = "1" ] && { keep_off; log "发现上次残留的停充接管，已自动放开"; }
-            if [ "${TB:-0}" -ge "$T_UP" ]; then
+            # ================= ★ v2.9 修复：FCCC 必须【先算】再判温度墙 =================
+            #  旧版把这一层写在温度墙之后 ⇒ 温度一到档位软墙（低温 40℃ / 极致 42℃ /
+            #  自控 42℃）就直接「停充」，而 FCCC 的降档线默认是 43℃ —— 永远到不了，
+            #  再加上目标电流被 MAX_FCC 封顶（默认就等于本档上限），整层看起来完全没生效。
+            #  现在：FCCC 开着时由它做「降流」这道软墙（越线按 85/65/45% 往下让），
+            #  只有 HARD_T（硬上限）才真的停充；关掉 FCCC 则完全回到旧行为。
+            FC_EN=$(conf_get FCCC_ENABLE 0)
+            case "$FC_EN" in 1) ;; *) FC_EN=0 ;; esac
+            case "$MODE" in 2|3) ;; *) FC_EN=0 ;; esac
+            FC_PCT=100; FC_TGT=0; FC_WANT=0; FC_STG_OUT=0; FC_MD=3; FC_LAST=0
+            if [ "$FC_EN" = "1" ]; then
+                FC_TGT=$(conf_get FCCC_TARGET_MA 12000)
+                FC_UP=$(conf_get FCCC_TEMP_UP 430)
+                FC_DN=$(conf_get FCCC_TEMP_DOWN 400)
+                FC_DZ=$(conf_get FCCC_DEADZONE 200)
+                FC_CL=$(conf_get FCCC_MAX_CLAMP 0)
+                FC_MD=$(conf_get FCCC_MODE 3)
+                case "$FC_TGT" in ''|*[!0-9]*) FC_TGT=12000 ;; esac
+                case "$FC_UP"  in ''|*[!0-9]*) FC_UP=430 ;; esac
+                case "$FC_DN"  in ''|*[!0-9]*) FC_DN=400 ;; esac
+                case "$FC_DZ"  in ''|*[!0-9]*) FC_DZ=200 ;; esac
+                case "$FC_CL"  in ''|*[!0-9]*) FC_CL=0 ;; esac
+                case "$FC_MD"  in 1|2|3) ;; *) FC_MD=3 ;; esac
+                [ "$FC_TGT" -lt 500 ] && FC_TGT=500
+                [ "$FC_TGT" -gt 30000 ] && FC_TGT=30000
+                [ "$FC_UP" -lt 200 ] && FC_UP=200
+                [ "$FC_UP" -gt 1000 ] && FC_UP=1000
+                # 降档线不能高过硬上限，否则「降档」永远发生在硬停之后（等于没有）
+                # HARD_T=0 表示不设硬上限，这时不能拿它去压降档线
+                if [ "$HARD" -gt 0 ] && [ "$FC_UP" -ge "$HARD" ]; then FC_UP=$(( HARD - 10 )); fi
+                [ "$FC_UP" -lt 200 ] && FC_UP=200
+                # 安全优先：降档线不高于本档软墙 —— 接管软墙不等于把软墙抬高，
+                # 否则用户设 42℃ 停充、FCCC 填 43℃，会以满电流多冲 1℃
+                if [ "${T_UP:-0}" -gt 0 ] && [ "$FC_UP" -gt "$T_UP" ]; then FC_UP=$T_UP; fi
+                [ "$FC_DN" -ge "$FC_UP" ] && FC_DN=$(( FC_UP - 20 ))
+                [ "$FC_DN" -lt 150 ] && FC_DN=150
+                # 本层封顶 = min(FCCC_MAX_CLAMP, MAX_FCC)；MAX_FCC 永远是一把手
+                FC_MX=$(conf_get MAX_FCC 17600)
+                case "$FC_MX" in ''|*[!0-9]*|0) FC_MX=17600 ;; esac
+                FC_CAP=$FC_MX
+                if [ "$FC_CL" -gt 0 ] && [ "$FC_CL" -lt "$FC_CAP" ]; then FC_CAP=$FC_CL; fi
+                # 当前档位的功率上限同样要遵守：不能让 FCCC 把电流抬过用户设的瓦数
+                if [ "${PWR:-0}" -gt 0 ]; then
+                    _fc_vm=${VM:-0}; [ "$_fc_vm" -gt 0 ] || _fc_vm=4300
+                    _fc_pcap=$(( PWR * 1000000 / _fc_vm ))
+                    [ "$_fc_pcap" -lt 500 ] && _fc_pcap=500
+                    [ "$_fc_pcap" -lt "$FC_CAP" ] && FC_CAP=$_fc_pcap
+                fi
+                [ "$FC_TGT" -gt "$FC_CAP" ] && FC_TGT=$FC_CAP
+                # ---- 温度分档（TB 单位 0.1℃）----
+                if [ "$FC_MD" = "2" ]; then
+                    # 逐级降档：越降档线降一档，跌回恢复线升一档（带记忆）
+                    FC_ST=$(state_get FCCC_STAGE); case "$FC_ST" in ''|*[!0-9]*) FC_ST=0 ;; esac
+                    if [ "${TB:-0}" -ge "$FC_UP" ]; then
+                        [ "$FC_ST" -lt 3 ] && FC_ST=$(( FC_ST + 1 ))
+                        state_set FCCC_STAGE "$FC_ST"
+                    elif [ "${TB:-0}" -le "$FC_DN" ]; then
+                        [ "$FC_ST" -gt 0 ] && FC_ST=$(( FC_ST - 1 ))
+                        state_set FCCC_STAGE "$FC_ST"
+                    fi
+                    case "$FC_ST" in 0) FC_PCT=100 ;; 1) FC_PCT=70 ;; 2) FC_PCT=45 ;; *) FC_PCT=30 ;; esac
+                    FC_STG_OUT=$FC_ST
+                elif [ "$FC_MD" = "3" ]; then
+                    # 四段阶梯：越档线 85/65/45%，跌回恢复线才回 100%
+                    if   [ "${TB:-0}" -ge "$(( FC_UP + 40 ))" ]; then FC_PCT=45
+                    elif [ "${TB:-0}" -ge "$(( FC_UP + 20 ))" ]; then FC_PCT=65
+                    elif [ "${TB:-0}" -ge "$FC_UP" ];           then FC_PCT=85
+                    elif [ "${TB:-0}" -le "$FC_DN" ];           then FC_PCT=100
+                    else
+                        # 升/降两条线之间：保持上一拍档位，不来回跳
+                        FC_PV=$(state_get FCCC_LAST); case "$FC_PV" in ''|*[!0-9]*) FC_PV=0 ;; esac
+                        if [ "$FC_PV" -gt 0 ]; then
+                            FC_W=$(( FC_PV * 100 / FC_TGT ))
+                            if   [ "$FC_W" -ge 90 ]; then FC_PCT=100
+                            elif [ "$FC_W" -ge 75 ]; then FC_PCT=85
+                            elif [ "$FC_W" -ge 55 ]; then FC_PCT=65
+                            else FC_PCT=45; fi
+                        fi
+                    fi
+                fi
+                FC_WANT=$(( FC_TGT * FC_PCT / 100 ))
+                [ "$FC_WANT" -lt 500 ] && FC_WANT=500
+                [ "$FC_WANT" -gt "$FC_CAP" ] && FC_WANT=$FC_CAP
+                # ---- 死区：变化太小就沿用上一拍，不写节点 ----
+                FC_LAST=$(state_get FCCC_LAST); case "$FC_LAST" in ''|*[!0-9]*) FC_LAST=0 ;; esac
+                if [ "$FC_LAST" -gt 0 ]; then
+                    FC_D=$(( FC_WANT - FC_LAST )); [ "$FC_D" -lt 0 ] && FC_D=$(( -FC_D ))
+                    [ "$FC_D" -lt "$FC_DZ" ] && FC_WANT=$FC_LAST
+                fi
+                # 档位（给网页端显示）：模式 2 用逐级记忆的真实档位；
+                # 模式 1/3 没有记忆，按「实发 / 目标」折算，比只看模式更真实
+                FC_W=$(( FC_WANT * 100 / FC_TGT ))
+                if [ "$FC_MD" = "3" ]; then
+                    if   [ "$FC_W" -ge 95 ]; then FC_STG_OUT=0
+                    elif [ "$FC_W" -ge 75 ]; then FC_STG_OUT=1
+                    elif [ "$FC_W" -ge 55 ]; then FC_STG_OUT=2
+                    else FC_STG_OUT=3; fi
+                fi
+            fi
+            # ---- 温度软墙：FCCC 开着时交给它降流，只有硬上限（前面已判）才停充 ----
+            if [ "${TB:-0}" -ge "$T_UP" ] && [ "$FC_EN" != "1" ]; then
                 if enter_direct; then
                     EV="ENTER_DIRECT"
                     log "温度到 ${TB}，已暂停充电降温（电量 ${SOC}%）"
@@ -609,6 +712,38 @@ while :; do
                         SET=$RAMP_CUR
                     else
                         SET=""; EV="CHARGE_WAIT"
+                    fi
+                fi
+                # ================= ★ v2.9：FCCC 电流策略层 —— 只负责「本拍发多少」 =================
+                #  计算部分已经挪到温度墙之前（见上面的 FC_* 块）：
+                #   ① 目标电流先被 min(FCCC_MAX_CLAMP, MAX_FCC, 本档功率上限) 封顶；
+                #   ② 按 FCCC_MODE 因温度降档（1=不降 / 2=逐级 / 3=四段阶梯）；
+                #   ③ 温度跌回 FCCC_TEMP_DOWN 才允许回拾 ⇒ 升/降两条线之间天然是死区；
+                #   ④ 与上一拍实发差 < FCCC_DEADZONE 就不重写节点（写 debugfs 会让电流抖一下）。
+                #  这里只把 FC_WANT 落到 SET，并维护给网页端看的运行态。
+                if [ "$FC_EN" = "1" ]; then
+                    SET=$FC_WANT
+                    RAMP_CUR=""
+                    if [ "$FC_STG_OUT" -gt 0 ]; then EV="FCCC_DERATE"; else EV="FCCC_HOLD"; fi
+                    if [ "$FC_WANT" != "$FC_LAST" ]; then
+                        state_set FCCC_LAST "$FC_WANT"
+                        if [ "$FC_STG_OUT" -gt 0 ]; then
+                            log "FCCC 电流策略：温度 ${TB} 越线降档 ⇒ 实发 ${FC_WANT}mA（目标 ${FC_TGT}mA，档位 ${FC_W}%）"
+                        else
+                            log "FCCC 电流策略：实发 ${FC_WANT}mA（目标 ${FC_TGT}mA，温度 ${TB}）"
+                        fi
+                    fi
+                    # 模式 2 的档位由上面的逐级记忆维护；模式 3 按实发比例折算，供网页显示
+                    if [ "$FC_MD" = "3" ] && [ "$(state_get FCCC_STAGE)" != "$FC_STG_OUT" ]; then
+                        state_set FCCC_STAGE "$FC_STG_OUT"
+                    fi
+                    state_set FCCC_ACTIVE 1
+                else
+                    # 关闭时清一次「实发」读数，免得网页端一直显示上一个残留值
+                    if [ "$(state_get FCCC_ACTIVE)" = "1" ]; then
+                        state_set FCCC_ACTIVE 0
+                        state_set FCCC_LAST 0
+                        state_set FCCC_STAGE 0
                     fi
                 fi
                 if [ -n "$SET" ]; then

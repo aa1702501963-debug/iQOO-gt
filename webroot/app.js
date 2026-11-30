@@ -10,7 +10,7 @@
   var $ = function (id) { return document.getElementById(id); };
   var APP_NAME = 'Vivo iQOO充电管理';
   var APP_FULL = 'Vivo iQOO充电管理、温度伪装';
-  var APP_VER = 'v2.6';
+  var APP_VER = 'v2.9';
 
   /* ---------------- KSU / APatch 桥接探测 ---------------- */
   var KSU = null;
@@ -184,14 +184,46 @@
     return (v === null || v === undefined || v === '') ? (d || '—') : String(v);
   }
 
+  /* ★ v2.8（治闪/治卡第 1 刀）：只在「值真的变了」的时候才写 DOM。
+     旧版每 0.5 秒无条件 textContent = ...，哪怕数字没变也会让 WebView 走一遍
+     样式/布局计算；首页 + 打开的面板同时有几十个这样的节点，叠加磨砂玻璃之后
+     就是「界面一直在轻微抖动、滑动发涩」。这里做字段级 diff，值不变就完全不碰 DOM。 */
   function setText(id, v, d) {
     var el = $(id);
-    if (el) { el.textContent = txt(v, d); }
+    if (!el) { return; }
+    var s = txt(v, d);
+    if (el.textContent !== s) { el.textContent = s; }
   }
 
   function setHTML(id, v) {
     var el = $(id);
-    if (el) { el.innerHTML = v; }
+    if (!el) { return; }
+    var s = String(v);
+    if (el.innerHTML !== s) { el.innerHTML = s; }
+  }
+
+  /* ★ v2.8（治闪第 2 刀）：正在编辑的表单控件一律不覆盖。
+     光标停在输入框/滑块上时，用户手上的值优先级最高：
+     这时任何来自 0.5 秒快照的写回都会让输入框「跳一下」（输到一半被改成旧值），
+     在数字输入框上尤其明显（光标会跳到末尾/小数点丢失）。
+     判定方式是看 document.activeElement 是否落在该容器里。 */
+  function isEditingInside(el) {
+    if (!el) { return false; }
+    var a = document.activeElement;
+    if (!a || a === document.body) { return false; }
+    var tag = String(a.tagName || '').toLowerCase();
+    if (tag !== 'input' && tag !== 'textarea' && tag !== 'select') { return false; }
+    return (a === el) || (el.contains && el.contains(a));
+  }
+
+  /* 抖动去抖：连点滑块/±按钮时，只在停手后写一次，避免每点一下都 fork 一次后端 */
+  function debounce(fn, ms) {
+    var t = null;
+    return function () {
+      var args = arguments, self = this;
+      if (t) { clearTimeout(t); }
+      t = setTimeout(function () { t = null; fn.apply(self, args); }, ms);
+    };
   }
 
   function cls(el, name, on) {
@@ -254,12 +286,13 @@
     3: { name: '自己调', desc: '功率、停充温度都按你的来', ico: SVG.gear, tag: '自定义' },
     4: { name: '交给手机', desc: '完全不干预，原厂策略', ico: SVG.back, tag: '原厂' }
   };
+  /* ★ v2.7：温度伪装只保留电池一路。
+     删掉处理器/图形/内存/摄像头四路，原因：
+       · 它们对充电功率和温度保护没有直接作用
+       · 每多一路就多一批挂载，启动更慢、更容易出错
+     现在专注把电池这一路做稳。 */
   var TP_META = [
-    { k: 'batt', name: '电池温度', short: '电池', desc: '最影响充电速度的一路' },
-    { k: 'cpu', name: '处理器温度', short: '处理器', desc: '大核一热就锁频、掉帧' },
-    { k: 'gpu', name: '图形芯片温度', short: '图形', desc: '管画面，热了游戏掉帧' },
-    { k: 'ddr', name: '运行内存温度', short: '内存', desc: '管后台能开多少个应用' },
-    { k: 'cam', name: '摄像头温度', short: '摄像头', desc: '录像、直播容易过热' }
+    { k: 'batt', name: '电池温度', short: '电池', desc: '系统判断能不能快充就看这一路' }
   ];
   var TP_ZONE = {};
   for (var _z = 0; _z < TP_META.length; _z++) { TP_ZONE[TP_META[_z].k] = TP_META[_z]; }
@@ -320,15 +353,23 @@
     setText('vVbat', vb > 0 ? (vb / 1000).toFixed(2) : '—');
     var ratio = Math.max(0, Math.min(1, pw / 100));
     var ring = $('ringFg');
-    if (ring) { ring.style.strokeDashoffset = String(326.7 * (1 - ratio)); }
+    if (ring) {
+      /* 进度环也是每 0.5 秒一次：值没变就别写 style，否则会反复触发重绘 */
+      var roff = String(326.7 * (1 - ratio));
+      if (ring.style.strokeDashoffset !== roff) { ring.style.strokeDashoffset = roff; }
+    }
 
     var st = String(o.status || '');
     var tag = $('statusTag');
     if (tag) {
-      if (st === 'Charging') { tag.className = 'pill pill-ok'; tag.textContent = '正在充电'; }
-      else if (st === 'Full') { tag.className = 'pill'; tag.textContent = '已充满'; }
-      else if (st === 'Discharging') { tag.className = 'pill pill-warn'; tag.textContent = '正在放电'; }
-      else { tag.className = 'pill pill-wait'; tag.textContent = st || '待机'; }
+      var tcls, ttxt;
+      if (st === 'Charging') { tcls = 'pill pill-ok'; ttxt = '正在充电'; }
+      else if (st === 'Full') { tcls = 'pill'; ttxt = '已充满'; }
+      else if (st === 'Discharging') { tcls = 'pill pill-warn'; ttxt = '正在放电'; }
+      else { tcls = 'pill pill-wait'; ttxt = st || '待机'; }
+      /* 状态牌子每秒被赋两次值：先算好再比，一样就不动，省掉无意义的重排 */
+      if (tag.textContent !== ttxt) { tag.textContent = ttxt; }
+      if (tag.className !== tcls) { tag.className = tcls; }
     }
 
     var up = num(o.upper, 0);
@@ -339,7 +380,7 @@
 
     var effT = num(o.effTUp, 0);
     var effP = num(o.effPwrCap, 0);
-    setHTML('effLine', '正在生效：<b>' + (effT > 0 ? (effT / 10).toFixed(0) + '℃' : '不限') +
+    setHTML('effLine', '正在生效：<b>' + (effT > 0 ? (effT / 10).toFixed(1) + '℃' : '不限') +
       '</b> 停充 · <b>' + (effP > 0 ? effP + 'W' : '不限') + '</b> 功率上限');
 
     var m = num(o.mode, 4);
@@ -357,8 +398,13 @@
     if (num(o.daemon, 1) !== 1) { warns.push('保护进程没在运行，温度保护不会生效；去「高级工具」启动。'); }
     var wb = $('warnBox');
     if (wb) {
-      if (warns.length) { wb.innerHTML = warns.join('<br>'); wb.hidden = false; }
-      else { wb.hidden = true; }
+      if (warns.length) {
+        var wh = warns.join('<br>');
+        if (wb.innerHTML !== wh) { wb.innerHTML = wh; }
+        if (wb.hidden) { wb.hidden = false; }
+      } else if (!wb.hidden) {
+        wb.hidden = true;
+      }
     }
   }
 
@@ -407,6 +453,11 @@
   var FULL_EVERY = 6;        /* 每 N 次轮询走一次完整 status（6 × 0.5s = 3s） */
   var pollTick = 0;
   var snapFail = 0;          /* 连续快照失败次数，超阈值就退回全量 */
+  /* ★ v2.8：刚写完后端（保存参数 / 切档位 / 改机型）时置 1，
+     让紧接着的那一拍强制走完整 status —— 否则会拿到 daemon 上一拍写的旧快照，
+     界面把用户刚改的值「闪回」旧值（最长 3 秒），看着像没生效。 */
+  var skipSnapOnce = 0;
+  function guardFull() { skipSnapOnce = 2; }
 
   function mergeSnap(base, snap) {
     if (!base) { return snap; }
@@ -423,6 +474,7 @@
     link(2);
 
     pollTick++;
+    if (skipSnapOnce > 0) { skipSnapOnce--; forceFull = true; }
     var needFull = forceFull || !last || (pollTick % FULL_EVERY === 0) || snapFail >= 3;
     var act = needFull ? 'status' : 'snap';
 
@@ -836,6 +888,10 @@
   function refreshOpen() {
     var top = topSheet();
     if (!top) { return; }
+    /* ★ v2.8（治闪第 3 刀）：面板里正在打字 / 拖滑块时，这一拍完全跳过实时刷新。
+       0.5 秒一次的读数写回会把用户刚输入的数字抹掉、或让光标跳到末尾，
+       手上看着就是「编辑参数时界面一直在闪」。停手（失焦）后自动恢复刷新。 */
+    if (isEditingInside(top.el)) { return; }
     /* v2.3：面板里只更新「会变的那几个数」，不要整块重绘。
        旧实现每次 refresh（0.5 秒）都会把 tp 面板所有 data-* 节点重写一遍，
        等于每 0.5 秒强制一次全量样式重算，叠加磨砂后就是卡顿的来源。 */
@@ -846,6 +902,7 @@
     }
     else if (top.name === 'chart') { drawPwChart(); updateChartMeta(); }
     else if (top.name === 'tools') { updateToolsSheet(top.el); }
+    else if (top.name === 'fccc') { updateFcccSheet(top.el); }
   }
 
   /* ---------------- 充电模式 ---------------- */
@@ -870,7 +927,10 @@
       var on = num(card.dataset.m, 0) === cur;
       cls(card, 'active', on);
       var tag = card.querySelector('.mode-tag');
-      if (tag) { tag.textContent = on ? '当前' : (MODE_META[num(card.dataset.m, 4)] || {}).tag; }
+      if (tag) {
+        var tv = on ? '当前' : (MODE_META[num(card.dataset.m, 4)] || {}).tag;
+        if (tag.textContent !== tv) { tag.textContent = tv; }
+      }
     });
   }
 
@@ -895,6 +955,9 @@
 
   function setMode(m) {
     toast('正在切到「' + (MODE_META[m] || MODE_META[4]).name + '」…');
+    /* ★ v2.8：切完档位后的几拍强制走完整 status，
+       否则 daemon 最长 3 秒后才读到新档位，中间的快照会把界面刷回旧档位（“闪回”）。 */
+    guardFull();
     /* 后端 mode / setall 返回的是 {ok,msg,data:{...status...}}，
        旧代码把整个外层当成 status 去读 mode/effTUp，于是切换后
        「当前」标记、生效温度、功率上限全都读不到，要等下一轮轮询才补上，
@@ -920,19 +983,23 @@
     var o = last || {};
     var cur = num(o.mode, 4) === m;
     var effT = num(o.effTUp, 0), effP = num(o.effPwrCap, 0);
+    /* FCCC 的降档线会被本档停充温度收紧，提示里用真正生效的那条 */
+    var fcccUp = num(o.fcccTempUp, 0) > 0 ? num(o.fcccTempUp, 0) : 430;
+    if (effT > 0 && fcccUp > effT) { fcccUp = effT; }
     var body = '<div class="sec">' +
       '<div class="modecard active" style="cursor:default"><span class="mode-ico">' + meta.ico + '</span>' +
       '<span class="mode-txt"><b>' + meta.name + '</b><small>' + meta.desc + '</small></span>' +
       '<span class="mode-tag">' + (cur ? '当前' : '未启用') + '</span></div>' +
       '<div class="detail-grid">' +
-      '<div class="detail-item"><span class="k">停充温度</span><span class="v" data-md="tup">' + (effT > 0 ? (effT / 10).toFixed(0) + '<small>℃</small>' : '不限') + '</span></div>' +
-      '<div class="detail-item"><span class="k">恢复温度</span><span class="v" data-md="tdown">' + (num(o.effTDown, 0) > 0 ? (num(o.effTDown, 0) / 10).toFixed(0) + '<small>℃</small>' : '—') + '</span></div>' +
+      '<div class="detail-item"><span class="k">停充温度</span><span class="v" data-md="tup">' + (effT > 0 ? (effT / 10).toFixed(1) + '<small>℃</small>' : '不限') + '</span></div>' +
+      '<div class="detail-item"><span class="k">恢复温度</span><span class="v" data-md="tdown">' + (num(o.effTDown, 0) > 0 ? (num(o.effTDown, 0) / 10).toFixed(1) + '<small>℃</small>' : '—') + '</span></div>' +
       '<div class="detail-item"><span class="k">功率上限</span><span class="v" data-md="pwr">' + (effP > 0 ? effP + '<small>W</small>' : '不限') + '</span></div>' +
       '<div class="detail-item"><span class="k">电流上限</span><span class="v">' + (num(o.maxFcc, 0) > 0 ? num(o.maxFcc, 0) + '<small>mA</small>' : '—') + '</span></div>' +
       '<div class="detail-item"><span class="k">保护进程</span><span class="v">' + (num(o.daemon, 0) === 1 ? '运行中' : '已停止') + '</span></div>' +
       '</div>' +
       (m === 1 ? '<div class="note warn" style="margin-top:10px">低温慢充把功率压在 15W 以内，温度低、充得稳。功率很小时个别充电器会判成电流太小而停充，模块会自动放开限流 30 秒重新握手，再按设定功率接管。</div>' : '') +
       (m === 2 ? '<div class="note warn" style="margin-top:10px">极速快充不锁功率，靠温度线保护；电池会很热，不建议边充边玩大型游戏。</div>' : '') +
+      ((m === 2 || m === 3) && num(o.fcccOn, 0) === 1 ? '<div class="note ok" style="margin-top:10px">FCCC 已开启：到 '+ (fcccUp / 10).toFixed(1) +'℃ 先按档位降电流，只有硬停 '+ ((num(o.hardT, 470) > 0 ? num(o.hardT, 470) : 470) / 10).toFixed(0) +'℃ 才真正停充。</div>' : '') +
       (m === 4 ? '<div class="note ok" style="margin-top:10px">交给手机：模块只做温度保护，不主动改充电电流、不写任何充电节点。</div>' : '') +
       '</div>';
     var foot = '';
@@ -952,9 +1019,12 @@
     var o = last;
     var effT = num(o.effTUp, 0), effP = num(o.effPwrCap, 0);
     var a = el.querySelector('[data-md="tup"]');
-    if (a) { a.innerHTML = effT > 0 ? (effT / 10).toFixed(0) + '<small>℃</small>' : '不限'; }
+    if (a) {
+      var ah = effT > 0 ? (effT / 10).toFixed(1) + '<small>℃</small>' : '不限';
+      if (a.innerHTML !== ah) { a.innerHTML = ah; }
+    }
     var b = el.querySelector('[data-md="tdown"]');
-    if (b) { b.innerHTML = num(o.effTDown, 0) > 0 ? (num(o.effTDown, 0) / 10).toFixed(0) + '<small>℃</small>' : '—'; }
+    if (b) { b.innerHTML = num(o.effTDown, 0) > 0 ? (num(o.effTDown, 0) / 10).toFixed(1) + '<small>℃</small>' : '—'; }
     var c = el.querySelector('[data-md="pwr"]');
     if (c) { c.innerHTML = effP > 0 ? effP + '<small>W</small>' : '不限'; }
   }
@@ -965,6 +1035,386 @@
       '<div class="finput"><input id="' + id + '" type="number" inputmode="numeric" value="' + escapeHtml(val) + '"><span>' + unit + '</span></div></div>';
   }
 
+  /* ---------------- 充电功率（v2.7 新增） ----------------
+     设计说明：
+       这个面板做两件事——
+       1) 按机型给出「建议电流」，机型来自 modelgear.sh 的匹配表
+       2) 实际写入电流上限，走 pwrprobe.sh（自动探测可写节点）
+
+     为什么不直接写固定节点：
+       不同机型能写的节点完全不一样（battery/charge_control_limit、
+       cms_class/fchg_fcc_ma、usb/input_current_limit……）。
+       pwrprobe.sh 会逐个真写一次、回读确认，哪个能改就用哪个。
+       这样换机型不用改代码。 */
+  function openPwrPanel() {
+    var body = '<div class="sec"><div class="sec-title">当前机型</div>' +
+      '<div class="detail-grid" id="mgMeta">' +
+      '<div class="detail-item"><span class="k">识别到的机型</span><span class="v" data-mg="name">读取中…</span></div>' +
+      '<div class="detail-item"><span class="k">机型代码</span><span class="v" data-mg="code">—</span></div>' +
+      '<div class="detail-item"><span class="k">建议功率</span><span class="v" data-mg="pw">—</span></div>' +
+      '<div class="detail-item"><span class="k">建议电流</span><span class="v" data-mg="ma">—</span></div>' +
+      '<div class="detail-item"><span class="k">代码类型</span><span class="v" data-mg="type">—</span></div>' +
+      '</div>' +
+      '<div class="mg-sel-row"><select id="mgSel" class="mg-sel"><option value="auto">自动识别（推荐）</option></select><span class="mg-badge" id="mgBadge">—</span></div>' +
+      '<div class="note" id="mgWarn">机型是从系统属性自动识别的。识别错了可以在这里手动指定：手动指定优先于自动识别，选「自动识别」即可恢复。标「未验证」的代码是社区自造的型号标识，不保证能对上你的机器。</div></div>' +
+
+      '<div class="sec" style="margin-top:12px"><div class="sec-title">充电电流上限</div>' +
+      '<div class="slider-row"><input type="range" id="pwrRange" min="500" max="20000" step="100" value="5000">' +
+      '<span class="rangeval"><b id="pwrVal">5000</b><small>mA</small></span></div>' +
+      '<div class="note">这个值直接写进手机的充电电流限制节点。' +
+      '<b>调大 = 充得更快、更热</b>；<b>调小 = 更慢、更凉</b>。' +
+      '具体能不能生效，取决于机型和充电器，可以边充边看首页的充电功率。</div>' +
+      '<div id="pwrNodeBox" class="note" style="margin-top:8px">正在探测可写节点…</div></div>' +
+
+      '<div class="note warn" style="margin-top:10px">提醒：功率 = 电压 × 电流。' +
+      '如果充电器只给到 9V，电流拉到 5A 也只有 45W；' +
+      '想更高需要充电器本身支持更高电压档。</div>';
+
+    var foot = '<button id="btnMg" class="btn btn-ghost">用机型建议值</button>' +
+      '<button id="btnPwrReset" class="btn btn-ghost">还原</button>' +
+      '<button id="btnPwrClose" class="btn btn-primary">完成</button>';
+
+    openSheet('pwr', '充电功率', '按机型选档位 · 直接控制充电电流', body, foot, function (el) {
+      var rng = el.querySelector('#pwrRange');
+      var val = el.querySelector('#pwrVal');
+      var mgBox = el.querySelector('[data-mg="ma"]');
+
+      /* 读取机型建议值 */
+      call({ act: 'modelgear' }).then(function (o) {
+        if (!o || o.ok !== 1) { return; }
+        var nameEl = el.querySelector('[data-mg="name"]');
+        var codeEl = el.querySelector('[data-mg="code"]');
+        var pwEl = el.querySelector('[data-mg="pw"]');
+        if (nameEl) { nameEl.textContent = o.name || '未适配机型'; }
+        if (codeEl) { codeEl.textContent = o.code || 'GEN'; }
+        if (pwEl) { pwEl.innerHTML = (o.pw || 0) + '<small>W</small>'; }
+        if (mgBox) { mgBox.innerHTML = (o.ma || 0) + '<small>mA</small>'; }
+        el.dataset.sugMa = String(o.ma || 0);
+      }).catch(function () {
+        var nameEl = el.querySelector('[data-mg="name"]');
+        if (nameEl) { nameEl.textContent = '读取失败'; }
+      });
+      /* ★ v2.8：机型选择器 —— 自动识别不准时可手动指定（手动优先于自动）。
+         列表一次拿全（35 行），识别错了不用自己去翻代码。 */
+      var mgSel = el.querySelector('#mgSel');
+      var mgBadge = el.querySelector('#mgBadge');
+      var mgWarn = el.querySelector('#mgWarn');
+      function mgPaint(rec, manual) {
+        rec = rec || {};
+        var ty = rec.type || '未知';
+        var bad = (ty === '自造标识');
+        var nameEl = el.querySelector('[data-mg="name"]');
+        var codeEl = el.querySelector('[data-mg="code"]');
+        var pwEl = el.querySelector('[data-mg="pw"]');
+        var maEl = el.querySelector('[data-mg="ma"]');
+        var tyEl = el.querySelector('[data-mg="type"]');
+        if (nameEl) { nameEl.textContent = rec.name || '未适配机型'; }
+        if (codeEl) { codeEl.textContent = rec.code || 'GEN'; }
+        if (pwEl) { pwEl.innerHTML = num(rec.pw, 0) + '<small>W</small>'; }
+        if (maEl) { maEl.innerHTML = num(rec.ma, 0) + '<small>mA</small>'; }
+        if (tyEl) { tyEl.textContent = ty + (manual ? ' · 手动指定' : ''); }
+        if (mgBadge) {
+          mgBadge.textContent = manual ? '手动指定' : (bad ? '未验证' : (ty === '通用' ? '通用档' : '已适配'));
+          mgBadge.className = 'mg-badge' + ((bad && !manual) ? ' warn' : '');
+        }
+        if (mgWarn) {
+          mgWarn.className = 'note' + (bad ? ' warn' : '');
+          if (bad) {
+            mgWarn.textContent = '⚠ 代码 ' + (rec.code || '') + ' 是「自造标识」——社区自己造的型号标识，不是 vivo 官方型号，档位数值只能当参考，不保证和你的机器对得上。建议选完用下面的滑块自己试一下再定。';
+          } else if (manual) {
+            mgWarn.textContent = '当前是手动指定的机型，优先于自动识别。想回到自动识别，把上面选回「自动识别」就行。';
+          } else {
+            mgWarn.textContent = '机型是从系统属性自动识别的。识别错了可以在这里手动指定（手动指定优先于自动识别）。标「未验证」的代码是社区自造的型号标识，不保证能对上你的机器。';
+          }
+        }
+        el.dataset.sugMa = String(num(rec.ma, 0));
+      }
+      if (mgSel) {
+        (function mgLoad() {
+          call({ act: 'modelgearlist' }).then(function (o) {
+            if (!o || o.ok !== 1 || !o.models) { mgSel.innerHTML = '<option value="auto">机型表读取失败</option>'; return; }
+            var h = '<option value="auto">自动识别（推荐）</option>';
+            for (var i = 0; i < o.models.length; i++) {
+              var m = o.models[i];
+              h += '<option value="' + m.code + '">' + m.code + ' · ' + m.name + ' · ' + m.ma + 'mA' + (m.type === '自造标识' ? ' · 未验证' : '') + '</option>';
+            }
+            mgSel.innerHTML = h;
+            mgSel.value = (o.manual && o.manual !== '') ? o.manual : 'auto';
+            mgPaint(o.auto, o.source === 'manual');
+          })['catch'](function () { mgSel.innerHTML = '<option value="auto">机型表读取失败</option>'; });
+        })();
+        mgSel.onchange = function () {
+          var v = mgSel.value || 'auto';
+          call({ act: 'modelgearset', v: v }).then(function (o) {
+            if (!o || o.ok !== 1) { throw new Error((o && o.msg) || '设置失败'); }
+            var man = num(o.manual, 0) === 1;
+            mgPaint(o, man);
+            mgSel.value = man ? o.code : 'auto';
+            if (mgSel.blur) { mgSel.blur(); }
+            guardFull();
+            toast(o.msg || '已设置');
+          })['catch'](function (e) { toast('设置失败：' + (e.message || e), true); });
+        };
+      }
+
+      /* 探测可写节点 */
+      var nodeBox = el.querySelector('#pwrNodeBox');
+      call({ act: 'pwrscan' }).then(function (o) {
+        if (!o || o.ok !== 1) { return; }
+        if (o.node) {
+          nodeBox.textContent = '使用的节点：' + o.node + '（单位 ' + (o.unit || '?') + '，当前 ' + (o.cur || 0) + 'mA）';
+          nodeBox.className = 'note';
+          if (rng && o.cur > 0 && document.activeElement !== rng) {
+            rng.value = o.cur;
+            if (val) { val.textContent = o.cur; }
+          }
+        } else {
+          nodeBox.textContent = '没有找到可写的电流节点。这台手机的充电电流可能由驱动独占，改不了。' +
+            '温度伪装和充电模式仍然可以正常用。';
+          nodeBox.className = 'note warn';
+        }
+      }).catch(function () {
+        nodeBox.textContent = '节点探测失败（可能没有 root 权限）';
+        nodeBox.className = 'note warn';
+      });
+
+      if (rng) {
+      /* ★ v2.8（治卡第 2 刀）：滑块写入做 500ms 防抖。
+         旧版每松开一次就发一次请求，而后端每次都要 fork pwrprobe.sh 真写并回读，
+         连着拖几下就把请求排成队，表现就是拖动时一卡一卡、数字还在跳。
+         现在只在停手 500ms 后写一次。 */
+      var pushPwr = debounce(function (v) {
+        call({ act: 'pwrlimit', v: v }).then(function (o) {
+          if (!o || o.ok !== 1) { throw new Error((o && o.msg) || '设置失败'); }
+          guardFull();
+          toast(v + 'mA · ' + (o.msg || '已设置'));
+        })['catch'](function (e) { toast('设置失败：' + (e.message || e), true); });
+      }, 500);
+        rng.addEventListener('input', function () { if (val) { val.textContent = rng.value; } });
+        rng.addEventListener('change', function () {
+          var v = num(rng.value, 0);
+          pushPwr(v);
+        });
+      }
+
+      var mg = el.querySelector('#btnMg');
+      if (mg) {
+        mg.onclick = function () {
+          var sug = num(el.dataset.sugMa, 0);
+          if (!sug) { toast('还没有读到机型建议值', true); return; }
+          if (rng) { rng.value = sug; }
+          if (val) { val.textContent = sug; }
+          call({ act: 'pwrlimit', v: sug }).then(function (o) {
+            if (!o || o.ok !== 1) { throw new Error((o && o.msg) || '设置失败'); }
+            toast('已用机型建议值 ' + sug + 'mA');
+          }).catch(function (e) { toast('设置失败：' + (e.message || e), true); });
+        };
+      }
+
+      var rs = el.querySelector('#btnPwrReset');
+      if (rs) {
+        rs.onclick = function () {
+          call({ act: 'pwrrelease' }).then(function (o) {
+            if (o && o.ok === 1) { toast(o.msg || '已还原'); }
+            else { toast((o && o.msg) || '还原失败', true); }
+          }).catch(function (e) { toast('还原失败：' + (e.message || e), true); });
+        };
+      }
+
+      var cl = el.querySelector('#btnPwrClose');
+      if (cl) { cl.onclick = closeAll; }
+    });
+  }
+
+  /* ---------------- FCCC 电流策略面板（v2.8 新增，纯 shell 策略层） ----------------
+     背景：v2.7 只有「MAX_FCC 一个上限 + 慢抬慢降」，温度一到就整条掉进直驱，
+           属于「要么满要么零」。FCCC 层把「电池侧充电电流」当成一等公民：
+             目标电流 + 温度分档（越线降档 / 跌回恢复）+ 死区防抖 + 封顶。
+           算法全部在守护的 3 秒控制拍里用 shell 算完，不跑任何 arm64 二进制，
+           所以这里只做三件事：开关、填目标与温度线、选策略模式；
+           「实际发出去多少」由守护每拍现算，面板上实时显示。
+     说明：面板里只有“实发电流”这一小块会随 0.5 秒快照更新，输入框从不被回写，
+           所以编辑参数时不会闪。
+  ------------------------------------------------------------------------- */
+  var FCCC_MODES = [
+    ['1', '恒流优先', '不因温度降档：只要不超封顶就一直按目标电流走，手机不烫时最省心。'],
+    ['2', '温度优先', '越线就往下让一档（100%→70%→45%→30%），跌回恢复线再一档一档加回来，降温最快。'],
+    ['3', '均衡阶梯', '越线按 85%/65%/45% 三段让，跌回恢复线才回满，电流和温度兼顾（默认推荐）。']
+  ];
+  function fcccModeName(m) {
+    m = String(m);
+    for (var i = 0; i < FCCC_MODES.length; i++) { if (FCCC_MODES[i][0] === m) { return FCCC_MODES[i][1]; } }
+    return '均衡阶梯';
+  }
+  function fcccModeNote(m) {
+    m = String(m);
+    for (var i = 0; i < FCCC_MODES.length; i++) { if (FCCC_MODES[i][0] === m) { return FCCC_MODES[i][2]; } }
+    return '';
+  }
+  function openFcccPanel() {
+    var o = last || {};
+    var on = num(o.fcccOn, 0) === 1;
+    var mode = String(num(o.fcccMode, 3));
+    var chips = '';
+    for (var i = 0; i < FCCC_MODES.length; i++) {
+      chips += '<button type="button" class="segbtn' + (FCCC_MODES[i][0] === mode ? ' on' : '') + '" data-fm="' + FCCC_MODES[i][0] + '">' + FCCC_MODES[i][1] + '</button>';
+    }
+    var body = '<div class="sec"><div class="sec-title">策略开关</div>' +
+      '<div class="swline"><span class="swtxt"><b>按温度自动调充电电流</b><small>关掉就完全回到旧行为（只有最大电流上限）</small></span>' +
+      '<label class="switch"><input type="checkbox" id="fcccOn"' + (on ? ' checked' : '') + '><i></i></label></div>' +
+      '<div class="note" id="fcccLive">' + (on ? '正在读取实发电流…' : '现在没有开。开着的时候这里会显示守护每一拍算出来的实发电流。') + '</div></div>' +
+      '<div class="sec" style="margin-top:12px"><div class="sec-title">目标与温度线</div><div class="form">' +
+      frow('fTgt', '目标电流', '想要的电池侧充电电流', 'mA', num(o.fcccTarget, 12000)) +
+      frow('fUp', '降档温度', '到这条线开始往下让电流', '℃', tempC(o.fcccTempUp) === '—' ? '43.0' : tempC(o.fcccTempUp)) +
+      frow('fDown', '恢复温度', '跌回这条线以下才加回来（要低于降档温度）', '℃', tempC(o.fcccTempDown) === '—' ? '40.0' : tempC(o.fcccTempDown)) +
+      frow('fDz', '死区', '变化小于它就保持不动，防止来回抖', 'mA', num(o.fcccDeadzone, 200)) +
+      frow('fClamp', '本层封顶', '0 = 用最大充电电流；只会更小，不会更大', 'mA', num(o.fcccClamp, 0)) +
+      '</div></div>' +
+      '<div class="sec" style="margin-top:12px"><div class="sec-title">策略模式</div>' +
+      '<div class="seg3" id="fcccMode">' + chips + '</div>' +
+      '<div class="note" id="fcccModeNote">' + fcccModeNote(mode) + '</div></div>' +
+      '<div class="note warn" style="margin-top:10px">只在「极致」「自己调」两个档位生效；低温档（刻意压功率）和原厂档不参与，免得互相打架。<br>' +
+      '开启后，本档原来的“到线停充”会改由这里的「降档温度」接管——先降电流，只有硬停温度才会真的停充。<br>' +
+      '如果这里填的降档温度高于本档停充温度，会按停充温度先降档（不会为了降档把停充温度抬高）。<br>' +
+      '目标电流如果超过「最大充电电流」或当前档位的功率上限，会被压到那个较小的值（封顶只会更小，不会更大）。</div>';
+    var foot = '<button id="fcccSave" class="btn btn-primary">保存并生效</button>' +
+      '<button id="fcccOff" class="btn btn-ghost">关闭策略</button>' +
+      '<button id="fcccDoneP" class="btn btn-ghost">完成</button>';
+    openSheet('fccc', '电流策略（FCCC）', '目标电流 + 温度分档 · 纯脚本实现', body, foot, function (el) {
+      var sel = mode;
+      el.querySelectorAll('[data-fm]').forEach(function (b) {
+        b.onclick = function () {
+          sel = b.getAttribute('data-fm');
+          el.querySelectorAll('[data-fm]').forEach(function (x) { cls(x, 'on', x === b); });
+          var nt = el.querySelector('#fcccModeNote');
+          if (nt) { nt.textContent = fcccModeNote(sel); }
+        };
+      });
+      var sw = el.querySelector('#fcccOn');
+      if (sw) {
+        sw.onchange = function () {
+          var v = sw.checked ? 1 : 0;
+          sw.disabled = true;
+          call({ act: 'set', k: 'FCCC_ENABLE', v: v }).then(function (r) {
+            sw.disabled = false;
+            if (!r || r.ok !== 1) { throw new Error((r && r.msg) || '设置失败'); }
+            guardFull();
+            toast(v ? '电流策略已开启' : '电流策略已关闭');
+            if (sw.blur) { sw.blur(); }
+            if (v) { return fcccEnsureMode(); }
+            return refresh(true, true);
+          })['catch'](function (e) { sw.disabled = false; toast('设置失败：' + (e.message || e), true); });
+        };
+      }
+      var sv = el.querySelector('#fcccSave');
+      if (sv) { sv.onclick = function () { saveFccc(el, sv, sel); }; }
+      var of = el.querySelector('#fcccOff');
+      if (of) {
+        of.onclick = function () {
+          of.disabled = true;
+          call({ act: 'set', k: 'FCCC_ENABLE', v: 0 }).then(function (r) {
+            of.disabled = false;
+            if (!r || r.ok !== 1) { throw new Error((r && r.msg) || '设置失败'); }
+            if (sw) { sw.checked = false; }
+            guardFull();
+            toast('已关闭电流策略，完全交给原来的逻辑');
+          })['catch'](function (e) { of.disabled = false; toast('关闭失败：' + (e.message || e), true); });
+        };
+      }
+      var dn = el.querySelector('#fcccDoneP');
+      if (dn) { dn.onclick = closeAll; }
+      updateFcccSheet(el);
+    });
+  }
+  /* 面板里唯一会随快照变化的一小块（纯文本，不碰输入框 ⇒ 不会闪） */
+  function updateFcccSheet(el) {
+    if (!el || !last) { return; }
+    var o = last;
+    var on = num(o.fcccOn, 0) === 1;
+    var box = el.querySelector('#fcccLive');
+    if (!box) { return; }
+    if (!on) {
+      var s0 = '现在没有开。开着的时候这里会显示守护每一拍算出来的实发电流。';
+      if (box.textContent !== s0) { box.textContent = s0; }
+      return;
+    }
+    var eff = num(o.fcccEff, 0);
+    var tgt = num(o.fcccTarget, 0);
+    var stg = num(o.fcccStage, 0);
+    var t = tempC(o.temp);
+    /* ★ v2.9：目标电流会被 MAX_FCC / 本层封顶 / 本档功率上限压小，这里按同一口径
+       显示「实际目标」，否则面板写着 12000、实发永远 8000，看着像策略没生效 */
+    var cap = num(o.maxFcc, 0) > 0 ? num(o.maxFcc, 0) : 17600;
+    var cl = num(o.fcccClamp, 0);
+    if (cl > 0 && cl < cap) { cap = cl; }
+    var pcap = num(o.effPwrCap, 0);
+    if (pcap > 0) {
+      var vb = num(o.vbat, 0) > 0 ? num(o.vbat, 0) : 4300;
+      var pma = Math.round(pcap * 1000000 / vb);
+      if (pma > 0 && pma < cap) { cap = pma; }
+    }
+    if (tgt > cap) { tgt = cap; }
+    /* 降档线会被本档停充温度收紧（安全优先），这里显示真实生效的那条线 */
+    var up = num(o.fcccTempUp, 0);
+    var et = num(o.effTUp, 0);
+    if (et > 0 && (up <= 0 || up > et)) { up = et; }
+    var s = '实发 ' + (eff > 0 ? eff + ' mA' : '—（等下一拍）') + ' · 目标 ' + tgt + 'mA · 电池温度 ' + t + '℃' +
+      ' · 模式 ' + fcccModeName(o.fcccMode) + (up > 0 ? ' · 降档线 ' + (up / 10).toFixed(1) + '℃' : '') +
+      (stg > 0 ? ' · 已降档 ' + stg + ' 级' : ' · 未降档');
+    if (box.textContent !== s) { box.textContent = s; }
+  }
+  /* 读输入框 → 整数（可乘 10，用于 0.1℃ 档位）；空值返回 null */
+  function val10(el, sel, mul) {
+    var inp = el.querySelector(sel);
+    if (!inp) { return null; }
+    var raw = String(inp.value).trim();
+    if (raw === '') { return null; }
+    var v = Number(raw);
+    if (!isFinite(v)) { return NaN; }
+    return Math.round(v * mul);
+  }
+  function saveFccc(el, btn, mode) {
+    var t = val10(el, '#fTgt', 1), up = val10(el, '#fUp', 10), dn = val10(el, '#fDown', 10),
+      dz = val10(el, '#fDz', 1), cl = val10(el, '#fClamp', 1);
+    var all = [t, up, dn, dz, cl];
+    for (var i = 0; i < all.length; i++) {
+      if (all[i] !== null && !isFinite(all[i])) { toast('温度/电流请填数字', true); return; }
+    }
+    if (t !== null && (t < 500 || t > 30000)) { toast('目标电流请填 500–30000mA', true); return; }
+    if (up !== null && (up < 200 || up > 1000)) { toast('降档温度请填 20–100℃', true); return; }
+    if (dn !== null && (dn < 200 || dn > 1000)) { toast('恢复温度请填 20–100℃', true); return; }
+    if (up !== null && dn !== null && dn >= up) { toast('恢复温度要低于降档温度', true); return; }
+    if (dz !== null && (dz < 0 || dz > 3000)) { toast('死区请填 0–3000mA', true); return; }
+    if (cl !== null && (cl < 0 || cl > 30000)) { toast('封顶请填 0–30000mA', true); return; }
+    var p = { act: 'setall', FCCC_MODE: mode, FCCC_ENABLE: 1 };
+    if (t !== null) { p.FCCC_TARGET_MA = t; }
+    if (up !== null) { p.FCCC_TEMP_UP = up; }
+    if (dn !== null) { p.FCCC_TEMP_DOWN = dn; }
+    if (dz !== null) { p.FCCC_DEADZONE = dz; }
+    if (cl !== null) { p.FCCC_MAX_CLAMP = cl; }
+    btn.disabled = true;
+    call(p).then(function (r) {
+      btn.disabled = false;
+      if (!r || r.ok !== 1) { throw new Error((r && r.msg) || '保存失败'); }
+      toast('电流策略已保存并生效');
+      guardFull();
+      return fcccEnsureMode();
+    }).then(function () {
+      return refresh(true, true);
+    })['catch'](function (e) {
+      btn.disabled = false;
+      toast('保存失败：' + (e.message || e), true);
+    });
+  }
+  /* 原厂档（4）/低温档（1）下守护不会执行 FCCC —— 自动切到「自己调」档。
+     ★ v2.9 修复：旧版只处理了原厂档，在低温慢充档打开策略会「显示已开启但完全没反应」 */
+  function fcccEnsureMode() {
+    var m = num((last || {}).mode, 4);
+    if (m === 2 || m === 3) { return Promise.resolve(); }
+    return call({ act: 'mode', v: '3' }).then(function (r) {
+      if (r && r.ok === 1) { toast('已顺手切到「自己调」档，策略才会执行'); }
+    })['catch'](function () {});
+  }
   function openParams() {
     var o = last || {};
     var body = '<div class="sec"><div class="sec-title">保护线</div><div class="form">' +
@@ -1014,6 +1464,7 @@
       btn.disabled = false;
       if (!o || o.ok !== 1) { throw new Error((o && o.msg) || '保存失败'); }
       toast('参数已保存');
+      guardFull();
       return refresh(true, true);
     }).catch(function (e) {
       btn.disabled = false;
@@ -1272,7 +1723,8 @@
 
     /* 采样点固定占 120 格（60 秒），从右往左长：点太少了也不拉伸，
        否则充了几秒的样子看起来像「曲线已经满了」 */
-    function xAt(i) { return padL + iw * i / Math.max(1, PW_MAX - 1); }
+    var pn = pwHist.length;   /* 样本不足 120 个时贴着右侧「现在」生长，而不是堆在最左边 */
+    function xAt(i) { return padL + iw * (PW_MAX - pn + i) / Math.max(1, PW_MAX - 1); }
     function yAt(v) { return padT + ih * (1 - Math.max(0, Math.min(maxV, v)) / maxV); }
 
     function pathOf(key, from, to) {
@@ -1366,6 +1818,8 @@
       toolRow('daemon', '护', '保护进程', num(o.daemon, 0) === 1 ? '运行中，温度保护正常' : '已停止，温度保护不生效', num(o.daemon, 0) === 1 ? '运行中' : '已停止') +
       toolRow('fan', '风', '风扇增强', num(o.fanOk, 0) === 1 ? '本机支持，可按需开启' : '本机没有检测到风扇节点', '') +
       toolRow('params', '调', '高级参数', '停充温度、功率、电流、延迟', '') +
+      toolRow('pwr', '充', '充电功率', '按机型选档位，直接控制充电电流', '') +
+      toolRow('fccc', '流', '电流策略（FCCC）', '按温度分档调充电电流 · 纯脚本，不装任何二进制', num(o.fcccOn, 0) === 1 ? '已开启' : '未开启') +
       '<div class="sec-title" style="margin-top:14px">查看</div>' +
       toolRow('device', '机', '设备信息', '型号、平台、SoC、温控档', '') +
       toolRow('log', '志', '运行日志', '最近 200 行，0.5 秒刷新', '') +
@@ -1381,6 +1835,8 @@
           if (t === 'daemon') { openDaemonPanel(); }
           else if (t === 'fan') { openFanPanel(); }
           else if (t === 'params') { openParams(); }
+          else if (t === 'pwr') { openPwrPanel(); }
+          else if (t === 'fccc') { openFcccPanel(); }
           else if (t === 'device') { openDevicePanel(); }
           else if (t === 'log') { openLogPanel(); }
           else if (t === 'update') { openUpdatePanel(); }
@@ -1399,6 +1855,21 @@
     if (sub) { sub.textContent = num(last.daemon, 0) === 1 ? '运行中，温度保护正常' : '已停止，温度保护不生效'; }
     var right = el.querySelector('[data-tool="daemon"] .row-right');
     if (right) { right.firstChild && (right.firstChild.textContent = num(last.daemon, 0) === 1 ? '运行中' : '已停止'); }
+    /* ★ v2.8：FCCC 电流策略行的副标题直接跟「实发电流」走，一眼能看出策略在不在干活 */
+    var usub = el.querySelector('[data-tool-sub="update"]');
+    if (usub) {
+      usub.textContent = (updInfo && num(updInfo.hasUpdate, 0) === 1)
+        ? '发现 ' + txt(updInfo.latest, '') + '，点此查看'
+        : '对接 GitHub 仓库 · 当前 ' + APP_VER;
+    }
+    var fsub = el.querySelector('[data-tool-sub="fccc"]');
+    if (fsub) {
+      var feff = num(last.fcccEff, 0);
+      fsub.textContent = num(last.fcccOn, 0) === 1
+        ? (feff > 0 ? '已开启 · 实发 ' + feff + 'mA（目标 ' + num(last.fcccTarget, 0) + 'mA）'
+                    : '已开启 · 等下一拍出数（停充时为 0）')
+        : '未开启 · 按温度分档调充电电流，纯脚本实现';
+    }
   }
 
   function openDaemonPanel() {
@@ -1501,47 +1972,102 @@
   }
 
   /* ---------------- 检查更新 ---------------- */
-  function openUpdatePanel() {
+  /* ★ v2.9：打开 WebUI 自动检查一次；手动「重新检查」force 绕过缓存。
+     同一版本点过「稍后 / ×」后不再弹提示条，换新版本会重新提示。 */
+  var updInfo = null;
+  var updAutoTried = false;
+
+  function updSkipped(v) {
+    try { return !!v && localStorage.getItem('iqoo_upd_skip') === v; } catch (e) { return false; }
+  }
+  function updMarkSkip(v) {
+    try { if (v) { localStorage.setItem('iqoo_upd_skip', v); } } catch (e) { /* ignore */ }
+  }
+  function updHideBar() { var b = $('updBar'); if (b) { b.hidden = true; } }
+
+  function showUpdBar(o) {
+    var bar = $('updBar');
+    if (!bar) { return; }
+    setText('updBarT1', '发现新版本 ' + txt(o.latest, ''));
+    setText('updBarT2', '当前 ' + txt(o.current, APP_VER) + ' · 点此查看更新内容');
+    bar.hidden = false;
+  }
+
+  function autoCheckUpdate() {
+    if (updAutoTried) { return; }
+    updAutoTried = true;
+    /* 不 await、不挡首屏：网络不通最多在后台空转几秒 */
+    call({ act: 'update' }).then(function (o) {
+      if (!o || o.ok !== 1 || num(o.hasUpdate, 0) !== 1) { return; }
+      updInfo = o;
+      if (updSkipped(txt(o.latest, ''))) { return; }
+      showUpdBar(o);
+    })['catch'](function () { /* 自动检查失败就安静，别打扰 */ });
+  }
+
+  function updPaint(o, box) {
+    if (!box || !o) { return; }
+    var cur = txt(o.current, APP_VER);
+    var latest = txt(o.latest, '');
+    var curEl = $('updCur');
+    if (curEl) { curEl.textContent = cur; }
+    if (num(o.hasUpdate, 0) === 1) {
+      updInfo = o;
+      var log = txt(o.changelog, '');
+      var url = txt(o.url, '');
+      box.className = 'note';
+      box.innerHTML = '<b style="color:#8fd3ab">发现新版本 ' + escapeHtml(latest) + '</b>' +
+        '<br><span class="tiny">当前 ' + escapeHtml(cur) + '</span>' +
+        (log ? '<br><br><span class="tiny">' + escapeHtml(log) + '</span>' : '') +
+        (url ? '<br><a class="upd-dl" href="' + escapeHtml(url) + '" target="_blank" rel="noopener">下载 ' + escapeHtml(latest) + ' 安装包</a>' : '');
+    } else {
+      box.className = 'note';
+      box.innerHTML = '<b style="color:#8fd3ab">已经是最新版本</b><br><span class="tiny">当前 ' + escapeHtml(cur) +
+        ' · 仓库 github.com/aa1702501963-debug/iQOO-gt</span>';
+    }
+  }
+
+  function openUpdatePanel(pre) {
     var body = '<div class="sec">' +
-      '<div class="bigval" style="padding-top:0"><b style="font-size:26px">' + APP_VER + '</b>' +
+      '<div class="bigval" style="padding-top:0"><b style="font-size:26px" id="updCur">' + APP_VER + '</b>' +
       '<span>当前安装的版本</span></div>' +
-      '<div id="updBox" class="note" style="margin-top:10px">点下面「检查更新」，去仓库看看有没有新版本。</div>' +
-      '<div class="note" style="margin-top:8px">仓库：github.com/aa1702501963-debug/iQOO-gt</div></div>';
-    var foot = '<button id="updCheck" class="btn btn-primary">检查更新</button>' +
+      '<div id="updBox" class="note" style="margin-top:10px">正在检查更新…</div>' +
+      '<div class="note" style="margin-top:8px">打开 WebUI 会自动检查一次；仓库：github.com/aa1702501963-debug/iQOO-gt</div></div>';
+    var foot = '<button id="updCheck" class="btn btn-primary">重新检查</button>' +
+      '<button id="updLater" class="btn btn-ghost">稍后</button>' +
       '<button id="updDone" class="btn btn-ghost">完成</button>';
-    openSheet('update', '检查更新', '对接 GitHub 仓库', body, foot, function (el) {
+    openSheet('update', '检查更新', '打开界面自动检查', body, foot, function (el) {
+      var box = el.querySelector('#updBox');
       var c = el.querySelector('#updCheck');
-      if (c) {
-        c.onclick = function () { checkUpdate(el.querySelector('#updBox'), c); };
+      if (c) { c.onclick = function () { checkUpdate(box, c, 1); }; }
+      var later = el.querySelector('#updLater');
+      if (later) {
+        later.onclick = function () {
+          if (updInfo && num(updInfo.hasUpdate, 0) === 1) { updMarkSkip(txt(updInfo.latest, '')); }
+          updHideBar();
+          closeAll();
+        };
       }
       var d = el.querySelector('#updDone');
       if (d) { d.onclick = closeAll; }
+      if (pre) { updPaint(pre, box); }
+      else if (updInfo) { updPaint(updInfo, box); }
+      else { checkUpdate(box, c, 0); }
     });
   }
 
-  function checkUpdate(box, btn) {
-    if (box) { box.innerHTML = '正在连接仓库…'; }
+  function checkUpdate(box, btn, force) {
+    if (box) { box.className = 'note'; box.innerHTML = '正在连接仓库…'; }
     if (btn) { btn.disabled = true; }
-    call({ act: 'update' }).then(function (o) {
+    return call({ act: 'update', force: force ? 1 : 0 }).then(function (o) {
       if (!o) { throw new Error('没有返回'); }
       if (o.ok !== 1) { throw new Error((o && o.msg) || '检查失败'); }
-      var cur = escapeHtml(txt(o.current, APP_VER));
-      if (num(o.hasUpdate, 0) === 1) {
-        var log = txt(o.changelog, '');
-        var url = txt(o.url, '');
-        if (box) {
-          box.innerHTML = '<b style="color:#0a7d55">发现新版本 ' + escapeHtml(txt(o.latest, '')) + '</b><br>' +
-            '<span class="tiny">当前 ' + cur + '</span>' +
-            (log ? '<br><span class="tiny">更新内容：' + escapeHtml(log) + '</span>' : '') +
-            (url ? '<br><a href="' + escapeHtml(url) + '" target="_blank" rel="noopener" ' +
-              'style="display:inline-block;margin-top:8px;color:#1a6cf0;font-weight:600;text-decoration:underline">打开下载页</a>' : '');
-        }
-      } else if (box) {
-        box.innerHTML = '<b style="color:#0a7d55">已经是最新版本</b><br><span class="tiny">当前 ' + cur + '</span>';
-      }
+      updPaint(o, box);
+      if (num(o.hasUpdate, 0) === 1 && !updSkipped(txt(o.latest, ''))) { showUpdBar(o); }
     }).catch(function (e) {
       if (box) {
-        box.innerHTML = '<b style="color:#c0392b">检查失败</b><br><span class="tiny">' +
+        box.className = 'note warn';
+        box.innerHTML = '<b style="color:#e0a0a8">检查失败</b><br><span class="tiny">' +
           escapeHtml(e.message || String(e)) + '</span>';
       }
     }).then(function () {
@@ -1758,16 +2284,53 @@
 
     document.addEventListener('keydown', function (e) {
       if (!sheetStack.length) { return; }
+      /* ★ v2.9 修复：正在输入框/文本域里编辑时，Backspace 是「删一个字符」，
+         不是「返回」。旧版不判断焦点，一按退格就把二级页面关掉，
+         改参数时删一个数字页面就没了。这里把编辑中的按键完全交还给控件。 */
+      var t = e.target;
+      var tag = t && t.tagName ? String(t.tagName).toLowerCase() : '';
+      if (tag === 'input' || tag === 'textarea' || tag === 'select' ||
+          (t && t.isContentEditable)) { return; }
+      /* 有些 WebView 把按键派发给 body，这里再按「当前焦点」兜一层 */
+      var ae = document.activeElement;
+      var atag = ae && ae.tagName ? String(ae.tagName).toLowerCase() : '';
+      if (atag === 'input' || atag === 'textarea' || atag === 'select' ||
+          (ae && ae.isContentEditable)) { return; }
       var k = e.key || '';
-      if (k === 'Escape' || k === 'Esc' || e.keyCode === 27 || k === 'Backspace' || e.keyCode === 4) {
+      if (k === 'Escape' || k === 'Esc' || e.keyCode === 27 ||
+          k === 'Backspace' || e.keyCode === 8 || e.keyCode === 4) {
         e.preventDefault();
         backKey();
       }
     });
 
+    /* ★ v2.9：版本号从 module.prop 读，避免以后改版本还要动前端 */
+    call({ act: 'meta' }).then(function (o) {
+      if (!o || o.ok !== 1 || !o.version) { return; }
+      APP_VER = String(o.version);
+      var ft = document.querySelector('.foot .tiny');
+      if (ft) { ft.textContent = APP_VER + ' · 雪花'; }
+    })['catch'](function () {});
+
+    /* 更新提示条：点条打开面板；× 只忽略当前这个版本 */
+    var ub = $('updBar');
+    if (ub) {
+      ub.addEventListener('click', function () { openUpdatePanel(updInfo); });
+      var ux = $('updBarX');
+      if (ux) {
+        ux.addEventListener('click', function (e) {
+          e.stopPropagation();
+          if (updInfo) { updMarkSkip(txt(updInfo.latest, '')); }
+          updHideBar();
+        });
+      }
+    }
+
     bgmInit();
     refresh(true).catch(function () {});
     loadTp(true).catch(function () {});
+    /* 首屏数据先出来，再在后台查更新；后端有 30 分钟缓存 */
+    setTimeout(autoCheckUpdate, 1200);
     statusTimer = setInterval(function () { refresh(true).catch(function () {}); }, 500);
     window.addEventListener('resize', function () { drawPwChart(); });
   }

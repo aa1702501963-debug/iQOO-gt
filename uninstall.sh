@@ -84,7 +84,7 @@ case "$_orig" in
     *)
         if command -v settings >/dev/null 2>&1; then
             settings put secure smart_charge_upper_value "$_orig" 2>/dev/null && \
-                log "已还原原厂充电上限（${_orig} 毫安）"
+                log "已还原原厂充电上限（${_orig}%）"
         fi
         ;;
 esac

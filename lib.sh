@@ -23,6 +23,14 @@ STATE=${CC_STATE:-/data/adb/iqoo_gt.state}
 PIDF=${CC_PIDF:-/data/adb/iqoo_gt.pid}
 LOG=${CC_LOG:-/data/adb/iqoo_gt.log}
 CSV=${CC_CSV:-/data/adb/iqoo_gt.csv}
+# ★ v2.4：状态快照文件。
+#   WebUI 每 0.5 秒要刷新一次状态。旧做法是每次 fork 一个 sh 跑完整的
+#   `ctl.sh status`（读取配置、读 8 个 sysfs、跑 dumpsys、拼 60 多个字段），
+#   单次进程开销 + 脚本解释在 300ms 以上，是 WebUI 卡顿的最大固定开销。
+#   现在改成：daemon 里跑一个轻量快照循环（只 read + printf，不 fork），
+#   每 0.5 秒把整块状态写进这个 JSON 文件；WebUI 只读文件（一次 cat）。
+#   读取方看到的是「上一次写好的完整快照」，绝不会读到半截 JSON（原子 rename）。
+SNAP=${CC_SNAP:-/data/adb/iqoo_gt.snapshot.json}
 
 # ---------------- 节点路径（可被 $NODES 覆盖 ⇒ 适配其它机型，不用改脚本）----------------
 #  $NODES 每行 KEY=PATH；PATH 只允许 [A-Za-z0-9_/.-]，含其它字符的整行丢弃。
@@ -183,6 +191,37 @@ SCHED_OFF_DELAY=60
 SCHED_ON_DELAY=20
 # 每 3 秒控制拍最多变化多少 mA（500 = 约 28 秒从 20W 爬到 40W）
 RAMP_STEP_MA=500
+# ============================================================
+#  ★ v2.8 新增：FCCC 电流策略层（纯 shell，不依赖任何 arm64 二进制）
+# ------------------------------------------------------------
+#  原来的电流控制只有「MAX_FCC 一个上限 + RAMP 慢抬慢降」，温度一高就整条
+#  掉到直驱，属于「要么满要么零」。FCCC 层把「电池侧充电电流」当成一等公民：
+#  给定一个目标电流，再按温度分档往下让，温度回落再拾回来，中间用死区防抖。
+#  所有判断都发生在 daemon 的 3 秒控制拍里，用的是 shell 算术，没有额外进程。
+#
+#  FCCC_ENABLE    : 0=关（完全等于 v2.7 行为）1=开
+#  FCCC_MODE      : 1=恒流优先（只按目标走，不因温度降档）
+#                   2=温度优先（越线逐级降档 100/70/45/30%，跌回恢复线升回）
+#                   3=均衡阶梯（100/85/65/45% 四段，带死区记忆）★默认
+#  FCCC_TARGET_MA : 目标电流（mA，500~30000）；实际发多少由下面三重封顶决定：
+#                   min(目标, MAX_FCC, FCCC_MAX_CLAMP, 当前档位功率上限)
+#  FCCC_TEMP_UP   : 降档触发温度（0.1℃，200~1000，默认 430 = 43.0℃）
+#                   ★ v2.9：FCCC 开着时，本档位原来的「到线停充」由这条线接管
+#                   —— 越线先降电流，只有 HARD_T（硬停温度）才真的停充。
+#                   关掉 FCCC 就完全回到旧行为（到 T_UP 直接停充）。
+#  FCCC_TEMP_DOWN : 恢复温度（0.1℃，必须低于 TEMP_UP，默认 400 = 40.0℃）
+#  FCCC_DEADZONE  : 死区（mA）。目标与上一拍实发的差小于它就不重写节点，
+#                   免得每 3 秒都去动 debugfs（写节点本身有开销也会引起电流毛刺）
+#  FCCC_MAX_CLAMP : 本层自己的封顶（mA）。0 = 用全局 MAX_FCC；两者都取小，
+#                   且再叠一层当前档位的功率上限，所以 FCCC 既不会突破安全上限，
+#                   也不会把电流抬过你设的瓦数
+FCCC_ENABLE=0
+FCCC_MODE=3
+FCCC_TARGET_MA=12000
+FCCC_TEMP_UP=430
+FCCC_TEMP_DOWN=400
+FCCC_DEADZONE=200
+FCCC_MAX_CLAMP=0
 EOF
 }
 ensure_conf() { [ -f "$CONF" ] || conf_defaults; }
@@ -632,4 +671,75 @@ real_temp_cached() {
     _v=$(real_temp)
     printf '%s %s\n' "$(date +%s)" "$_v" > "$RT_CACHE" 2>/dev/null
     echo "$_v"
+}
+
+# ============================================================
+#  状态快照（v2.4）
+# ------------------------------------------------------------
+#  目的：把「WebUI 每 0.5 秒 fork 一个 sh 跑 ctl.sh status」换成
+#        「daemon 每 0.5 秒把状态写进一个 JSON 文件，WebUI 只 cat 它」。
+#
+#  设计要点：
+#   1) 只做 read + printf，不 fork 任何外部命令（日期用 shell 内建不了，
+#      所以时间戳由调用方传入，避免每拍一次 date）。
+#   2) 先写 .tmp 再 mv（rename 是原子的），读取方永远拿到完整 JSON，
+#      不会读到写了一半的内容。
+#   3) 字段与 ctl.sh status 完全一致（前端不用改解析逻辑），
+#      额外多一个 "snap":1 和 "ts" 方便判断新鲜度。
+#   4) 失败（没有权限、目录只读）时静默返回，不影响控制逻辑。
+#
+#  用法：snapshot_write <unix_ts>
+#     依赖全局：MODE MODE_NAME DIRECT DM（daemon 主循环维护）
+#     不调用任何会 fork 的函数（$(cmd) 也会 fork 子 shell）。
+#
+#  ★ 只写「每 0.5 秒会变」的读数。
+#    像 effTUp / effPwrCap / upper / fanOk 这类慢变元数据不放进快照，
+#    它们继续由 ctl.sh status 提供，但前端把那种调用的频率从 0.5 秒
+#    降到 3 秒（降 6 倍），面板需要时再立即查一次。
+#    这样既保住了正确性，又把最重的开销压下去。
+# ============================================================
+snapshot_write() {
+    # 内部变量统一加 _sw_ 前缀：
+    #   daemon 主循环里已经有 _vm / _ts 等短名字，虽然它们每次都会重新赋值、
+    #   理论上是安全的，但共享同名变量在这种长脚本里迟早出问题，加前缀一劳永逸。
+    _sw_ts=${1:-0}
+    _sw_tmp="$SNAP.tmp"
+
+    # 电池/充电口读数：全部用 shell 内建 read，零 fork
+    _sw_soc=""; _sw_tb=""; _sw_vb=""; _sw_ib=""; _sw_st=""; _sw_ub=""; _sw_ui=""; _sw_uon=""
+    read -r _sw_soc < "$BAT/capacity"    2>/dev/null
+    read -r _sw_tb  < "$BAT/temp"        2>/dev/null
+    read -r _sw_vb  < "$BAT/voltage_now" 2>/dev/null
+    read -r _sw_ib  < "$BAT/current_now" 2>/dev/null
+    read -r _sw_st  < "$BAT/status"      2>/dev/null
+    read -r _sw_ub  < "$USB/voltage_now" 2>/dev/null
+    read -r _sw_ui  < "$USB/current_now" 2>/dev/null
+    read -r _sw_uon < "$USB/online"      2>/dev/null
+
+    # 单位换算：微伏→毫伏、微安→毫安，与 read_all 保持一致
+    _sw_vm=$(( ${_sw_vb:-0} / 1000 ))
+    _sw_im=$(( ${_sw_ib:-0} / 1000 )); [ "$_sw_im" -lt 0 ] && _sw_im=$(( -_sw_im ))
+    _sw_uim=$(( ${_sw_ui:-0} / 1000 ))
+
+    # ★ 功率口径（与前端 chgPower 对齐）：
+    #   pwin = 充电口电压×电流 —— 真正灌进电池的充电功率
+    #   pw   = 电池侧电压×电流 —— 含屏幕/CPU 负载的整机功率
+    #   两个都写出去，让前端自己按需选，不在后端做取舍。
+    _sw_pw=$(( _sw_vm * _sw_im / 1000000 ))
+    _sw_pwin=$(( $(( ${_sw_ub:-0} / 1000 )) * _sw_uim / 1000000 ))
+
+    # 温度：0.1℃ → "38.5" 文本
+    _sw_tbv=${_sw_tb:-0}
+    _sw_sgn=""
+    [ "$_sw_tbv" -lt 0 ] && { _sw_sgn="-"; _sw_tbv=$(( -_sw_tbv )); }
+    _sw_tempid="${_sw_sgn}${_sw_tbv}"
+    _sw_tempc="${_sw_sgn}$(( _sw_tbv / 10 )).$(( _sw_tbv % 10 ))"
+
+    printf '{"ok":1,"snap":1,"ts":%s,"mode":%s,"modeName":"%s","temp":%s,"tempC":%s,"soc":%s,"vbat":%s,"ibat":%s,"pw":%s,"pwin":%s,"usbOnline":%s,"direct":%s,"daemon":%s,"status":"%s"}' \
+        "$_sw_ts" "${MODE:-4}" "${MODE_NAME:-交给手机}" \
+        "$_sw_tempid" "$_sw_tempc" \
+        "${_sw_soc:-0}" "$_sw_vm" "$_sw_im" "$_sw_pw" "$_sw_pwin" "${_sw_uon:-0}" \
+        "${DIRECT:-0}" "${DM:-0}" "${_sw_st:-Unknown}" \
+        > "$_sw_tmp" 2>/dev/null && mv -f "$_sw_tmp" "$SNAP" 2>/dev/null
+    return 0
 }

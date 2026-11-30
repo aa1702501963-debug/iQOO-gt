@@ -49,17 +49,22 @@ jesc() {
 # ---------------- 检查更新（对接 GitHub 仓库）----------------
 UPDATE_REPO=https://github.com/aa1702501963-debug/iQOO-gt
 UPDATE_RAW=https://raw.githubusercontent.com/aa1702501963-debug/iQOO-gt/main
+UPD_CACHE=${UPD_CACHE:-/data/adb/iqoo_gt.update.cache}
 
-# 取一个 URL 的正文：优先 curl，其次 wget；6 秒超时，失败返回空
+# 取一个 URL 的正文：curl → wget → busybox wget 逐级兜底；单个 3 秒超时，失败返回空
 upd_fetch() {
     if [ -n "$CURL" ] && [ -x "$CURL" ]; then
-        "$CURL" -fsSL -m 4 -A "iqoo-gt-updater" "$1" 2>/dev/null
-        return $?
+        "$CURL" -fsSL -m 3 -A "iqoo-gt-updater" "$1" 2>/dev/null && return 0
     fi
     if command -v wget >/dev/null 2>&1; then
-        wget -q -T 4 -O - "$1" 2>/dev/null
-        return $?
+        wget -q -T 3 -O - "$1" 2>/dev/null && return 0
     fi
+    # Magisk / KernelSU / APatch 自带 busybox，Android 本身多半没有 curl/wget
+    for _bb in /data/adb/magisk/busybox /data/adb/ksu/bin/busybox \
+               /data/adb/ap/bin/busybox /system/bin/busybox; do
+        [ -x "$_bb" ] || continue
+        "$_bb" wget -q -T 3 -O - "$1" 2>/dev/null && return 0
+    done
     return 1
 }
 
@@ -82,15 +87,31 @@ do_update() {
 
     _body=""
     _src=""
-    for _u in "$UPDATE_RAW/update.json" \
-              "https://ghfast.top/$UPDATE_RAW/update.json" \
-              "https://gh-proxy.com/$UPDATE_RAW/update.json"; do
-        _body=$(upd_fetch "$_u")
+    # 30 分钟缓存：WebUI 每次打开都会自动查一次，不缓存的话每次都打四个镜像
+    if [ "$1" != "force" ] && [ -s "$UPD_CACHE" ]; then
+        _ts=$(head -n1 "$UPD_CACHE" 2>/dev/null)
+        case "$_ts" in ''|*[!0-9]*) _ts=0 ;; esac
+        _age=$(( $(date +%s) - _ts ))
+        if [ "$_age" -ge 0 ] && [ "$_age" -lt 1800 ]; then
+            _body=$(tail -n +2 "$UPD_CACHE" 2>/dev/null)
+            case "$_body" in \{*) _src="cache" ;; *) _body="" ;; esac
+        fi
+    fi
+    if [ -z "$_body" ]; then
+        for _u in "$UPDATE_RAW/update.json" \
+                  "https://cdn.jsdelivr.net/gh/aa1702501963-debug/iQOO-gt@main/update.json" \
+                  "https://ghfast.top/$UPDATE_RAW/update.json" \
+                  "https://gh-proxy.com/$UPDATE_RAW/update.json"; do
+            _body=$(upd_fetch "$_u")
+            case "$_body" in
+                \{*) _src="$_u"; break ;;
+                *) _body="" ;;
+            esac
+        done
         case "$_body" in
-            \{*) _src="$_u"; break ;;
-            *) _body="" ;;
+            \{*) { echo "$(date +%s)"; printf '%s\n' "$_body"; } > "$UPD_CACHE" 2>/dev/null ;;
         esac
-    done
+    fi
 
     if [ -z "$_body" ]; then
         printf '{"ok":0,"current":"%s","currentCode":%s,"repo":"%s","msg":"连不上仓库，检查网络后重试"}' \
@@ -182,6 +203,12 @@ valid_val() {   # $1=KEY $2=VALUE
         LOW_T_*|EXT_T_*|CUS_T_*) [ "$2" -ge 200 ] && [ "$2" -le 1000 ] ;;
         *PWR_W*)                [ "$2" -le 2000 ] ;;
         MAX_FCC)                [ "$2" -le 30000 ] ;;
+        # ★ v2.8：FCCC 电流策略层参数（纯 shell 策略，说明见 lib.sh 配置区）
+        FCCC_ENABLE)            [ "$2" -le 1 ] ;;
+        FCCC_MODE)              [ "$2" -ge 1 ] && [ "$2" -le 3 ] ;;
+        FCCC_TARGET_MA|FCCC_MAX_CLAMP) [ "$2" -le 30000 ] ;;
+        FCCC_TEMP_UP|FCCC_TEMP_DOWN) [ "$2" -ge 200 ] && [ "$2" -le 1000 ] ;;
+        FCCC_DEADZONE)          [ "$2" -le 3000 ] ;;
         RAMP_STEP_MA)           [ "$2" -le 3000 ] ;;
         SCHED_OFF_DELAY|SCHED_ON_DELAY) [ "$2" -le 3600 ] ;;
         BOOST_MAX_SOC)          [ "$2" -le 100 ] ;;
@@ -203,10 +230,16 @@ case "$1" in
         _PA=$(state_get PROFILE_ADDED); case "$_PA" in ''|*[!0-9]*) _PA=0 ;; esac
         _PU=$(state_get PROFILE_UPDATED); case "$_PU" in ''|*[!0-9]*) _PU=0 ;; esac
         _PK=$(state_get PROFILE_KEPT); case "$_PK" in ''|*[!0-9]*) _PK=0 ;; esac
+        # ★ v2.8：FCCC 运行态（daemon 写入的实发电流 / 降档级数；未启用时为 0）
+        _FCCC_EFF=$(state_get FCCC_LAST); case "$_FCCC_EFF" in ''|*[!0-9]*) _FCCC_EFF=0 ;; esac
+        _FCCC_STG=$(state_get FCCC_STAGE); case "$_FCCC_STG" in ''|*[!0-9]*) _FCCC_STG=0 ;; esac
         C_BOOST_SOC=""; C_MAX_FCC=""
         C_SCHED_OFF=""; C_SCHED_ON=""; C_RAMP=""
         C_FAIR=""; C_LOW_T_UP_OFF=""; C_LOW_T_DOWN_OFF=""
         C_CUS_PWR_OFF=""; C_CUS_T_UP_OFF=""; C_CUS_T_DOWN_OFF=""
+        # ★ v2.8：FCCC 电流策略层（7 个配置项）
+        C_FCCC_EN=""; C_FCCC_TGT=""; C_FCCC_UP=""; C_FCCC_DN=""
+        C_FCCC_DZ=""; C_FCCC_CLM=""; C_FCCC_MD=""
         while IFS='=' read -r _k _v; do
             case "$_k" in
                 \#*|'') continue ;;
@@ -233,6 +266,13 @@ case "$1" in
                 FAIR_SCHED)      C_FAIR=$_v ;;
                 LOW_T_UP_OFF)    C_LOW_T_UP_OFF=$_v ;;
                 LOW_T_DOWN_OFF)  C_LOW_T_DOWN_OFF=$_v ;;
+                FCCC_ENABLE)     C_FCCC_EN=$_v ;;
+                FCCC_TARGET_MA)  C_FCCC_TGT=$_v ;;
+                FCCC_TEMP_UP)    C_FCCC_UP=$_v ;;
+                FCCC_TEMP_DOWN)  C_FCCC_DN=$_v ;;
+                FCCC_DEADZONE)   C_FCCC_DZ=$_v ;;
+                FCCC_MAX_CLAMP)  C_FCCC_CLM=$_v ;;
+                FCCC_MODE)       C_FCCC_MD=$_v ;;
                 CUS_PWR_W_OFF)   C_CUS_PWR_OFF=$_v ;;
                 CUS_T_UP_OFF)    C_CUS_T_UP_OFF=$_v ;;
                 CUS_T_DOWN_OFF)  C_CUS_T_DOWN_OFF=$_v ;;
@@ -342,7 +382,7 @@ case "$1" in
         if [ -n "$_fp" ] && kill -0 "$_fp" 2>/dev/null; then FAN_RUN=1; fi
         FAN_OK=0
         [ "$FAN_CAP" = "1" ] && [ "$FAN_ON" = "1" ] && [ "$FAN_RUN" = "1" ] && FAN_OK=1
-        printf '{"ok":1,"mode":%s,"modeName":"%s","temp":%s,"tempC":%s,"soc":%s,"vbat":%s,"ibat":%s,"pw":%s,"pwin":%s,"direct":%s,"directReal":%s,"keepSoc":"%s/%s","daemon":%s,"pid":"%s","forceActive":%s,"forceVal":%s,"upper":"%s","origUpper":"%s","tUp":%s,"tDown":%s,"pwrCap":%s,"forceMax":%s,"cusTUp":%s,"cusTDown":%s,"cusPwr":%s,"cusForceMax":%s,"hardT":%s,"protoMask":%s,"protoLive":"%s","protoOnline":"%s","stale":%s,"status":"%s","screen":"%s","effTUp":%s,"effTDown":%s,"effPwrCap":%s,"lowPwrOff":%s,"extTUpOn":%s,"extTDownOn":%s,"boostMaxSoc":%s,"maxFcc":%s,"sched":"%s","schedRemain":%s,"schedOffDelay":%s,"schedOnDelay":%s,"rampStep":%s,"fairSched":%s,"pwrOn":%s,"pwrOff":%s,"tUpOn":%s,"tUpOff":%s,"tDownOn":%s,"tDownOff":%s,"tpoffActive":%s,"realTemp":%s,"fanOk":%s,"fanCap":%s,"plat":"%s","platName":"%s","socModel":"%s","brand":"%s","model":"%s","device":"%s","profile":"%s","profileAdded":%s,"profileUpdated":%s,"profileKept":%s}'\
+        printf '{"ok":1,"mode":%s,"modeName":"%s","temp":%s,"tempC":%s,"soc":%s,"vbat":%s,"ibat":%s,"pw":%s,"pwin":%s,"direct":%s,"directReal":%s,"keepSoc":"%s/%s","daemon":%s,"pid":"%s","forceActive":%s,"forceVal":%s,"upper":"%s","origUpper":"%s","tUp":%s,"tDown":%s,"pwrCap":%s,"forceMax":%s,"cusTUp":%s,"cusTDown":%s,"cusPwr":%s,"cusForceMax":%s,"hardT":%s,"protoMask":%s,"protoLive":"%s","protoOnline":"%s","stale":%s,"status":"%s","screen":"%s","effTUp":%s,"effTDown":%s,"effPwrCap":%s,"lowPwrOff":%s,"extTUpOn":%s,"extTDownOn":%s,"boostMaxSoc":%s,"maxFcc":%s,"sched":"%s","schedRemain":%s,"schedOffDelay":%s,"schedOnDelay":%s,"rampStep":%s,"fairSched":%s,"pwrOn":%s,"pwrOff":%s,"tUpOn":%s,"tUpOff":%s,"tDownOn":%s,"tDownOff":%s,"tpoffActive":%s,"realTemp":%s,"fanOk":%s,"fanCap":%s,"plat":"%s","platName":"%s","socModel":"%s","brand":"%s","model":"%s","device":"%s","profile":"%s","profileAdded":%s,"profileUpdated":%s,"profileKept":%s,"fcccOn":%s,"fcccMode":%s,"fcccTarget":%s,"fcccTempUp":%s,"fcccTempDown":%s,"fcccDeadzone":%s,"fcccClamp":%s,"fcccEff":%s,"fcccStage":%s}'\
             "$MODE" "$(mode_name $MODE)" \
             "${TB:-0}" "$TEMPC" \
             "${SOC:-0}" "${VM:-0}" "${IM:-0}" "${PW:-0}" "${PWI:-0}" \
@@ -361,7 +401,10 @@ case "$1" in
             "$(jesc "$(state_get SOC_MODEL)")" "$(jesc "$(state_get BRAND)")" \
             "$(jesc "$(state_get MODEL)")" "$(jesc "$(state_get DEVICE)")" \
             "$(jesc "$(state_get PROFILE)")" \
-            "${_PA:-0}" "${_PU:-0}" "${_PK:-0}"
+            "${_PA:-0}" "${_PU:-0}" "${_PK:-0}" \
+            "${C_FCCC_EN:-0}" "${C_FCCC_MD:-3}" "${C_FCCC_TGT:-12000}" \
+            "${C_FCCC_UP:-430}" "${C_FCCC_DN:-400}" "${C_FCCC_DZ:-200}" "${C_FCCC_CLM:-0}" \
+            "$_FCCC_EFF" "$_FCCC_STG"
         ;;
 
     mode)
@@ -389,7 +432,7 @@ case "$1" in
         for kv in "$@"; do
             k=${kv%%=*}; v=${kv#*=}
             case "$k" in
-                LOW_PWR_W|LOW_PWR_W_OFF|FAIR_SCHED|LOW_T_UP_OFF|LOW_T_DOWN_OFF|CUS_PWR_W_OFF|CUS_T_UP_OFF|CUS_T_DOWN_OFF|LOW_T_UP|LOW_T_DOWN|EXT_T_UP|EXT_T_DOWN|EXT_T_UP_ON|EXT_T_DOWN_ON|CUS_PWR_W|CUS_T_UP|CUS_T_DOWN|CUS_FORCE_MAX|HARD_T|MAX_FCC|BOOST_MAX_SOC|SCHED_OFF_DELAY|SCHED_ON_DELAY|RAMP_STEP_MA|PROTO_MASK)
+                LOW_PWR_W|LOW_PWR_W_OFF|FAIR_SCHED|LOW_T_UP_OFF|LOW_T_DOWN_OFF|CUS_PWR_W_OFF|CUS_T_UP_OFF|CUS_T_DOWN_OFF|LOW_T_UP|LOW_T_DOWN|EXT_T_UP|EXT_T_DOWN|EXT_T_UP_ON|EXT_T_DOWN_ON|CUS_PWR_W|CUS_T_UP|CUS_T_DOWN|CUS_FORCE_MAX|HARD_T|MAX_FCC|BOOST_MAX_SOC|SCHED_OFF_DELAY|SCHED_ON_DELAY|RAMP_STEP_MA|PROTO_MASK|FCCC_ENABLE|FCCC_MODE|FCCC_TARGET_MA|FCCC_TEMP_UP|FCCC_TEMP_DOWN|FCCC_DEADZONE|FCCC_MAX_CLAMP)
                     valid_val "$k" "$v" || { echo "跳过非法/越界值: $kv"; continue; }
                     conf_set "$k" "$v"
                     # 只有改「自控档」专属参数才切到自控；改低温/极致/全局参数不应偷偷换档
@@ -415,7 +458,7 @@ case "$1" in
         for kv in "$@"; do
             k=${kv%%=*}; v=${kv#*=}
             case "$k" in
-                MODE|LOW_PWR_W|LOW_PWR_W_OFF|FAIR_SCHED|LOW_T_UP_OFF|LOW_T_DOWN_OFF|CUS_PWR_W_OFF|CUS_T_UP_OFF|CUS_T_DOWN_OFF|LOW_T_UP|LOW_T_DOWN|EXT_T_UP|EXT_T_DOWN|EXT_T_UP_ON|EXT_T_DOWN_ON|CUS_PWR_W|CUS_T_UP|CUS_T_DOWN|CUS_FORCE_MAX|HARD_T|MAX_FCC|BOOST_MAX_SOC|SCHED_OFF_DELAY|SCHED_ON_DELAY|RAMP_STEP_MA|PROTO_MASK)
+                MODE|LOW_PWR_W|LOW_PWR_W_OFF|FAIR_SCHED|LOW_T_UP_OFF|LOW_T_DOWN_OFF|CUS_PWR_W_OFF|CUS_T_UP_OFF|CUS_T_DOWN_OFF|LOW_T_UP|LOW_T_DOWN|EXT_T_UP|EXT_T_DOWN|EXT_T_UP_ON|EXT_T_DOWN_ON|CUS_PWR_W|CUS_T_UP|CUS_T_DOWN|CUS_FORCE_MAX|HARD_T|MAX_FCC|BOOST_MAX_SOC|SCHED_OFF_DELAY|SCHED_ON_DELAY|RAMP_STEP_MA|PROTO_MASK|FCCC_ENABLE|FCCC_MODE|FCCC_TARGET_MA|FCCC_TEMP_UP|FCCC_TEMP_DOWN|FCCC_DEADZONE|FCCC_MAX_CLAMP)
                     valid_val "$k" "$v" || { echo "跳过非法/越界值: $kv"; continue; }
                     conf_set "$k" "$v"; echo "$k=$v"
                     log "参数已保存" ;;
@@ -587,7 +630,7 @@ case "$1" in
         ;;
 
     update)
-        do_update
+        do_update "$2"
         ;;
     log)
         N=${2:-15}
