@@ -61,6 +61,7 @@ if [ "$(state_get DIRECT)" = "1" ]; then
 fi
 
 DIRECT=0
+state_set DIRECT_LIMIT ""      # v2.9.1：清掉上次运行残留的「停充前限流」
 PROTO_TOUCHED=0
 TICK=0
 APPLIED=""
@@ -74,6 +75,9 @@ SCR_SINCE=0
 # 只有底层 keep/停充通道写入并回读成功，才允许对外报告 DIRECT=1。
 enter_direct() {
     keep_on "$SOC" || { log "暂停充电没成功，这轮先不限制（电量 $SOC%）"; return 1; }
+    # ★ v2.9.1：记住停充前的限流值。降温恢复那一拍先用它顶住，
+    #   否则 keep/force 一起放开，会出现最长 3 秒的满流空窗（实测）。
+    state_set DIRECT_LIMIT "$APPLIED"
     upper_set "$ORIG"
     DIRECT=1
     state_set DIRECT 1
@@ -319,7 +323,7 @@ while :; do
                    T_UP=$(conf_get CUS_T_UP 400); T_DOWN=$(conf_get CUS_T_DOWN 380)
                fi
                if [ "$SCR_EFF" = "off" ]; then PWR=$(conf_get CUS_PWR_W_OFF 50); else PWR=$(conf_get CUS_PWR_W 45); fi
-               FMAX=$(conf_get CUS_FORCE_MAX 1) ;;
+               FMAX=$(conf_get CUS_FORCE_MAX 0) ;;
             *) T_UP=0; T_DOWN=0; PWR=0; FMAX=0 ;;
         esac
     else
@@ -329,7 +333,7 @@ while :; do
             2) T_UP=$(conf_get EXT_T_UP 450); T_DOWN=$(conf_get EXT_T_DOWN 420)
                PWR=0; FMAX=1 ;;
             3) T_UP=$(conf_get CUS_T_UP 400); T_DOWN=$(conf_get CUS_T_DOWN 380)
-               PWR=$(conf_get CUS_PWR_W 45); FMAX=$(conf_get CUS_FORCE_MAX 1) ;;
+               PWR=$(conf_get CUS_PWR_W 45); FMAX=$(conf_get CUS_FORCE_MAX 0) ;;
             *) T_UP=0; T_DOWN=0; PWR=0; FMAX=0 ;;
         esac
     fi
@@ -347,6 +351,7 @@ while :; do
     if [ "$T_UP" -gt 0 ] && [ "$T_DOWN" -ge "$T_UP" ]; then T_DOWN=$(( T_UP - 20 )); fi
 
     TICK=$(( TICK + 1 ))
+    FC_APPLY=0            # 本拍的电流目标是否来自 FCCC（决定写成功后更新「实发」）
     # =========================================================
     # v2.5：温度伪装的「全局拉起」巡检
     # ---------------------------------------------------------
@@ -523,6 +528,13 @@ while :; do
             #     ⇒ 会一直停在 DIRECT_HOLD 却其实没直驱
             #     （实机现象：模块自报 direct=1，内核 keep=0/0，电池在 3.3A 充电）
             if [ "$POLICY_DIRECT" != "1" ] && [ "${TB:-0}" -le "$T_DOWN" ] && [ "${TB:-0}" -lt "$HARD" ]; then
+                # ★ v2.9.1：恢复前先把停充前的限流顶回去，再放开 keep。
+                #   下一拍正常逻辑会把它抬到新目标，这一拍不会满流。
+                _DL=$(state_get DIRECT_LIMIT); case "$_DL" in ''|*[!0-9]*) _DL=0 ;; esac
+                if [ "$_DL" -gt 0 ]; then
+                    force_on "$_DL" && APPLIED="$_DL"
+                fi
+                state_set DIRECT_LIMIT 0
                 keep_off; upper_set "$ORIG"; DIRECT=0; state_set DIRECT 0
                 RAMP_CUR=""
                 EV="RESUME"
@@ -723,20 +735,9 @@ while :; do
                 #  这里只把 FC_WANT 落到 SET，并维护给网页端看的运行态。
                 if [ "$FC_EN" = "1" ]; then
                     SET=$FC_WANT
+                    FC_APPLY=1
                     RAMP_CUR=""
                     if [ "$FC_STG_OUT" -gt 0 ]; then EV="FCCC_DERATE"; else EV="FCCC_HOLD"; fi
-                    if [ "$FC_WANT" != "$FC_LAST" ]; then
-                        state_set FCCC_LAST "$FC_WANT"
-                        if [ "$FC_STG_OUT" -gt 0 ]; then
-                            log "FCCC 电流策略：温度 ${TB} 越线降档 ⇒ 实发 ${FC_WANT}mA（目标 ${FC_TGT}mA，档位 ${FC_W}%）"
-                        else
-                            log "FCCC 电流策略：实发 ${FC_WANT}mA（目标 ${FC_TGT}mA，温度 ${TB}）"
-                        fi
-                    fi
-                    # 模式 2 的档位由上面的逐级记忆维护；模式 3 按实发比例折算，供网页显示
-                    if [ "$FC_MD" = "3" ] && [ "$(state_get FCCC_STAGE)" != "$FC_STG_OUT" ]; then
-                        state_set FCCC_STAGE "$FC_STG_OUT"
-                    fi
                     state_set FCCC_ACTIVE 1
                 else
                     # 关闭时清一次「实发」读数，免得网页端一直显示上一个残留值
@@ -744,16 +745,36 @@ while :; do
                         state_set FCCC_ACTIVE 0
                         state_set FCCC_LAST 0
                         state_set FCCC_STAGE 0
+                        state_set FCCC_ERR 0
                     fi
                 fi
                 if [ -n "$SET" ]; then
                     if [ "$SET" != "$APPLIED" ] || { [ -d "$DCHG" ] && [ "$(rd $DCHG/force_active)" != "1" ]; }; then
                         if force_on "$SET"; then
                             APPLIED="$SET"
+                            # ★ v2.9.1：只在真的写进节点之后，才把「实发」报给网页。
+                            #   旧版先写状态再写节点，驱动拒写时界面照样显示 12000mA。
+                            if [ "$FC_APPLY" = "1" ]; then
+                                state_set FCCC_ERR 0
+                                if [ "$FC_WANT" != "$FC_LAST" ]; then
+                                    state_set FCCC_LAST "$FC_WANT"
+                                    if [ "$FC_STG_OUT" -gt 0 ]; then
+                                        log "FCCC 电流策略：温度 ${TB} 越线降档 ⇒ 实发 ${FC_WANT}mA（目标 ${FC_TGT}mA，档位 ${FC_W}%）"
+                                    else
+                                        log "FCCC 电流策略：实发 ${FC_WANT}mA（目标 ${FC_TGT}mA，温度 ${TB}）"
+                                    fi
+                                fi
+                                # 模式 2 的档位由上面的逐级记忆维护；模式 3 按实发比例折算，供网页显示
+                                if [ "$FC_MD" = "3" ] && [ "$(state_get FCCC_STAGE)" != "$FC_STG_OUT" ]; then
+                                    state_set FCCC_STAGE "$FC_STG_OUT"
+                                fi
+                            fi
                         else
                             APPLIED=""
                             EV="LIMIT_WRITE_FAIL"
                             force_off
+                            # ★ v2.9.1：FCCC 写失败要如实报给网页，不能继续显示「已生效」
+                            [ "$FC_APPLY" = "1" ] && state_set FCCC_ERR 1
                             if [ "$(state_get LIMIT_WARNED)" != "1" ]; then
                                 log "限流没写进去，下一轮再试"
                                 state_set LIMIT_WARNED 1

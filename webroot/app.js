@@ -10,7 +10,7 @@
   var $ = function (id) { return document.getElementById(id); };
   var APP_NAME = 'Vivo iQOO充电管理';
   var APP_FULL = 'Vivo iQOO充电管理、温度伪装';
-  var APP_VER = 'v2.9';
+  var APP_VER = 'v2.9.1';
 
   /* ---------------- KSU / APatch 桥接探测 ---------------- */
   var KSU = null;
@@ -260,7 +260,8 @@
 
   function tempC(v) {
     var n = Number(v);
-    if (!isFinite(n) || n < 0) { return '—'; }
+    /* ★ v2.9.1：0 是「读不到」的哨兵值；负数（冬天户外/低温仓）是真实温度，要显示 */
+    if (!isFinite(n) || n === 0) { return '—'; }
     return (n / 10).toFixed(1);
   }
 
@@ -1000,7 +1001,8 @@
       (m === 1 ? '<div class="note warn" style="margin-top:10px">低温慢充把功率压在 15W 以内，温度低、充得稳。功率很小时个别充电器会判成电流太小而停充，模块会自动放开限流 30 秒重新握手，再按设定功率接管。</div>' : '') +
       (m === 2 ? '<div class="note warn" style="margin-top:10px">极速快充不锁功率，靠温度线保护；电池会很热，不建议边充边玩大型游戏。</div>' : '') +
       ((m === 2 || m === 3) && num(o.fcccOn, 0) === 1 ? '<div class="note ok" style="margin-top:10px">FCCC 已开启：到 '+ (fcccUp / 10).toFixed(1) +'℃ 先按档位降电流，只有硬停 '+ ((num(o.hardT, 470) > 0 ? num(o.hardT, 470) : 470) / 10).toFixed(0) +'℃ 才真正停充。</div>' : '') +
-      (m === 4 ? '<div class="note ok" style="margin-top:10px">交给手机：模块只做温度保护，不主动改充电电流、不写任何充电节点。</div>' : '') +
+      ((m === 1 || m === 4) && (o.fcccCfg !== undefined ? num(o.fcccCfg, 0) === 1 : num(o.fcccOn, 0) === 1) ? '<div class="note warn" style="margin-top:10px">FCCC 现在是开着的，但这个档位不执行（低温档刻意压功率、原厂档完全不介入）。切到「自己调」或「极速快充」才会生效。</div>' : '') +
+      (m === 4 ? '<div class="note" style="margin-top:10px">交给手机：模块完全不介入，连温度保护也不做——充电电流、停充、温度全都由手机原厂策略决定。</div>' : '') +
       '</div>';
     var foot = '';
     if (!cur) { foot += '<button id="mdSwitch" class="btn btn-primary">切到这个档位</button>'; }
@@ -1254,6 +1256,7 @@
   function openFcccPanel() {
     var o = last || {};
     var on = num(o.fcccOn, 0) === 1;
+    var cfgOn = o.fcccCfg !== undefined ? num(o.fcccCfg, 0) === 1 : on;
     var mode = String(num(o.fcccMode, 3));
     var chips = '';
     for (var i = 0; i < FCCC_MODES.length; i++) {
@@ -1261,8 +1264,8 @@
     }
     var body = '<div class="sec"><div class="sec-title">策略开关</div>' +
       '<div class="swline"><span class="swtxt"><b>按温度自动调充电电流</b><small>关掉就完全回到旧行为（只有最大电流上限）</small></span>' +
-      '<label class="switch"><input type="checkbox" id="fcccOn"' + (on ? ' checked' : '') + '><i></i></label></div>' +
-      '<div class="note" id="fcccLive">' + (on ? '正在读取实发电流…' : '现在没有开。开着的时候这里会显示守护每一拍算出来的实发电流。') + '</div></div>' +
+      '<label class="switch"><input type="checkbox" id="fcccOn"' + (cfgOn ? ' checked' : '') + '><i></i></label></div>' +
+      '<div class="note" id="fcccLive">' + (on ? '正在读取实发电流…' : (cfgOn ? '已开启，但当前档位不执行，切到「自己调」或「极速」才会生效。' : '现在没有开。开着的时候这里会显示守护每一拍算出来的实发电流。')) + '</div></div>' +
       '<div class="sec" style="margin-top:12px"><div class="sec-title">目标与温度线</div><div class="form">' +
       frow('fTgt', '目标电流', '想要的电池侧充电电流', 'mA', num(o.fcccTarget, 12000)) +
       frow('fUp', '降档温度', '到这条线开始往下让电流', '℃', tempC(o.fcccTempUp) === '—' ? '43.0' : tempC(o.fcccTempUp)) +
@@ -1331,11 +1334,22 @@
     if (!el || !last) { return; }
     var o = last;
     var on = num(o.fcccOn, 0) === 1;
+    var cfgOn = o.fcccCfg !== undefined ? num(o.fcccCfg, 0) === 1 : on;
     var box = el.querySelector('#fcccLive');
     if (!box) { return; }
-    if (!on) {
-      var s0 = '现在没有开。开着的时候这里会显示守护每一拍算出来的实发电流。';
+    if (cfgOn && !on) {
+      var s0 = '已开启，但当前档位（低温慢充 / 原厂）不执行 FCCC；切到「自己调」或「极速快充」才生效。';
       if (box.textContent !== s0) { box.textContent = s0; }
+      return;
+    }
+    if (!cfgOn) {
+      var s0b = '现在没有开。开着的时候这里会显示守护每一拍算出来的实发电流。';
+      if (box.textContent !== s0b) { box.textContent = s0b; }
+      return;
+    }
+    if (num(o.fcccErr, 0) === 1) {
+      var s0c = '电流没写进节点（驱动拒写/权限不足），策略未生效；已自动重试，可看日志确认。';
+      if (box.textContent !== s0c) { box.textContent = s0c; }
       return;
     }
     var eff = num(o.fcccEff, 0);
@@ -1422,13 +1436,15 @@
       frow('pCusUp', '自定义停充温度', '「自己调」档用的停充线', '℃', tempC(o.cusTUp) === '—' ? '40' : tempC(o.cusTUp)) +
       frow('pCusDown', '自定义恢复温度', '降回这条线以下才恢复充电', '℃', tempC(o.cusTDown) === '—' ? '37' : tempC(o.cusTDown)) +
       frow('pCusPwr', '自定义功率上限', '填 0 表示不锁功率', 'W', num(o.cusPwr, 45)) +
+      '<div class="swline"><span class="swtxt"><b>强制最大电流</b><small>打开后「自己调」档忽略上面的功率上限，直接按「最大充电电流」跑</small></span>' +
+      '<label class="switch"><input type="checkbox" id="pForceMax"' + (num(o.cusForceMax, 0) === 1 ? ' checked' : '') + '><i></i></label></div>' +
       '</div></div>' +
       '<div class="sec"><div class="sec-title">充电细节</div><div class="form">' +
       frow('pMaxFcc', '最大充电电流', '0 表示不改；太小会充得很慢', 'mA', num(o.maxFcc, 0)) +
       frow('pRamp', '电流爬升步长', '每次调整的幅度，越小越稳', 'mA', num(o.rampStep, 0)) +
       frow('pSched', '熄屏后延迟', '熄屏多久开始接管', '秒', num(o.schedOffDelay, 60)) +
       '</div></div>' +
-      '<div class="note">这些是全局兜底参数，四个档位都会参考。改完点保存，0.5 秒内生效；不确定就点「恢复当前值」。</div>';
+      '<div class="note">这些是全局兜底参数；功率和温度线只对「自己调」档生效，其它档位用各自的固定参数。改完点保存，0.5 秒内生效，<b>不会切换当前档位</b>；不确定就点「恢复当前值」。</div>';
     var foot = '<button id="btnResetP" class="btn btn-ghost">恢复当前值</button>' +
       '<button id="btnSaveP" class="btn btn-primary">保存参数</button>';
     openSheet('params', '高级参数', '不懂就别乱改，默认值最稳', body, foot, function (el) {
@@ -1459,11 +1475,14 @@
     if (p.CUS_T_UP !== undefined && (p.CUS_T_UP < 300 || p.CUS_T_UP > 550)) { toast('停充温度请填 30–55℃', true); return; }
     if (p.CUS_T_DOWN !== undefined && p.CUS_T_UP !== undefined && p.CUS_T_DOWN >= p.CUS_T_UP) { toast('恢复温度要低于停充温度', true); return; }
     if (p.CUS_PWR_W !== undefined && (p.CUS_PWR_W < 0 || p.CUS_PWR_W > 120)) { toast('功率上限请填 0–120W', true); return; }
+    var fm = el.querySelector('#pForceMax');
+    p.CUS_FORCE_MAX = (fm && fm.checked) ? 1 : 0;
+    var curMode = num((last || {}).mode, 0);
     btn.disabled = true;
     call(p).then(function (o) {
       btn.disabled = false;
       if (!o || o.ok !== 1) { throw new Error((o && o.msg) || '保存失败'); }
-      toast('参数已保存');
+      toast(curMode === 3 ? '参数已保存' : '参数已保存（在「自己调」档生效，档位没变）');
       guardFull();
       return refresh(true, true);
     }).catch(function (e) {
@@ -1865,10 +1884,18 @@
     var fsub = el.querySelector('[data-tool-sub="fccc"]');
     if (fsub) {
       var feff = num(last.fcccEff, 0);
-      fsub.textContent = num(last.fcccOn, 0) === 1
-        ? (feff > 0 ? '已开启 · 实发 ' + feff + 'mA（目标 ' + num(last.fcccTarget, 0) + 'mA）'
-                    : '已开启 · 等下一拍出数（停充时为 0）')
-        : '未开启 · 按温度分档调充电电流，纯脚本实现';
+      var fcfg = last.fcccCfg !== undefined ? num(last.fcccCfg, 0) === 1 : num(last.fcccOn, 0) === 1;
+      var fon = num(last.fcccOn, 0) === 1;
+      if (!fcfg) {
+        fsub.textContent = '未开启 · 按温度分档调充电电流，纯脚本实现';
+      } else if (!fon) {
+        fsub.textContent = '已开启但本档不执行（低温/原厂）';
+      } else if (num(last.fcccErr, 0) === 1) {
+        fsub.textContent = '已开启 · 电流写入失败，看日志';
+      } else {
+        fsub.textContent = feff > 0 ? '已开启 · 实发 ' + feff + 'mA（目标 ' + num(last.fcccTarget, 0) + 'mA）'
+                                    : '已开启 · 等下一拍出数（停充时为 0）';
+      }
     }
   }
 
@@ -1903,25 +1930,28 @@
 
   function openFanPanel() {
     var o = last || {};
-    var ok = num(o.fanOk, 0) === 1;
-    var body = '<div class="sec"><div class="bigval" style="padding-top:0"><b style="font-size:34px">' + (ok ? '可用' : '不可用') + '</b>' +
+    /* ★ v2.9.1：可用性看「有没有硬件」(fanCap)，不能看 fanOk——
+       fanOk 要求风扇已经开着且进程在跑，没开时永远是 0，按钮被禁死，形成死循环。 */
+    var cap = num(o.fanCap, 0) === 1;
+    var on = num(o.fanOk, 0) === 1;
+    var body = '<div class="sec"><div class="bigval" style="padding-top:0"><b style="font-size:34px">' + (cap ? (on ? '运行中' : '可用 · 当前关闭') : '不支持') + '</b>' +
       '<span>风扇增强会让散热更快，但可能更吵、更费电</span></div>' +
-      (ok ? '<div class="note">有些机器风扇节点是只读的，打开没反应就是内核没给权限，不是模块坏了。</div>' :
+      (cap ? '<div class="note">有些机器风扇节点是只读的，打开没反应就是内核没给权限，不是模块坏了。</div>' :
         '<div class="note warn">这台机器没检测到可控风扇节点。散热靠系统温控就够了，不用强行开。</div>') + '</div>';
-    var foot = '<button id="fanOn" class="btn btn-primary"' + (!ok ? ' disabled' : '') + '>打开风扇</button>' +
-      '<button id="fanOff" class="btn btn-ghost"' + (!ok ? ' disabled' : '') + '>交给系统</button>';
-    openSheet('fan', '风扇增强', ok ? '本机支持' : '本机不支持', body, foot, function (el) {
+    var foot = '<button id="fanOn" class="btn btn-primary"' + (!cap ? ' disabled' : '') + '>打开风扇</button>' +
+      '<button id="fanOff" class="btn btn-ghost"' + (!cap ? ' disabled' : '') + '>关闭风扇</button>';
+    openSheet('fan', '风扇增强', cap ? '本机支持' : '本机不支持', body, foot, function (el) {
       var a = el.querySelector('#fanOn');
       if (a) { a.onclick = function () { fanCtl('on'); }; }
       var b = el.querySelector('#fanOff');
-      if (b) { b.onclick = function () { fanCtl('auto'); }; }
+      if (b) { b.onclick = function () { fanCtl('off'); }; }
     });
   }
 
   function fanCtl(v) {
     call({ act: 'fan', v: v }).then(function (o) {
       if (!o || o.ok !== 1) { throw new Error((o && o.msg) || '操作失败'); }
-      toast(v === 'on' ? '风扇已打开' : '风扇已交给系统');
+      toast(v === 'on' ? '风扇已打开' : '风扇已关闭（模块不再接管）');
       closeTop();
       return refresh(true, true);
     }).catch(function (e) { toast(e.message || String(e), true); });

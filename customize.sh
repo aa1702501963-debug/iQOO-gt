@@ -130,6 +130,18 @@ if [ -f "$CONF" ]; then
 fi
 [ "$_mig" = "1" ] && ui_print "- 低温慢充功率已更新：15W 以内（你手动改过的其它数值不会被覆盖）"
 
+# ---- v2.9.1：「自己调」档改回按功率上限执行 ----
+# 旧默认 CUS_FORCE_MAX=1 会让「自定义功率上限」完全失效（永远走最大电流），
+# 而这个开关以前在界面上根本不存在，所以现存配置里的 1 基本都是旧默认值。
+if ! grep -q '^FORCE_MAX_MIGRATED=' "$STATE" 2>/dev/null; then
+    _fm=$(sed -n 's/^CUS_FORCE_MAX=//p' "$CONF" 2>/dev/null | head -n1)
+    if [ "$_fm" = "1" ]; then
+        sed -i 's/^CUS_FORCE_MAX=1$/CUS_FORCE_MAX=0/' "$CONF" 2>/dev/null
+        ui_print "- 「自己调」档已改为按功率上限执行（旧版强制最大电流，功率设置无效）"
+    fi
+    echo "FORCE_MAX_MIGRATED=1" >> "$STATE" 2>/dev/null
+fi
+
 # ============================================================
 #  ④ 探测本机实际节点（决定功能可用性，仅记录不阻断）
 # ============================================================

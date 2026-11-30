@@ -70,8 +70,15 @@ upd_fetch() {
 
 # 极简 JSON 取值：只用于 update.json 这种单层对象
 upd_get() {
-    printf '%s' "$1" | tr -d '\r\n' \
-        | sed -n "s/.*\"$2\"[[:space:]]*:[[:space:]]*\"\{0,1\}\([^\",}]*\)\"\{0,1\}.*/\1/p" | head -n1
+    # ★ v2.9.1：字符串值改成「一直取到下一个引号」，不再在英文逗号处截断
+    #   （更新日志里只要出现英文逗号，旧正则就会把后半段吃掉）。
+    _ug=$(printf '%s' "$1" | tr -d '\r\n' \
+        | sed -n "s/.*\"$2\"[[:space:]]*:[[:space:]]*\"\([^\"]*\)\".*/\1/p" | head -n1)
+    if [ -z "$_ug" ]; then
+        _ug=$(printf '%s' "$1" | tr -d '\r\n' \
+            | sed -n "s/.*\"$2\"[[:space:]]*:[[:space:]]*\([-0-9][0-9]*\).*/\1/p" | head -n1)
+    fi
+    printf '%s' "$_ug"
 }
 
 # 去掉版本号前导 v，只留数字段，便于比较
@@ -377,6 +384,17 @@ case "$1" in
         # ★ v1.0.3 修复：网页端「风扇」能力徽章读的是 fanOk，但此前后端从未产出该字段，
         #   导致即使 EXT_FAN=1 且 fanctld 正常运行，徽章也永远灰显。
         #   这里按「有硬件 + 已开配置 + 进程在跑」三条件给值，全部满足才算 fanOk=1。
+        # ★ v2.9.1：FCCC 状态分三层 —— 配置(fcccCfg) / 本档是否执行(fcccOn) / 是否暂停(fcccPaused)
+        #   旧版只报配置，低温档、原厂档、守护停了都还显示「已开启 + 实发 X mA」。
+        _FCCC_CFG=${C_FCCC_EN:-0}; case "$_FCCC_CFG" in 1) ;; *) _FCCC_CFG=0 ;; esac
+        _FCCC_ON=0
+        case "$MODE" in 2|3) [ "$_FCCC_CFG" = "1" ] && _FCCC_ON=1 ;; esac
+        _FCCC_PAUSED=0
+        [ "$_FCCC_CFG" = "1" ] && [ "$_FCCC_ON" = "0" ] && _FCCC_PAUSED=1
+        if [ "$_FCCC_ON" != "1" ] || [ "$DM" != "1" ]; then _FCCC_EFF=0; _FCCC_STG=0; fi
+        _FCCC_ERR=$(state_get FCCC_ERR); case "$_FCCC_ERR" in 1) ;; *) _FCCC_ERR=0 ;; esac
+        [ "$_FCCC_ON" = "1" ] || _FCCC_ERR=0
+
         FAN_CAP=0      # 硬件能力：存在 /dev/fanpwm 才算有风扇
         [ -e /dev/fanpwm ] && FAN_CAP=1
         FAN_ON=0       # 控制层是否已开启（读增强层配置，缺失按关）
@@ -388,7 +406,7 @@ case "$1" in
         if [ -n "$_fp" ] && kill -0 "$_fp" 2>/dev/null; then FAN_RUN=1; fi
         FAN_OK=0
         [ "$FAN_CAP" = "1" ] && [ "$FAN_ON" = "1" ] && [ "$FAN_RUN" = "1" ] && FAN_OK=1
-        printf '{"ok":1,"mode":%s,"modeName":"%s","temp":%s,"tempC":%s,"soc":%s,"vbat":%s,"ibat":%s,"pw":%s,"pwin":%s,"direct":%s,"directReal":%s,"keepSoc":"%s/%s","daemon":%s,"pid":"%s","forceActive":%s,"forceVal":%s,"upper":"%s","origUpper":"%s","tUp":%s,"tDown":%s,"pwrCap":%s,"forceMax":%s,"cusTUp":%s,"cusTDown":%s,"cusPwr":%s,"cusForceMax":%s,"hardT":%s,"protoMask":%s,"protoLive":"%s","protoOnline":"%s","stale":%s,"status":"%s","screen":"%s","effTUp":%s,"effTDown":%s,"effPwrCap":%s,"lowPwrOff":%s,"extTUpOn":%s,"extTDownOn":%s,"boostMaxSoc":%s,"maxFcc":%s,"sched":"%s","schedRemain":%s,"schedOffDelay":%s,"schedOnDelay":%s,"rampStep":%s,"fairSched":%s,"pwrOn":%s,"pwrOff":%s,"tUpOn":%s,"tUpOff":%s,"tDownOn":%s,"tDownOff":%s,"tpoffActive":%s,"realTemp":%s,"fanOk":%s,"fanCap":%s,"plat":"%s","platName":"%s","socModel":"%s","brand":"%s","model":"%s","device":"%s","profile":"%s","profileAdded":%s,"profileUpdated":%s,"profileKept":%s,"fcccOn":%s,"fcccMode":%s,"fcccTarget":%s,"fcccTempUp":%s,"fcccTempDown":%s,"fcccDeadzone":%s,"fcccClamp":%s,"fcccEff":%s,"fcccStage":%s}'\
+        printf '{"ok":1,"mode":%s,"modeName":"%s","temp":%s,"tempC":%s,"soc":%s,"vbat":%s,"ibat":%s,"pw":%s,"pwin":%s,"direct":%s,"directReal":%s,"keepSoc":"%s/%s","daemon":%s,"pid":"%s","forceActive":%s,"forceVal":%s,"upper":"%s","origUpper":"%s","tUp":%s,"tDown":%s,"pwrCap":%s,"forceMax":%s,"cusTUp":%s,"cusTDown":%s,"cusPwr":%s,"cusForceMax":%s,"hardT":%s,"protoMask":%s,"protoLive":"%s","protoOnline":"%s","stale":%s,"status":"%s","screen":"%s","effTUp":%s,"effTDown":%s,"effPwrCap":%s,"lowPwrOff":%s,"extTUpOn":%s,"extTDownOn":%s,"boostMaxSoc":%s,"maxFcc":%s,"sched":"%s","schedRemain":%s,"schedOffDelay":%s,"schedOnDelay":%s,"rampStep":%s,"fairSched":%s,"pwrOn":%s,"pwrOff":%s,"tUpOn":%s,"tUpOff":%s,"tDownOn":%s,"tDownOff":%s,"tpoffActive":%s,"realTemp":%s,"fanOk":%s,"fanCap":%s,"plat":"%s","platName":"%s","socModel":"%s","brand":"%s","model":"%s","device":"%s","profile":"%s","profileAdded":%s,"profileUpdated":%s,"profileKept":%s,"fcccCfg":%s,"fcccOn":%s,"fcccPaused":%s,"fcccErr":%s,"fcccMode":%s,"fcccTarget":%s,"fcccTempUp":%s,"fcccTempDown":%s,"fcccDeadzone":%s,"fcccClamp":%s,"fcccEff":%s,"fcccStage":%s}'\
             "$MODE" "$(mode_name $MODE)" \
             "${TB:-0}" "$TEMPC" \
             "${SOC:-0}" "${VM:-0}" "${IM:-0}" "${PW:-0}" "${PWI:-0}" \
@@ -408,7 +426,7 @@ case "$1" in
             "$(jesc "$(state_get MODEL)")" "$(jesc "$(state_get DEVICE)")" \
             "$(jesc "$(state_get PROFILE)")" \
             "${_PA:-0}" "${_PU:-0}" "${_PK:-0}" \
-            "${C_FCCC_EN:-0}" "${C_FCCC_MD:-3}" "${C_FCCC_TGT:-12000}" \
+            "$_FCCC_CFG" "$_FCCC_ON" "$_FCCC_PAUSED" "$_FCCC_ERR" "${C_FCCC_MD:-3}" "${C_FCCC_TGT:-12000}" \
             "${C_FCCC_UP:-430}" "${C_FCCC_DN:-400}" "${C_FCCC_DZ:-200}" "${C_FCCC_CLM:-0}" \
             "$_FCCC_EFF" "$_FCCC_STG"
         ;;
@@ -440,22 +458,15 @@ case "$1" in
             case "$k" in
                 LOW_PWR_W|LOW_PWR_W_OFF|FAIR_SCHED|LOW_T_UP_OFF|LOW_T_DOWN_OFF|CUS_PWR_W_OFF|CUS_T_UP_OFF|CUS_T_DOWN_OFF|LOW_T_UP|LOW_T_DOWN|EXT_T_UP|EXT_T_DOWN|EXT_T_UP_ON|EXT_T_DOWN_ON|CUS_PWR_W|CUS_T_UP|CUS_T_DOWN|CUS_FORCE_MAX|HARD_T|MAX_FCC|BOOST_MAX_SOC|SCHED_OFF_DELAY|SCHED_ON_DELAY|RAMP_STEP_MA|PROTO_MASK|FCCC_ENABLE|FCCC_MODE|FCCC_TARGET_MA|FCCC_TEMP_UP|FCCC_TEMP_DOWN|FCCC_DEADZONE|FCCC_MAX_CLAMP)
                     valid_val "$k" "$v" || { echo "跳过非法/越界值: $kv"; continue; }
-                    conf_set "$k" "$v"
-                    # 只有改「自控档」专属参数才切到自控；改低温/极致/全局参数不应偷偷换档
-                    case "$k" in CUS_*) _tocus=1 ;; esac ;;
+                    conf_set "$k" "$v" ;;
                 *) echo "未知配置项: $k" ;;
             esac
         done
-        if [ "$_tocus" = "1" ]; then
-            conf_set MODE 3
-            log "参数已保存并生效"
-            do_start >/dev/null
-            echo "参数已保存，并切到「自控」档"
-        else
-            log "参数已保存"
-            [ "$(conf_get MODE 4)" = "4" ] || do_start >/dev/null
-            echo "参数已保存（档位不变）"
-        fi
+        # ★ v2.9.1：不再因为改 CUS_* 就偷偷把档位切到「自己调」。
+        #   旧版在极速/低温档打开「高级参数」，只改个硬停温度，档位就被换掉了。
+        log "参数已保存"
+        [ "$(conf_get MODE 4)" = "4" ] || do_start >/dev/null
+        echo "参数已保存（档位不变）"
         ;;
 
     conf)
