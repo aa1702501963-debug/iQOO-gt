@@ -6,7 +6,7 @@
 - 最低系统：Android 7.0（API 24）
 - 目标系统：Android 13（API 33）
 - APK：[`app-release/iQOO-Charge-Root-v1.0.0.apk`](../app-release/iQOO-Charge-Root-v1.0.0.apk)
-- APK SHA-256：`679a85c5bbf33b8184764084c724297a0b2ed0583f9494a83a3f020c0f7935f3`
+- APK SHA-256：`b26434f1d65db44aed69f7abf61252364c9ff0db2ab4599ad83d59833dcb5e4a`
 
 ## 它是怎么跑的
 

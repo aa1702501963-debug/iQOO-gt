@@ -6,6 +6,7 @@ import org.json.JSONException;
 import org.json.JSONObject;
 
 import java.io.ByteArrayOutputStream;
+import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.util.concurrent.ExecutorService;
@@ -24,6 +25,7 @@ final class RootShell {
 
     private static final ExecutorService EXECUTOR = Executors.newCachedThreadPool();
     private static final Object API_LOCK = new Object();
+    private static volatile String suPath;
     private static volatile int rootState = STATE_CHECKING;
     private static volatile String rootMessage = "正在检测 Root 权限";
 
@@ -95,11 +97,30 @@ final class RootShell {
         });
     }
 
+    /** Magisk / KernelSU / APatch 的 su 不一定都在 PATH 里，按常见位置逐个找。 */
+    private static String findSu() {
+        String cached = suPath;
+        if (cached != null) return cached;
+        String[] candidates = {
+                "/system/bin/su", "/system/xbin/su", "/sbin/su", "/su/bin/su",
+                "/debug_ramdisk/su", "/data/adb/ksu/bin/su", "/data/adb/ap/bin/su",
+                "/data/adb/magisk/su"
+        };
+        for (String path : candidates) {
+            if (new File(path).canExecute()) {
+                suPath = path;
+                return path;
+            }
+        }
+        suPath = "su";
+        return "su";
+    }
+
     private static Result runSu(String command, int timeoutSeconds) {
         Result result = new Result();
         Process process = null;
         try {
-            process = new ProcessBuilder("su", "-c", command).start();
+            process = new ProcessBuilder(findSu(), "-c", command).start();
             final Process running = process;
             ByteArrayOutputStream stdout = new ByteArrayOutputStream();
             ByteArrayOutputStream stderr = new ByteArrayOutputStream();
