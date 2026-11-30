@@ -87,10 +87,17 @@ upd_num() {
 }
 
 do_update() {
-    _cur=$(grep '^version=' "$MODDIR/module.prop" 2>/dev/null | head -n1 | cut -d= -f2)
-    _curc=$(grep '^versionCode=' "$MODDIR/module.prop" 2>/dev/null | head -n1 | cut -d= -f2)
-    [ -n "$_cur" ] || _cur="未知"
+    # 更新检查只对比已安装的 APK 软件；旧版脚本包版本不再参与更新判断。
+    _curc=0
+    if command -v pm >/dev/null 2>&1; then
+        _curc=$(pm dump com.xuehua.iqoocharge 2>/dev/null | sed -n 's/.*versionCode=\([0-9]*\).*/\1/p' | head -n1)
+    fi
     case "$_curc" in ''|*[!0-9]*) _curc=0 ;; esac
+    if [ "$_curc" -gt 0 ]; then
+        _cur="软件 $_curc"
+    else
+        _cur="未安装 APK"
+    fi
 
     _body=""
     _src=""
@@ -134,7 +141,9 @@ do_update() {
 
     _lv=$(upd_get "$_body" version)
     _lvc=$(upd_get "$_body" versionCode)
-    _zip=$(upd_get "$_body" zipUrl)
+    _zip=$(upd_get "$_body" apkUrl)
+    [ -z "$_zip" ] && _zip=$(upd_get "$_body" zipUrl)
+    [ -z "$_zip" ] && _zip=$(upd_get "$_body" url)
     _log=$(upd_get "$_body" changelog)
     [ -n "$_lv" ] || _lv="$_cur"
     case "$_lvc" in ''|*[!0-9]*) _lvc=$(upd_num "$_lv") ;; esac

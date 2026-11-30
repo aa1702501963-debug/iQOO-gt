@@ -38,7 +38,7 @@ final class PowerPage extends ScrollView {
         super(host);
         this.host = host;
         setFillViewport(true);
-        setBackgroundColor(Ui.BG);
+        setBackgroundColor(android.R.color.transparent);
         setClipToPadding(false);
         setPadding(Ui.dp(host, 16), Ui.dp(host, 6), Ui.dp(host, 16), Ui.dp(host, 24));
         LinearLayout content = Ui.col(host);
@@ -336,10 +336,10 @@ final class PowerPage extends ScrollView {
         }
 
         void paintSelected(boolean on) {
-            setBackground(on ? Ui.stroke(0xFF12291F, 13, 0x887FBF9A, 1, host)
-                    : Ui.stroke(Ui.CARD_2, 13, 0x14FFFFFF, 1, host));
-            title.setTextColor(on ? Ui.GREEN : Ui.TEXT);
-            desc.setTextColor(on ? 0xFF9FD3B4 : Ui.DIM);
+            setBackground(on ? Ui.stroke(0x24D8B46A, 13, 0x7AD8B46A, 1, host)
+                    : Ui.stroke(Ui.CARD_2, 13, Ui.LINE, 1, host));
+            title.setTextColor(on ? Ui.GOLD_SOFT : Ui.TEXT);
+            desc.setTextColor(on ? 0xF3E4BD : Ui.DIM);
         }
     }
 }

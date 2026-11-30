@@ -1,20 +1,8 @@
 # Vivo iQOO充电管理、温度伪装
 
-> 作者：雪花 ｜ 原生软件：v2.0.0 (2) ｜ 旧版脚本：v2.9.6 (20906)（已停止更新）
+> 作者：雪花 ｜ 旧版脚本：v3.5 (35000) ｜ 原生软件：v4.0 (40000)
 
 本项目完全免费，开源在 github.com/aa1702501963-debug/iQOO-gt。如果你花钱买了它，说明你被骗了。
-
----
-
-## Android Root 软件版（APK · 原生界面）
-
-把充电管理做成了独立 Android 软件，原生界面，不用 WebView，也不用 KernelSU WebUI。
-
-- 软件版本：**v2.0.0 (2)**；旧版脚本发布已停止更新
-- 下载：[iQOO-Charge-Root-v2.0.0.apk](https://github.com/aa1702501963-debug/iQOO-gt/releases/download/app-v2.0.0/iQOO-Charge-Root-v2.0.0.apk)
-- 源码与编译说明：[app/README.md](app/README.md)
-- 首页右上角显示 Root 授权状态；所有后端操作都通过 `su -c` 执行
-- 打开软件会弹出赞赏码，可选「永久关闭」或「关闭一次」
 
 ---
 
@@ -96,7 +84,7 @@
 
 ## 安装
 
-1. 在 KernelSU / APatch / Magisk 里安装 `iqoo_gt_v2.9.6.zip`
+1. 在 KernelSU / APatch / Magisk 里安装 `iqoo_gt_v3.5.zip`，或直接下载原生软件 APK
 2. 重启手机（第一次装必须重启）
 3. 打开模块卡片 →「打开」进入界面
 

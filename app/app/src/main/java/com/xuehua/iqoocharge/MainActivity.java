@@ -1,11 +1,11 @@
 package com.xuehua.iqoocharge;
 
 import android.app.Activity;
-import android.app.AlertDialog;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.graphics.Color;
 import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
@@ -15,6 +15,7 @@ import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.FrameLayout;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -22,7 +23,7 @@ import android.widget.Toast;
 
 import org.json.JSONObject;
 
-/** 原生主界面：四页底部导航 + Root 状态 + 启动赞赏码。 */
+/** 原生主界面：四页底部导航 + Root 状态 + 启动赞赏码 + 背景音乐。 */
 public final class MainActivity extends Activity {
     static final int PAGE_HOME = 0;
     static final int PAGE_POWER = 1;
@@ -35,7 +36,6 @@ public final class MainActivity extends Activity {
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final View[] pages = new View[4];
     private final LinearLayout[] navItems = new LinearLayout[4];
-    private final TextView[] navIcons = new TextView[4];
     private final TextView[] navLabels = new TextView[4];
 
     private HomePage homePage;
@@ -45,7 +45,9 @@ public final class MainActivity extends Activity {
     private LinearLayout rootBadge;
     private TextView rootBadgeText;
     private View rootBadgeDot;
+    private TextView bgmButton;
     private FrameLayout pageHost;
+    private BgmManager bgm;
 
     private int currentPage = -1;
     private boolean rootGranted;
@@ -64,49 +66,82 @@ public final class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        bgm = new BgmManager(this);
         buildUi();
         switchPage(PAGE_HOME);
         checkRoot();
+        bgm.start();
         handler.postDelayed(() -> {
             if (!isFinishing()) RewardDialog.show(this, false);
         }, 1600);
     }
 
     private void buildUi() {
-        LinearLayout root = Ui.col(this);
+        FrameLayout root = new FrameLayout(this);
         root.setBackgroundColor(Ui.BG);
+
+        ImageView background = new ImageView(this);
+        background.setImageResource(R.drawable.iqoo_bg);
+        background.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        root.addView(background, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+
+        View shade = new View(this);
+        GradientDrawable shadeBg = new GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                new int[]{0x99050A1A, 0x85050A1A, 0xBD040814});
+        shade.setBackground(shadeBg);
+        root.addView(shade, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+
+        LinearLayout content = Ui.col(this);
+        root.addView(content, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
 
         // 顶栏
         LinearLayout header = Ui.row(this);
-        header.setPadding(Ui.dp(this, 18), Ui.dp(this, 10), Ui.dp(this, 14), Ui.dp(this, 8));
+        header.setPadding(Ui.dp(this, 16), Ui.dp(this, 10), Ui.dp(this, 14), Ui.dp(this, 8));
         LinearLayout brand = Ui.row(this);
         TextView logo = Ui.tv(this, "V", 18, Ui.GOLD, true);
         logo.setGravity(Gravity.CENTER);
-        logo.setBackground(Ui.stroke(0xFF101A38, 18, 0x44D8B46A, 1, this));
-        brand.addView(logo, new LinearLayout.LayoutParams(Ui.dp(this, 36), Ui.dp(this, 36)));
+        logo.setBackground(Ui.stroke(0x1AD8B46A, 9, 0x42D8B46A, 1, this));
+        brand.addView(logo, new LinearLayout.LayoutParams(Ui.dp(this, 34), Ui.dp(this, 34)));
         LinearLayout brandText = Ui.col(this);
-        brandText.setPadding(Ui.dp(this, 10), 0, 0, 0);
-        brandText.addView(Ui.tv(this, "iQOO充电管理", 19, Ui.TEXT, true));
-        brandText.addView(Ui.tv(this, "原生软件版 · 星月夜", 9.5f, Ui.MUTED, false));
+        brandText.setPadding(Ui.dp(this, 11), 0, 0, 0);
+        brandText.addView(Ui.tv(this, "iQOO充电管理", 16.5f, Ui.TEXT, true));
+        brandText.addView(Ui.tv(this, "温度伪装 · 快充保护 · 星月夜", 10.5f, Ui.MUTED, false));
         brand.addView(brandText);
         header.addView(brand, new LinearLayout.LayoutParams(0,
                 LinearLayout.LayoutParams.WRAP_CONTENT, 1));
+
+        bgmButton = Ui.tv(this, "♪", 18, bgm.isOn() ? Ui.GOLD : Ui.DIM, true);
+        bgmButton.setGravity(Gravity.CENTER);
+        bgmButton.setClickable(true);
+        bgmButton.setFocusable(true);
+        bgmButton.setBackground(Ui.stroke(0x14141F42, 12, 0x21FFF6DC, 1, this));
+        LinearLayout.LayoutParams bgmLp = new LinearLayout.LayoutParams(Ui.dp(this, 36), Ui.dp(this, 36));
+        bgmLp.rightMargin = Ui.dp(this, 7);
+        bgmButton.setOnClickListener(v -> {
+            bgm.toggle();
+            bgmButton.setTextColor(bgm.isOn() ? Ui.GOLD : Ui.DIM);
+        });
+        header.addView(bgmButton, bgmLp);
 
         rootBadge = Ui.row(this);
         rootBadge.setPadding(Ui.dp(this, 9), Ui.dp(this, 5), Ui.dp(this, 9), Ui.dp(this, 5));
         rootBadge.setClickable(true);
         rootBadge.setFocusable(true);
         rootBadgeDot = new View(this);
-        LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(Ui.dp(this, 6), Ui.dp(this, 6));
+        LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(Ui.dp(this, 7), Ui.dp(this, 7));
         rootBadge.addView(rootBadgeDot, dlp);
-        rootBadgeText = Ui.tv(this, "Root 检测中", 9.5f, Ui.GOLD, true);
+        rootBadgeText = Ui.tv(this, "Root 检测中", 10.5f, Ui.GOLD, true);
         LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         tlp.leftMargin = Ui.dp(this, 5);
         rootBadge.addView(rootBadgeText, tlp);
         rootBadge.setOnClickListener(v -> checkRoot());
         header.addView(rootBadge);
-        root.addView(header);
+        content.addView(header);
 
         // 内容区
         pageHost = new FrameLayout(this);
@@ -123,39 +158,31 @@ public final class MainActivity extends Activity {
             pageHost.addView(p, new FrameLayout.LayoutParams(
                     FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
         }
-        root.addView(pageHost, new LinearLayout.LayoutParams(
+        content.addView(pageHost, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, 0, 1));
 
-        // 底部导航
+        // 底部导航：纯文字
         LinearLayout nav = Ui.row(this);
-        nav.setPadding(Ui.dp(this, 6), Ui.dp(this, 5), Ui.dp(this, 6), Ui.dp(this, 5));
-        nav.setBackground(Ui.stroke(0xFF080F22, 0, 0x14FFFFFF, 1, this));
-        String[] icons = {"⌂", "⚡", "◷", "⚙"};
+        nav.setPadding(Ui.dp(this, 8), Ui.dp(this, 6), Ui.dp(this, 8), Ui.dp(this, 8));
+        nav.setBackground(Ui.stroke(0xBF0A1026, 0, 0x14FFF6DC, 1, this));
         String[] labels = {"首页", "功率", "定时", "设置"};
         for (int i = 0; i < 4; i++) {
             final int index = i;
             LinearLayout item = Ui.col(this);
             item.setGravity(Gravity.CENTER);
-            item.setPadding(0, Ui.dp(this, 5), 0, Ui.dp(this, 5));
+            item.setPadding(0, Ui.dp(this, 7), 0, Ui.dp(this, 7));
             item.setClickable(true);
             item.setFocusable(true);
-            TextView ic = Ui.tv(this, icons[i], 17, Ui.DIM, false);
-            ic.setGravity(Gravity.CENTER);
-            TextView lb = Ui.tv(this, labels[i], 9.5f, Ui.DIM, false);
+            TextView lb = Ui.tv(this, labels[i], 13, Ui.DIM, false);
             lb.setGravity(Gravity.CENTER);
-            item.addView(ic);
-            LinearLayout.LayoutParams llp = new LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-            llp.topMargin = Ui.dp(this, 1);
-            item.addView(lb, llp);
+            item.addView(lb);
             item.setOnClickListener(v -> switchPage(index));
             navItems[i] = item;
-            navIcons[i] = ic;
             navLabels[i] = lb;
             nav.addView(item, new LinearLayout.LayoutParams(0,
                     LinearLayout.LayoutParams.WRAP_CONTENT, 1));
         }
-        root.addView(nav);
+        content.addView(nav);
         setContentView(root);
     }
 
@@ -175,8 +202,7 @@ public final class MainActivity extends Activity {
         else if (page == PAGE_TIMER) timerPage.onShown();
         for (int i = 0; i < 4; i++) {
             boolean on = i == page;
-            navIcons[i].setTextColor(on ? Ui.GREEN : Ui.DIM);
-            navLabels[i].setTextColor(on ? Ui.GREEN : Ui.DIM);
+            navLabels[i].setTextColor(on ? Ui.GOLD : Ui.DIM);
             navItems[i].setBackground(on ? Ui.bg(0x14FFFFFF, 12, this) : null);
         }
     }
@@ -300,19 +326,17 @@ public final class MainActivity extends Activity {
         Api.call(this, "act=log&n=200", o -> {
             String body = o == null ? "" : Ui.clean(o.optString("data", ""));
             if (body.trim().length() == 0) body = "暂无日志";
-            TextView tv = Ui.mono(this, body, 10, Ui.MUTED);
+            TextView tv = Ui.mono(this, body, 10.5f, Ui.MUTED);
             tv.setTextIsSelectable(true);
-            tv.setPadding(Ui.dp(this, 18), Ui.dp(this, 12), Ui.dp(this, 18), Ui.dp(this, 12));
+            tv.setPadding(Ui.dp(this, 12), Ui.dp(this, 10), Ui.dp(this, 12), Ui.dp(this, 12));
             ScrollView sc = new ScrollView(this);
-            sc.setBackgroundColor(Ui.BG);
             sc.addView(tv, new ScrollView.LayoutParams(
                     ScrollView.LayoutParams.MATCH_PARENT, ScrollView.LayoutParams.WRAP_CONTENT));
-            new AlertDialog.Builder(this)
-                    .setTitle("运行日志")
-                    .setView(sc)
-                    .setPositiveButton("关闭", null)
-                    .setNeutralButton("清空", (d, w) -> action("act=logclear", "日志已清空"))
-                    .show();
+            SheetDialog d = SheetDialog.create(this, "运行日志", "最近 200 行");
+            d.addBody(sc);
+            d.ghostButton("清空", () -> action("act=logclear", "日志已清空"));
+            d.primaryButton("关闭", null);
+            d.show();
         });
     }
 
@@ -331,12 +355,14 @@ public final class MainActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        if (bgm != null) bgm.resume();
         handler.removeCallbacks(pollTick);
         handler.postDelayed(pollTick, 300);
     }
 
     @Override
     protected void onPause() {
+        if (bgm != null) bgm.pause();
         handler.removeCallbacks(pollTick);
         super.onPause();
     }
@@ -344,6 +370,7 @@ public final class MainActivity extends Activity {
     @Override
     protected void onDestroy() {
         handler.removeCallbacksAndMessages(null);
+        if (bgm != null) bgm.release();
         super.onDestroy();
     }
 

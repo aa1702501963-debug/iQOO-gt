@@ -42,7 +42,7 @@ final class TimerPage extends ScrollView {
         super(host);
         this.host = host;
         setFillViewport(true);
-        setBackgroundColor(Ui.BG);
+        setBackgroundColor(android.R.color.transparent);
         setClipToPadding(false);
         setPadding(Ui.dp(host, 16), Ui.dp(host, 6), Ui.dp(host, 16), Ui.dp(host, 24));
         LinearLayout content = Ui.col(host);
@@ -70,9 +70,10 @@ final class TimerPage extends ScrollView {
         Ui.add(durCard, Ui.tv(host, "充多久", 15, Ui.TEXT, true), 0, 0, 0, 8);
         LinearLayout durRow = Ui.row(host);
         int[] mins = {30, 60, 90, 120, 180};
+        String[] minuteLabels = {"30分", "1时", "1.5时", "2时", "3时"};
         for (int i = 0; i < mins.length; i++) {
             final int m = mins[i];
-            TextView chip = Ui.chip(host, m + "分", m == selectedDuration);
+            TextView chip = Ui.chip(host, minuteLabels[i], m == selectedDuration);
             durationChips[i] = chip;
             chip.setOnClickListener(v -> {
                 selectedDuration = m;
@@ -80,8 +81,8 @@ final class TimerPage extends ScrollView {
                 paintDurations();
             });
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0,
-                    LinearLayout.LayoutParams.WRAP_CONTENT, 1);
-            lp.rightMargin = i == mins.length - 1 ? 0 : Ui.dp(host, 5);
+                    Ui.dp(host, 42), 1);
+            lp.rightMargin = i == mins.length - 1 ? 0 : Ui.dp(host, 6);
             durRow.addView(chip, lp);
         }
         Ui.add(durCard, durRow, 0, 0, 0, 10);
@@ -111,7 +112,7 @@ final class TimerPage extends ScrollView {
         Ui.add(modeCard, Ui.tv(host, "定时期间自动切到这个档位，结束后保持", 9.5f, Ui.DIM, false),
                 0, 0, 0, 8);
         modeRow = Ui.row(host);
-        String[] labels = {"沿用当前", "低温", "极速", "自己调", "原厂"};
+        String[] labels = {"当前", "低温", "极速", "自控", "原厂"};
         for (int i = 0; i < labels.length; i++) {
             final int m = i;
             TextView chip = Ui.chip(host, labels[i], i == selectedMode);
@@ -121,8 +122,8 @@ final class TimerPage extends ScrollView {
                 paintModes();
             });
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0,
-                    LinearLayout.LayoutParams.WRAP_CONTENT, 1);
-            lp.rightMargin = i == labels.length - 1 ? 0 : Ui.dp(host, 4);
+                    Ui.dp(host, 42), 1);
+            lp.rightMargin = i == labels.length - 1 ? 0 : Ui.dp(host, 6);
             modeRow.addView(chip, lp);
         }
         modeCard.addView(modeRow, new LinearLayout.LayoutParams(
@@ -143,18 +144,18 @@ final class TimerPage extends ScrollView {
         int[] mins = {30, 60, 90, 120, 180};
         for (int i = 0; i < durationChips.length; i++) {
             boolean on = mins[i] == selectedDuration;
-            durationChips[i].setTextColor(on ? Ui.GREEN : Ui.MUTED);
-            durationChips[i].setBackground(on ? Ui.stroke(Ui.GREEN_DARK, 11, 0x557FBF9A, 1, host)
-                    : Ui.stroke(Ui.CARD_2, 11, 0x1FFFFFFF, 1, host));
+            durationChips[i].setTextColor(on ? Ui.GOLD_SOFT : Ui.MUTED);
+            durationChips[i].setBackground(on ? Ui.stroke(0x24D8B46A, 10, 0x7AD8B46A, 1, host)
+                    : Ui.stroke(0x0D0A1128, 10, Ui.LINE, 1, host));
         }
     }
 
     private void paintModes() {
         for (int i = 0; i < modeChips.length; i++) {
             boolean on = i == selectedMode;
-            modeChips[i].setTextColor(on ? Ui.GREEN : Ui.MUTED);
-            modeChips[i].setBackground(on ? Ui.stroke(Ui.GREEN_DARK, 11, 0x557FBF9A, 1, host)
-                    : Ui.stroke(Ui.CARD_2, 11, 0x1FFFFFFF, 1, host));
+            modeChips[i].setTextColor(on ? Ui.GOLD_SOFT : Ui.MUTED);
+            modeChips[i].setBackground(on ? Ui.stroke(0x24D8B46A, 10, 0x7AD8B46A, 1, host)
+                    : Ui.stroke(0x0D0A1128, 10, Ui.LINE, 1, host));
         }
     }
 

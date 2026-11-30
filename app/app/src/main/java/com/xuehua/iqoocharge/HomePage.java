@@ -18,6 +18,8 @@ final class HomePage extends ScrollView {
     private final MainActivity host;
     private final TextView power;
     private final TextView powerUnit;
+    private LinearLayout powerRow;
+    private LinearLayout chartCard;
     private final TextView state;
     private final TextView current;
     private final TextView voltage;
@@ -50,7 +52,7 @@ final class HomePage extends ScrollView {
         super(host);
         this.host = host;
         setFillViewport(true);
-        setBackgroundColor(Ui.BG);
+        setBackgroundColor(android.R.color.transparent);
         setClipToPadding(false);
         setPadding(Ui.dp(host, 16), Ui.dp(host, 6), Ui.dp(host, 16), Ui.dp(host, 24));
 
@@ -61,7 +63,7 @@ final class HomePage extends ScrollView {
         LinearLayout hero = Ui.card(host);
         hero.setBackground(Ui.stroke(0xFF0B1B32, 20, 0x337FBF9A, 1, host));
         Ui.add(hero, Ui.tv(host, "当前充电功率", 11.5f, Ui.MUTED, false), 0, 0, 0, 3);
-        LinearLayout powerRow = Ui.row(host);
+        powerRow = Ui.row(host);
         power = Ui.tv(host, "0.0", 46, Ui.TEXT, true);
         powerUnit = Ui.tv(host, "W", 15, Ui.MUTED, false);
         powerRow.addView(power, new LinearLayout.LayoutParams(
@@ -101,7 +103,7 @@ final class HomePage extends ScrollView {
         Ui.add(content, hero, 0, 0, 0, 12);
 
         // 功率曲线
-        LinearLayout chartCard = Ui.card(host);
+        chartCard = Ui.card(host);
         LinearLayout chartHead = Ui.row(host);
         LinearLayout chartTitle = Ui.col(host);
         chartTitle.addView(Ui.tv(host, "功率曲线", 15, Ui.TEXT, true));
@@ -222,6 +224,8 @@ final class HomePage extends ScrollView {
         power.setText(Ui.one(pw));
         String st = Ui.chargingState(Ui.str(o, "status", "Unknown"));
         boolean charging = "正在充电".equals(st) || "已充满".equals(st) || pw > 0.4;
+        powerRow.setVisibility(charging ? View.VISIBLE : View.GONE);
+        chartCard.setVisibility(charging ? View.VISIBLE : View.GONE);
         state.setText(st);
         state.setTextColor(charging ? Ui.GREEN : Ui.GOLD);
         state.setBackground(Ui.bg(charging ? 0x227FBF9A : 0x22D8B46A, 8, host));
@@ -256,7 +260,7 @@ final class HomePage extends ScrollView {
         double cw = Ui.num(o, "effPwrCap", 0);
         cap.setText(cw > 0 ? Ui.one(cw) + " W" : "不限");
 
-        chart.add((float) Math.max(0, pw));
+        if (charging) chart.add((float) Math.max(0, pw));
     }
 
     private void loadLog() {

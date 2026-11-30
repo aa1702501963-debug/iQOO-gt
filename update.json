@@ -1,6 +1,7 @@
 {
-  "version": "v2.9.6",
-  "versionCode": 20906,
-  "zipUrl": "https://github.com/aa1702501963-debug/iQOO-gt/releases/latest/download/iqoo_gt_v2.9.6.zip",
-  "changelog": "v2.9.6（修复+赞赏码）：①保护进程「真实电池温度 4.2℃」修复：充电中 10~70 的低位读数按 ℃ 处理，并在状态出口再兜底；②设置页新增雪花赞赏码和感谢说明，可点开大图。"
+  "version": "4.0",
+  "versionCode": 40000,
+  "apkUrl": "https://github.com/aa1702501963-debug/iQOO-gt/releases/download/app-v4.0/iQOO-Charge-Root-v4.0.apk",
+  "zipUrl": "https://github.com/aa1702501963-debug/iQOO-gt/releases/download/app-v4.0/iQOO-Charge-Root-v4.0.apk",
+  "changelog": "v4.0 原生软件：去掉 WebView，界面对齐模块版星月夜主题；未充电时隐藏功率曲线；底部导航改为纯文字；弹窗统一为底部弹层；内置背景音乐；更新检查直接下载 APK。"
 }

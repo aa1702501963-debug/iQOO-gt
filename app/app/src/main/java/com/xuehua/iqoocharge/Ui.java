@@ -13,21 +13,22 @@ import android.widget.TextView;
 
 import org.json.JSONObject;
 
-/** 原生界面的尺寸、颜色和常用控件。 */
+/** 原生界面的尺寸、颜色和常用控件，对齐旧版脚本星月夜主题。 */
 final class Ui {
     static final int BG = Color.rgb(5, 10, 26);
-    static final int CARD = Color.rgb(12, 22, 48);
-    static final int CARD_2 = Color.rgb(16, 29, 58);
-    static final int TEXT = Color.rgb(234, 240, 255);
-    static final int MUTED = Color.rgb(138, 154, 184);
-    static final int DIM = Color.rgb(92, 108, 138);
+    static final int CARD = Color.rgb(18, 26, 54);
+    static final int CARD_2 = Color.rgb(24, 34, 68);
+    static final int TEXT = Color.rgb(240, 232, 212);
+    static final int MUTED = Color.rgb(130, 144, 173);
+    static final int DIM = Color.rgb(125, 140, 176);
     static final int GREEN = Color.rgb(127, 191, 154);
     static final int GREEN_DARK = Color.rgb(27, 58, 48);
     static final int GOLD = Color.rgb(216, 180, 106);
+    static final int GOLD_SOFT = Color.rgb(240, 223, 184);
     static final int RED = Color.rgb(207, 127, 140);
     static final int RED_DARK = Color.rgb(59, 30, 39);
-    static final int BLUE = Color.rgb(126, 170, 240);
-    static final int LINE = 0x1FFFFFFF;
+    static final int BLUE = Color.rgb(143, 184, 196);
+    static final int LINE = 0x12FFF6DC;
 
     private Ui() {}
 
@@ -88,30 +89,52 @@ final class Ui {
     static LinearLayout card(Context c) {
         LinearLayout l = col(c);
         l.setPadding(dp(c, 16), dp(c, 15), dp(c, 16), dp(c, 15));
-        l.setBackground(stroke(CARD, 18, LINE, 1, c));
+        l.setBackground(stroke(0xE6141C3A, 18, LINE, 1, c));
         return l;
     }
 
     static TextView button(Context c, String text, boolean primary) {
-        TextView b = tv(c, text, 14, primary ? Color.rgb(7, 18, 14) : TEXT, true);
+        TextView b = tv(c, text, 13, primary ? GOLD_SOFT : TEXT, true);
         b.setGravity(Gravity.CENTER);
         b.setMinHeight(dp(c, 44));
         b.setPadding(dp(c, 14), dp(c, 10), dp(c, 14), dp(c, 10));
-        b.setBackground(primary ? bg(GREEN, 13, c) : stroke(CARD_2, 13, LINE, 1, c));
+        b.setBackground(primary ? stroke(0x29D8B46A, 12, 0x6BD8B46A, 1, c)
+                : stroke(0x09FFF6DC, 12, 0x17FFF6DC, 1, c));
+        b.setClickable(true);
+        b.setFocusable(true);
+        return b;
+    }
+
+    static TextView dangerButton(Context c, String text) {
+        TextView b = tv(c, text, 13, Color.rgb(226, 164, 173), true);
+        b.setGravity(Gravity.CENTER);
+        b.setMinHeight(dp(c, 44));
+        b.setPadding(dp(c, 14), dp(c, 10), dp(c, 14), dp(c, 10));
+        b.setBackground(stroke(0x1ACF7F8C, 12, 0x4DCF7F8C, 1, c));
         b.setClickable(true);
         b.setFocusable(true);
         return b;
     }
 
     static TextView chip(Context c, String text, boolean on) {
-        TextView b = tv(c, text, 12.5f, on ? GREEN : MUTED, on);
+        TextView b = tv(c, text, 12, on ? GOLD_SOFT : MUTED, on);
         b.setGravity(Gravity.CENTER);
-        b.setPadding(dp(c, 11), dp(c, 7), dp(c, 11), dp(c, 7));
-        b.setBackground(on ? stroke(GREEN_DARK, 11, 0x557FBF9A, 1, c)
-                : stroke(CARD_2, 11, LINE, 1, c));
+        b.setSingleLine(true);
+        b.setMinHeight(dp(c, 38));
+        b.setPadding(dp(c, 10), dp(c, 8), dp(c, 10), dp(c, 8));
+        b.setBackground(on ? stroke(0x24D8B46A, 10, 0x7AD8B46A, 1, c)
+                : stroke(0x0D0A1128, 10, LINE, 1, c));
         b.setClickable(true);
         b.setFocusable(true);
         return b;
+    }
+
+    static TextView note(Context c, String text) {
+        TextView t = tv(c, text, 11.5f, MUTED, false);
+        t.setLineSpacing(0, 1.6f);
+        t.setPadding(dp(c, 12), dp(c, 10), dp(c, 12), dp(c, 10));
+        t.setBackground(stroke(0x8C101A3A, 13, LINE, 1, c));
+        return t;
     }
 
     static void add(LinearLayout parent, View child, float l, float t, float r, float b) {
