@@ -10,7 +10,7 @@
   var $ = function (id) { return document.getElementById(id); };
   var APP_NAME = 'Vivo iQOO充电管理';
   var APP_FULL = 'Vivo iQOO充电管理、温度伪装';
-  var APP_VER = 'v3.8';
+  var APP_VER = 'v3.8.2';
 
   /* ---------------- KSU / APatch 桥接探测 ---------------- */
   var KSU = null;
@@ -461,7 +461,15 @@
     if (num(o.tpoffActive, 0) === 1 && num(o.realTemp, -1) >= 0) {
       warns.push('温度伪装开着：界面读数已伪装，控温仍按真实温度 ' + realTempC(o) + '℃ 判断。');
     }
-    if (num(o.direct, 0) === 1) { warns.push('温度到线，模块已暂停充电降温；温度降下来会自动恢复。'); }
+    if (num(o.socHold, 0) === 1) {
+      warns.push('已达到本次充电上限，模块已暂停充电；关闭上限或重新插拔充电器后恢复。');
+      /* ★ v3.8.2：上限停充时温度也可能已经到硬停线，两条都要说，不能只显示上限 */
+      if (num(o.direct, 0) === 1 && num(o.hardT, 0) > 0 && num(o.realTemp, -1) >= num(o.hardT, 0)) {
+        warns.push('同时温度已到硬停线（' + (num(o.hardT, 0) / 10).toFixed(1) + '℃），关掉上限也不会立刻恢复充电。');
+      }
+    } else if (num(o.direct, 0) === 1) {
+      warns.push('温度到线，模块已暂停充电降温；温度降下来会自动恢复。');
+    }
     if (m !== 4 && num(o.daemon, 1) !== 1) { warns.push('保护进程没在运行，温度保护不会生效；去「高级工具」启动。'); }
     var wb = $('warnBox');
     if (wb) {
@@ -1276,7 +1284,7 @@
         call({ act: 'pwrlimit', v: v }).then(function (o) {
           if (!o || o.ok !== 1) { throw new Error((o && o.msg) || '设置失败'); }
           guardFull();
-          toast(v + 'mA · ' + (o.msg || '已设置'));
+          toast(v + 'mA · ' + (o.msg || '已设置'), num(o.warn, 0) === 1);
         })['catch'](function (e) { toast('设置失败：' + (e.message || e), true); });
       }, 500);
         rng.addEventListener('input', function () { if (val) { val.textContent = rng.value; } });
@@ -1295,7 +1303,7 @@
           if (val) { val.textContent = sug; }
           call({ act: 'pwrlimit', v: sug }).then(function (o) {
             if (!o || o.ok !== 1) { throw new Error((o && o.msg) || '设置失败'); }
-            toast('已用机型建议值 ' + sug + 'mA');
+            toast('已用机型建议值 ' + sug + 'mA' + (o.msg ? '（' + o.msg + '）' : ''), num(o.warn, 0) === 1);
           }).catch(function (e) { toast('设置失败：' + (e.message || e), true); });
         };
       }
@@ -2079,7 +2087,7 @@
         call({ act: 'pwrlimit', v: v }).then(function (o) {
           if (!o || o.ok !== 1) { throw new Error((o && o.msg) || '设置失败'); }
           guardFull();
-          toast(v + 'mA · ' + (o.msg || '已设置'));
+          toast(v + 'mA · ' + (o.msg || '已设置'), num(o.warn, 0) === 1);
         })['catch'](function (e) { toast('设置失败：' + (e.message || e), true); });
       }, 500);
       rng.addEventListener('input', function () { if (val) { val.textContent = rng.value; } });
@@ -2094,7 +2102,7 @@
         call({ act: 'pwrlimit', v: powerSug }).then(function (o) {
           if (!o || o.ok !== 1) { throw new Error((o && o.msg) || '设置失败'); }
           guardFull();
-          toast('已用机型建议值 ' + powerSug + 'mA');
+          toast('已用机型建议值 ' + powerSug + 'mA' + (o.msg ? '（' + o.msg + '）' : ''), num(o.warn, 0) === 1);
         })['catch'](function (e) { toast('设置失败：' + (e.message || e), true); });
       };
     }
@@ -2528,8 +2536,10 @@
   function autoCheckUpdate() {
     if (updAutoTried) { return; }
     updAutoTried = true;
-    /* 不 await、不挡首屏：网络不通最多在后台空转几秒 */
-    call({ act: 'update' }).then(function (o) {
+    /* ★ v3.8.2：每次打开都真查一次（force=1 绕过后端 10 分钟缓存）。
+       旧版这里不带 force，10 分钟内重新打开拿到的是旧缓存，刚发版会看不到更新。
+       不 await、不挡首屏：网络不通最多在后台空转几秒。 */
+    call({ act: 'update', force: 1 }).then(function (o) {
       if (!o || o.ok !== 1 || num(o.hasUpdate, 0) !== 1) { return; }
       updInfo = o;
       if (updSkipped(txt(o.latest, ''))) { return; }
@@ -2564,7 +2574,7 @@
       '<div class="bigval" style="padding-top:0"><b style="font-size:26px" id="updCur">' + APP_VER + '</b>' +
       '<span>当前安装的版本</span></div>' +
       '<div id="updBox" class="note" style="margin-top:10px">正在检查更新…</div>' +
-      '<div class="note" style="margin-top:8px">打开 WebUI 会自动检查一次；仓库：github.com/aa1702501963-debug/iQOO-gt</div></div>';
+      '<div class="note" style="margin-top:8px">每次打开 WebUI 都会自动检查更新；仓库：github.com/aa1702501963-debug/iQOO-gt</div></div>';
     var foot = '<button id="updCheck" class="btn btn-primary">重新检查</button>' +
       '<button id="updLater" class="btn btn-ghost">稍后</button>' +
       '<button id="updDone" class="btn btn-ghost">完成</button>';

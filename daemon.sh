@@ -63,6 +63,7 @@ if [ "$(state_get DIRECT)" = "1" ]; then
 fi
 
 DIRECT=0
+state_set DIRECT_SRC ""
 state_set DIRECT_LIMIT ""      # v2.9.1：清掉上次运行残留的「停充前限流」
 PROTO_TOUCHED=0
 TICK=0
@@ -83,6 +84,7 @@ enter_direct() {
     upper_set "$ORIG"
     DIRECT=1
     state_set DIRECT 1
+    state_set DIRECT_SRC temp      # v3.8.2：温度/策略造成的停充，不参与上限释放
     force_off
     APPLIED=""
     RAMP_CUR=""
@@ -174,7 +176,7 @@ apply_action() {
             fi ;;
         release)
             keep_off; force_off; proto_off; upper_set "$ORIG"
-            DIRECT=0; POLICY_DIRECT=0; state_set DIRECT 0
+            DIRECT=0; POLICY_DIRECT=0; state_set DIRECT 0; state_set DIRECT_SRC ""
             APPLIED=""; RAMP_CUR=""
             log "按设置交回手机自己充电" ;;
         schedule_charge)
@@ -455,6 +457,28 @@ while :; do
             fi ;;
     esac
 
+    # ★ v3.8.2：上限被关闭/调高后，由守护自己释放停充。
+    #   不能在 ctl 里直接 keep_off——守护内存里 DIRECT 仍是 1，下一拍会把它
+    #   当成「温度停充被外部放开」，在 40~47℃ 又 keep_on，出现「关了上限还停充」。
+    #   也不能在 ≥HARD 时放开——那是温度保护，放开会满流充电升温。
+    if [ "$DIRECT" = "1" ]; then
+        _src=$(state_get DIRECT_SRC)
+        # 老版本升级上来没有 DIRECT_SRC：按 SOC_HOLD 推断一次
+        [ -n "$_src" ] || { [ "$SOC_HOLD" = "1" ] && _src=soc; }
+        if [ "$_src" = "soc" ]; then
+            _dh=$(conf_get HARD_T 470)
+            case "$_dh" in ''|*[!0-9]*) _dh=470 ;; esac
+            [ "$_dh" -lt 300 ] && _dh=470
+            [ "$_dh" -gt 600 ] && _dh=600
+            soc_limit_apply "$SOC_LIM" "${SOC:-0}" soc "${TB:-0}" "$_dh"
+            case $? in
+                1) log "充电上限已关闭或调高（当前 ${SOC}%），已恢复充电" ;;
+                2) log "充电上限已取消，但温度 ${TB} 已到硬停线，继续停充降温" ;;
+                3) log "充电上限已取消，但停充没放开，下一拍重试" ;;
+            esac
+        fi
+    fi
+
     NAT=0   # 每拍重置（0 = 本拍没算/未知）：否则极致档、直驱、未插电等分支不加 NAT=$(natural_fcc)，
             # CSV 的 natural_ma 列会残留上一拍的旧值，分析时会读错
     if [ -z "$SOC" ] && [ "$(state_get SOC_WARNED)" != "1" ]; then
@@ -500,7 +524,7 @@ while :; do
     if [ "$MODE" = "4" ]; then
         # ---------------- 原厂档：彻底不干预 ----------------
         if [ "$DIRECT" = "1" ]; then
-            keep_off; upper_set "$ORIG"; DIRECT=0; state_set DIRECT 0; EV="STOCK_RELEASE"
+            keep_off; upper_set "$ORIG"; DIRECT=0; state_set DIRECT 0; state_set DIRECT_SRC ""; EV="STOCK_RELEASE"
         fi
         if [ -n "$APPLIED" ] || [ "$PROTO_TOUCHED" = "1" ] || [ "$(rd $DCHG/force_active)" = "1" ] || [ "$(rd $KEEPSOC/force_active)" = "1" ]; then
             keep_off; force_off; proto_off; PROTO_TOUCHED=0; EV="STOCK_RELEASE"
@@ -511,14 +535,14 @@ while :; do
         if [ "$UON" != "1" ]; then
             # ---------------- 未插电：释放一切 ----------------
             if [ "$DIRECT" = "1" ]; then
-                keep_off; upper_set "$ORIG"; DIRECT=0; state_set DIRECT 0
+                keep_off; upper_set "$ORIG"; DIRECT=0; state_set DIRECT 0; state_set DIRECT_SRC ""
             fi
             keep_off; force_off; APPLIED=""; RAMP_CUR=""
             EV="UNPLUGGED"
         elif [ "$TEMP_VALID" != "1" ]; then
             # 温度未知不能当作 0℃：释放模块控制权，交还原厂温控/充电策略。
             keep_off; force_off; upper_set "$ORIG"
-            DIRECT=0; state_set DIRECT 0
+            DIRECT=0; state_set DIRECT 0; state_set DIRECT_SRC ""
             APPLIED=""; RAMP_CUR=""
             EV="TEMP_INVALID"
             if [ "$(state_get TEMP_WARNED)" != "1" ]; then
@@ -527,7 +551,10 @@ while :; do
             fi
         elif [ "$HARD" -gt 0 ] && [ "$TB" -ge "$HARD" ]; then
             # ---------------- 全局硬上限：立刻转直驱 ----------------
-            if [ "$DIRECT" != "1" ]; then
+            # ★ v3.8.2：和 DIRECT 分支一样要自检 keep。外部（ctl release / 重装 /
+            #   内核重置）把 keep 清掉后，内存里 DIRECT 还是 1，会「显示在停充、
+            #   实际满流充电」。keep 不在就补写。
+            if [ "$DIRECT" != "1" ] || [ "$(rd "$KEEPSOC/force_active" 2>/dev/null)" != "1" ]; then
                 if enter_direct; then
                     EV="HARD_DIRECT"; log "温度偏高（${TB}），已暂停充电降温（电量 ${SOC}%）"
                 else
@@ -543,6 +570,7 @@ while :; do
                     SOC_HOLD=1
                     state_set SOC_HOLD 1
                     DIRECT=1; state_set DIRECT 1
+                    state_set DIRECT_SRC soc
                     EV="SOC_HOLD"
                     [ "$SOC_LOGGED" = "$SOC_LIM" ] || {
                         log "充到 ${SOC}%，已达到设定上限 ${SOC_LIM}%，已停止充电"
@@ -573,7 +601,7 @@ while :; do
                     force_on "$_DL" && APPLIED="$_DL"
                 fi
                 state_set DIRECT_LIMIT 0
-                keep_off; upper_set "$ORIG"; DIRECT=0; state_set DIRECT 0
+                keep_off; upper_set "$ORIG"; DIRECT=0; state_set DIRECT 0; state_set DIRECT_SRC ""
                 RAMP_CUR=""
                 EV="RESUME"
                 log "温度降到 ${TB}，已恢复充电"
@@ -583,7 +611,7 @@ while :; do
                     EV="DIRECT_REARM"
                     log "停充被别人放开了，已重新接管（电量 ${SOC}%）"
                 else
-                    DIRECT=0; state_set DIRECT 0
+                    DIRECT=0; state_set DIRECT 0; state_set DIRECT_SRC ""
                     EV="DIRECT_FAIL"
                     log "重新接管停充没成功"
                 fi

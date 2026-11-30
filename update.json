@@ -1,6 +1,6 @@
 {
-  "version": "3.8",
-  "versionCode": 38000,
-  "zipUrl": "https://github.com/aa1702501963-debug/iQOO-gt/releases/download/module-v3.8/iqoo_gt_v3.8.zip",
-  "changelog": "v3.8：修复「永久关闭」在模块升级后失效（标记改到 /data/adb）、标记写入失败时接口脚本会直接退出；充电上限在原厂档/守护未运行时会明确提示不生效；参数页副标题实时刷新；关闭上限不再偷偷拉起守护。"
+  "version": "3.8.2",
+  "versionCode": 38002,
+  "zipUrl": "https://github.com/aa1702501963-debug/iQOO-gt/releases/download/module-v3.8.2/iqoo_gt_v3.8.2.zip",
+  "changelog": "v3.8.2：修复关闭/调高充电上限后仍停充、高温时误放温度保护；HARD 分支补 keep 自检；设置失败不再假报成功；每次打开 WebUI 自动检查更新。"
 }

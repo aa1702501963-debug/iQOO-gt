@@ -100,7 +100,13 @@ out_ok()   { printf '{"ok":1,"data":%s}' "$1"; }
 out_err()  { printf '{"ok":0,"err":"%s"}' "$(jstr "$1")"; }
 
 # ---------- 白名单 ----------
-is_int() { case "$1" in ''|-[0-9]*|[0-9]*) ;; *) return 1 ;; esac; return 0; }
+is_int() {
+    # shell 的 [0-9]* 只约束首字符，像 12abc 也会被误判为整数。
+    _iv=$1
+    case "$_iv" in -*) _iv=${_iv#-} ;; esac
+    case "$_iv" in ''|*[!0-9]*) return 1 ;; esac
+    return 0
+}
 
 in_list() {
     # in_list 值 候选1 候选2 ...
@@ -321,7 +327,12 @@ case "$ACT" in
         if [ "$V" != "0" ] && { [ "$V" -lt 50 ] || [ "$V" -gt 100 ]; }; then
             out_err "电量上限需填 0 或 50~100%"; exit 0
         fi
-        _r=$(sh "$CTL" soclimit "$V" 2>/dev/null)
+        _r=$(sh "$CTL" soclimit "$V" 2>/dev/null); _rc=$?
+        if [ "$_rc" -ne 0 ]; then
+            # ★ v3.8.2：ctl 失败不能再回 ok:1，否则界面弹「成功」但其实没设置成功
+            printf '{"ok":0,"msg":"%s"}' "$(jstr "${_r:-设置失败}")"
+            exit 0
+        fi
         write_then_status "${_r:-（无返回）}"; exit 0
         ;;
 
@@ -530,7 +541,9 @@ case "$ACT" in
             printf '{"ok":1,"msg":"%s"}' "$(jstr "${_r}${_s:+ · $_s}")"
         else
             if [ -n "$_r" ]; then _m="直写节点失败：$_r"; else _m="没有可直接写的电流节点"; fi
-            printf '{"ok":1,"msg":"%s"}' "$(jstr "${_m}${_s:+ · $_s}")"
+            # ★ v3.8.2：节点没写成，但配置已生效（守护会按配置限流）——
+            #   回 ok:1 让界面照常刷新，另带 warn:1 让前端用警示色说明「部分生效」
+            printf '{"ok":1,"warn":1,"msg":"%s"}' "$(jstr "${_m}${_s:+ · $_s}")"
         fi
         exit 0
         ;;

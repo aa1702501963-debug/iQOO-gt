@@ -382,6 +382,61 @@ keep_off() {
 
 keep_state() { echo "$(rd $KEEPSOC/force_active)/$(rd $KEEPSOC/force_val)"; }
 
+# ---------------- 充电上限「该不该释放」的纯判断（v3.8.2）----------------
+# 为什么单独抽出来：上限停充和温度停充共用同一个 keep 通道，守护内存里的
+# DIRECT 只有 1/0。以前关上限时 ctl 直接把 keep 放掉，守护下一拍看到
+# DIRECT=1 又以为「停充被别人清掉」，立刻 keep_on 重新停——关不掉、抬上限也
+# 不恢复。现在停充时记录 DIRECT_SRC（soc/temp/policy），由守护按来源决定。
+#
+# 用法：soc_limit_decision <SOC_LIMIT> <SOC> <DIRECT_SRC> <TB> <HARD_T>
+# 输出：none          不用动（上限还在，或不是上限造成的停充）
+#       release       放开 keep，恢复充电
+#       handoff_temp  上限虽然取消，但温度已到硬停线 → keep 不动，改记 temp
+soc_limit_decision() {
+    _sl=${1:-0}; _soc=${2:-0}; _src=${3:-}; _tb=${4:-0}; _ht=${5:-0}
+    case "$_sl"  in ''|*[!0-9]*) _sl=0  ;; esac
+    case "$_soc" in ''|*[!0-9]*) _soc=0 ;; esac
+    case "$_tb"  in ''|*[!0-9]*) _tb=0  ;; esac
+    case "$_ht"  in ''|*[!0-9]*) _ht=0  ;; esac
+    [ "$_src" = "soc" ] || { echo none; return 0; }
+    # 上限仍在、且电量还没到 → 继续停
+    if [ "$_sl" != "0" ] && [ "$_soc" -lt "$_sl" ]; then :; else
+        [ "$_sl" = "0" ] || { echo none; return 0; }
+    fi
+    # 硬停线以上绝不能因为「关上限」而放开，否则会满流充电升温
+    if [ "$_ht" -gt 0 ] && [ "$_tb" -ge "$_ht" ]; then
+        echo handoff_temp
+    else
+        echo release
+    fi
+}
+
+# 执行上面的决策。依赖调用方已有的 keep_off/upper_set/state_set/log 和
+# 全局 DIRECT / SOC_HOLD / EV / ORIG。
+# 返回：0=没动作  1=已释放  2=交给温度继续停  3=释放失败（下一拍重试）
+soc_limit_apply() {
+    case "$(soc_limit_decision "$1" "$2" "$3" "$4" "$5")" in
+        release)
+            if keep_off; then
+                upper_set "$ORIG"
+                DIRECT=0; state_set DIRECT 0; state_set DIRECT_SRC ""
+                SOC_HOLD=0; state_set SOC_HOLD 0
+                EV="SOC_LIMIT_OFF"
+                return 1
+            fi
+            EV="SOC_LIMIT_OFF_FAIL"
+            return 3
+            ;;
+        handoff_temp)
+            SOC_HOLD=0; state_set SOC_HOLD 0
+            state_set DIRECT_SRC temp
+            EV="SOC_LIMIT_HANDOFF"
+            return 2
+            ;;
+    esac
+    return 0
+}
+
 # 直驱是否【真的】在生效：厂家通道已被我们接管
 keep_active() { [ "$(rd $KEEPSOC/force_active)" = "1" ]; }
 
@@ -709,7 +764,8 @@ real_temp() {
         read -r _rt_cur < "$BAT/current_now" 2>/dev/null
         case "$_rt_cur" in ''|*[!0-9-]*) _rt_cur=0 ;; esac
         [ "$_rt_cur" -lt 0 ] && _rt_cur=$(( -_rt_cur ))
-        [ "$_rt_cur" -gt 300 ] && _rt_chg=1
+        # current_now 的单位是 µA；300mA = 300000µA，不能拿 300 直接比较。
+        [ "$_rt_cur" -gt 300000 ] && _rt_chg=1
         if [ "$_rt_chg" = "1" ]; then
             _best=$(( _best * 10 ))
         elif [ -n "$_rt_ref" ] && [ "$_rt_ref" -gt 150 ] && [ $(( _rt_ref - _best )) -gt 100 ]; then

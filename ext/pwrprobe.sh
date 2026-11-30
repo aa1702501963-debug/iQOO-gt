@@ -193,4 +193,6 @@ case "$1" in
     restore) do_restore ;;
     *) echo "用法: pwrprobe.sh {scan|get|set <mA>|restore}" ;;
 esac
-exit 0
+# 把 scan/get/set/restore 的真实结果传给 WebUI；旧版固定 exit 0 会把写入失败当成功。
+_rc=$?
+exit "$_rc"

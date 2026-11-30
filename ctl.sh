@@ -469,15 +469,24 @@ case "$1" in
             echo "电量上限需在 50~100%"; exit 1
         fi
         conf_set SOC_LIMIT "$_v"
-        # 改了上限就清掉上一次的停充保持，让这一拍立刻按新值重新判断
-        state_set SOC_HOLD 0
         if [ "$_v" = "0" ]; then
+            # ★ v3.8.2：守护在跑时【不能】在这里直接 keep_off。
+            #   守护内存里 DIRECT 仍是 1，下一拍会把它当成「温度停充被外部放开」，
+            #   在 40~47℃ 又重新 keep_on ⇒ 关了上限还在停充。
+            #   只写配置，SOC_HOLD / DIRECT 都留给守护释放（≤3 秒），
+            #   这 3 秒界面还显示「已到 X%」，不会误报成温度停充。
+            if [ -z "$(daemon_pid)" ]; then
+                state_set SOC_HOLD 0
+                if ! keep_off; then
+                    log "关闭充电上限时释放停充失败"
+                    echo "上限已关闭，但停充释放失败，请使用「一键交还」"
+                    exit 1
+                fi
+                state_set DIRECT 0
+                state_set DIRECT_SRC ""
+            fi
             log "已关闭充电上限"
             echo "已关闭充电上限，会一直充到满"
-            # ★ v3.8：只在守护没在跑的时候自己放开停充保持，
-            #   不顺带启动守护——有人是手动把「保护进程」停掉省电的，
-            #   关个上限不该把它偷偷拉起来。
-            [ -n "$(daemon_pid)" ] || keep_off 2>/dev/null
         else
             _mode=$(conf_get MODE 4)
             if [ "$_mode" = "4" ]; then
