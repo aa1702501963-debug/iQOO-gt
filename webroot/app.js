@@ -10,7 +10,7 @@
   var $ = function (id) { return document.getElementById(id); };
   var APP_NAME = 'Vivo iQOO充电管理';
   var APP_FULL = 'Vivo iQOO充电管理、温度伪装';
-  var APP_VER = 'v2.9.6';
+  var APP_VER = 'v3.6';
 
   /* ---------------- KSU / APatch 桥接探测 ---------------- */
   var KSU = null;
