@@ -10,7 +10,7 @@
   var $ = function (id) { return document.getElementById(id); };
   var APP_NAME = 'Vivo iQOO充电管理';
   var APP_FULL = 'Vivo iQOO充电管理、温度伪装';
-  var APP_VER = 'v3.6';
+  var APP_VER = 'v3.7';
 
   /* ---------------- KSU / APatch 桥接探测 ---------------- */
   var KSU = null;
@@ -434,6 +434,7 @@
     setText('tFake', tpFakeTarget());
     setText('tpHeadState', tpSummary());
     setText('setTpSub', tpSummary() + ' ›');
+    setText('setToolsSub', num(o.daemon, 0) === 1 ? '保护进程运行中 · 风扇 · 设备 ›' : '保护进程已停止 · 风扇 · 设备 ›');
 
     var effT = num(o.effTUp, 0);
     var effP = num(o.effPwrCap, 0);
@@ -1915,10 +1916,84 @@
   }
 
   /* =============================================================
+   * v3.7：底部五页导航：首页 / 功率 / 参数 / 定时 / 设置
+   * ============================================================= */
+  function updateParamsSub() {
+    var o = last || {};
+    var cfg = o.fcccCfg !== undefined ? num(o.fcccCfg, 0) === 1 : num(o.fcccOn, 0) === 1;
+    var on = num(o.fcccOn, 0) === 1;
+    var paused = num(o.fcccPaused, 0) === 1;
+    var sub = '按温度分档降流 ›';
+    if (!cfg) { sub = '未开启 · 按温度分档降流 ›'; }
+    else if (!on) { sub = '已开启但本档不执行 ›'; }
+    else if (paused) { sub = '已开启 · 本档暂停 ›'; }
+    else { sub = '已开启 · 实发 ' + num(o.fcccEff, 0) + 'mA ›'; }
+    setText('parFcccSub', sub);
+    setText('setTpSub', tpSummary() + ' ›');
+    setText('setToolsSub', num(o.daemon, 0) === 1 ? '保护进程运行中 · 风扇 · 设备 ›' : '保护进程已停止 · 风扇 · 设备 ›');
+  }
+
+  /* ---------------- 赞赏弹窗：每次打开 WebUI 最多一次 ---------------- */
+  var REWARD_LS = 'iqoo_reward_off';
+  var rewardShown = false;
+
+  function rewardLocalOff() {
+    try { return localStorage.getItem(REWARD_LS) === '1'; } catch (e) { return false; }
+  }
+
+  function openRewardPanel() {
+    openSheet('reward', '赞赏支持', '感谢每一份支持',
+      '<div class="reward-big"><img src="reward.webp" alt="雪花的赞赏码"></div>' +
+      '<div class="note" style="margin-top:10px">扫码请雪花喝杯咖啡。模块一直免费开源，你的支持会让它继续更新。</div>',
+      '<button id="rewardDone" class="btn btn-primary">关闭</button>',
+      function (el) {
+        var b = el.querySelector('#rewardDone'); if (b) { b.onclick = closeAll; }
+      });
+  }
+
+  function paintRewardGate() {
+    openSheet('rewardGate', '赞赏支持', '模块一直免费开源',
+      '<div class="reward-big"><img src="reward.webp" alt="雪花的赞赏码"></div>' +
+      '<div class="note" style="margin-top:10px">扫码请雪花喝杯咖啡。这个模块从第一版到现在一直免费开源，没有广告，也没有收费版。</div>',
+      '<button id="rewardNever" class="btn btn-ghost">永久关闭</button>' +
+      '<button id="rewardOnce" class="btn btn-primary">关闭一次</button>',
+      function (el) {
+        var never = el.querySelector('#rewardNever');
+        if (never) {
+          never.onclick = function () {
+            try { localStorage.setItem(REWARD_LS, '1'); } catch (e) {}
+            call({ act: 'rewardoff' })['catch'](function () {});
+            closeAll();
+            toast('已永久关闭，以后不再弹出');
+          };
+        }
+        var once = el.querySelector('#rewardOnce');
+        if (once) { once.onclick = function () { closeAll(); }; }
+      });
+  }
+
+  function showRewardGate(tries) {
+    if (rewardShown || rewardLocalOff()) { return; }
+    if (sheetStack.length) {
+      if ((tries || 0) >= 6) { return; }
+      setTimeout(function () { showRewardGate((tries || 0) + 1); }, 1200);
+      return;
+    }
+    rewardShown = true;
+    call({ act: 'reward' }).then(function (o) {
+      if (o && o.ok === 1 && num(o.off, 0) === 1) {
+        try { localStorage.setItem(REWARD_LS, '1'); } catch (e) {}
+        return;
+      }
+      paintRewardGate();
+    })['catch'](function () { paintRewardGate(); });
+  }
+
+  /* =============================================================
    * v2.9.5 四页导航：首页 / 功率 / 定时 / 设置
    * ============================================================= */
   function showPage(name) {
-    if (name !== 'home' && name !== 'power' && name !== 'timer' && name !== 'settings') { name = 'home'; }
+    if (name !== 'home' && name !== 'power' && name !== 'params' && name !== 'timer' && name !== 'settings') { name = 'home'; }
     currentPage = name;
     document.querySelectorAll('.page').forEach(function (p) {
       cls(p, 'on', p.id === 'page-' + name);
@@ -1934,6 +2009,9 @@
     } else if (name === 'power') {
       updatePowerPage();
       loadPowerMeta();
+    } else if (name === 'params') {
+      loadTp(true).catch(function () {});
+      updateParamsSub();
     } else if (name === 'timer') {
       loadTimer();
     } else if (name === 'settings') {
@@ -2231,30 +2309,10 @@
     on('setUpdate', function () { openUpdatePanel(); });
     on('setTools', function () { openToolsPanel(); });
     on('setTp', function () { openTpPanel(); });
-    on('setParams', function () { openParams(); });
-    on('setDevice', function () { openDevicePanel(); });
     on('setAbout', function () { openAbout(); });
-    on('setLog', function () {
-      showPage('home');
-      setTimeout(function () {
-        var b = $('logBox');
-        if (b) { b.scrollIntoView({ behavior: 'smooth', block: 'center' }); }
-      }, 80);
-    });
     var qr = $('quickRelease');
     if (qr) { qr.addEventListener('click', doRelease); }
-    var ro = $('rewardOpen');
-    if (ro) {
-      ro.onclick = function () {
-        openSheet('reward', '赞赏支持', '感谢每一份支持',
-          '<div class="reward-big"><img src="reward.webp" alt="雪花的赞赏码"></div>' +
-          '<div class="note" style="margin-top:10px">扫码请雪花喝杯咖啡。模块一直免费开源，你的支持会让它继续更新。</div>',
-          '<button id="rewardDone" class="btn btn-primary">关闭</button>',
-          function (el) {
-            var b = el.querySelector('#rewardDone'); if (b) { b.onclick = closeAll; }
-          });
-      };
-    }
+    on('setReward', function () { openRewardPanel(); });
     var lc = $('logClearHome');
     if (lc) {
       lc.onclick = function () {
@@ -2278,18 +2336,10 @@
     var body = '<div class="sec"><div class="sec-title">保护与设备</div>' +
       toolRow('daemon', '护', '保护进程', num(o.daemon, 0) === 1 ? '运行中，温度保护正常' : '已停止，温度保护不生效', num(o.daemon, 0) === 1 ? '运行中' : '已停止') +
       toolRow('fan', '风', '风扇增强', num(o.fanOk, 0) === 1 ? '本机支持，可按需开启' : '本机没有检测到风扇节点', '') +
-      toolRow('params', '调', '高级参数', '停充温度、功率、电流、延迟', '') +
-      toolRow('pwr', '充', '充电功率', '按机型选档位，直接控制充电电流', '') +
-      toolRow('fccc', '流', '电流策略（FCCC）', '按温度分档调充电电流 · 纯脚本，不装任何二进制', num(o.fcccOn, 0) === 1 ? '已开启' : '未开启') +
-      '<div class="sec-title" style="margin-top:14px">查看</div>' +
       toolRow('device', '机', '设备信息', '型号、平台、SoC、温控档', '') +
-      toolRow('log', '志', '运行日志', '最近 200 行，0.5 秒刷新', '') +
-      toolRow('update', '↻', '检查更新', '对接 GitHub 仓库 · 当前 ' + APP_VER, '') +
-      toolRow('about', 'i', '关于', APP_FULL + ' · ' + APP_VER, '') +
       '</div>';
-    var foot = '<button id="toolsRelease" class="btn btn-danger">一键交还手机</button>' +
-      '<button id="toolsDone2" class="btn btn-ghost">完成</button>';
-    openSheet('tools', '高级工具', '守护 · 风扇 · 日志 · 交还', body, foot, function (el) {
+    var foot = '<button id="toolsDone2" class="btn btn-ghost">完成</button>';
+    openSheet('tools', '高级工具', '守护 · 风扇 · 设备', body, foot, function (el) {
       el.querySelectorAll('[data-tool]').forEach(function (row) {
         row.addEventListener('click', function () {
           var t = row.getAttribute('data-tool');
@@ -2753,7 +2803,7 @@
     initTimerPage();
     initSettingsPage();
     var _pg = String((location.hash || '').replace('#', ''));
-    showPage((_pg === 'power' || _pg === 'timer' || _pg === 'settings') ? _pg : 'home');
+    showPage((_pg === 'power' || _pg === 'params' || _pg === 'timer' || _pg === 'settings') ? _pg : 'home');
 
     var stack = $('sheetStack');
     if (stack) {
@@ -2810,6 +2860,8 @@
     }
 
     bgmInit();
+    /* 赞赏码：打开界面弹一次，可永久关闭 */
+    setTimeout(function () { showRewardGate(0); }, 800);
     refresh(true).catch(function () {});
     loadTp(true).catch(function () {});
     /* 首屏数据先出来，再在后台查更新；后端有 30 分钟缓存 */

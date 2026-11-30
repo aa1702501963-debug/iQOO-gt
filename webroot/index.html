@@ -143,10 +143,26 @@
         <div id="socLimitNote" class="note">充到设定电量自动停充。拔掉充电器再插上会重新判断：低于上限就继续充。</div>
       </section>
 
+    </section>
+
+    <!-- ================= 第 3 页：参数 ================= -->
+    <section class="page" id="page-params">
+      <div class="page-head"><h2>参数</h2><p>高级参数、温度伪装和工具都收在这一页</p></div>
+
       <section class="card home-card">
-        <div class="card-head"><h2>更多参数</h2><span>按需再进</span></div>
+        <div class="card-head"><h2>充电参数</h2><span>默认值最稳</span></div>
         <button class="setrow" data-open="params"><span>高级参数</span><b>停充温度 · 功率 · 电流 ›</b></button>
-        <button class="setrow" data-open="fccc"><span>电流策略 FCCC</span><b>按温度分档降流 ›</b></button>
+        <button class="setrow" data-open="fccc"><span>电流策略 FCCC</span><b id="parFcccSub">按温度分档降流 ›</b></button>
+      </section>
+
+      <section class="card home-card">
+        <div class="card-head"><h2>温度</h2><span>让系统只读到你想给的温度</span></div>
+        <button class="setrow" id="setTp"><span>温度伪装</span><b id="setTpSub">未开启 ›</b></button>
+      </section>
+
+      <section class="card home-card">
+        <div class="card-head"><h2>工具</h2><span>守护 · 风扇 · 设备</span></div>
+        <button class="setrow" id="setTools"><span>高级工具</span><b id="setToolsSub">保护进程 · 风扇增强 · 设备信息 ›</b></button>
       </section>
     </section>
 
@@ -189,37 +205,20 @@
 
     <!-- ================= 第 4 页：设置 ================= -->
     <section class="page" id="page-settings">
-      <div class="page-head"><h2>设置</h2><p>更新、工具与关于</p></div>
+      <div class="page-head"><h2>设置</h2><p>更新、关于与交还</p></div>
 
       <section class="card home-card">
         <div class="card-head"><h2>模块</h2><span id="setVer">—</span></div>
         <button class="setrow" id="setUpdate"><span>检查更新</span><b>GitHub 仓库 ›</b></button>
-        <button class="setrow" id="setTools"><span>高级工具</span><b>守护 · 风扇 · 日志 ›</b></button>
-        <button class="setrow" id="setTp"><span>温度伪装</span><b id="setTpSub">未开启 ›</b></button>
-        <button class="setrow" id="setParams"><span>高级参数</span><b>默认值最稳 ›</b></button>
-        <button class="setrow" id="setDevice"><span>设备信息</span><b>型号 · 平台 · 温控档 ›</b></button>
-      </section>
-
-      <section class="card home-card">
-        <div class="card-head"><h2>查看</h2><span>当前版本</span></div>
-        <button class="setrow" id="setLog"><span>运行日志</span><b>跳到首页日志 ›</b></button>
         <button class="setrow" id="setAbout"><span>关于</span><b id="setAboutSub">雪花 ›</b></button>
+        <button class="setrow" id="setReward"><span>赞赏支持</span><b>扫码请雪花喝杯咖啡 ›</b></button>
       </section>
 
       <button id="quickRelease" class="release-strip">一键交还手机（停止全部干预）</button>
 
-      <section class="card home-card reward-card">
-        <div class="card-head"><h2>赞赏支持</h2><span>感谢</span></div>
-        <p class="reward-text">这个模块从第一版到现在一直免费开源，没有广告，也没有收费版。如果它帮你省了一点时间、少烫了一点手，欢迎扫码请我喝杯咖啡。谢谢每一个使用、反馈和帮忙测试的人。</p>
-        <button id="rewardOpen" class="reward-wrap" type="button" aria-label="查看赞赏码大图">
-          <img class="reward-img" src="reward.webp" alt="雪花的赞赏码" loading="lazy">
-        </button>
-        <p class="reward-note">扫码请雪花喝杯咖啡 · 感谢支持</p>
-      </section>
-
       <footer class="foot">
         <p>Vivo iQOO充电管理、温度伪装 · 星月夜主题</p>
-        <p class="tiny" id="footVer">v3.6 · 雪花</p>
+        <p class="tiny" id="footVer">v3.7 · 雪花</p>
       </footer>
     </section>
 
@@ -229,6 +228,7 @@
 <nav class="tabbar" id="tabbar" aria-label="页面导航">
   <button class="on" data-page="home"><svg viewBox="0 0 24 24"><path d="M4 13h6V4H4v9Zm10 7h6v-9h-6v9ZM4 20h6v-4H4v4Zm10-13h6V4h-6v3Z"/></svg><span>首页</span></button>
   <button data-page="power"><svg viewBox="0 0 24 24"><path d="M13 3 6.5 13H11l-.8 8L17.5 11H12.6L13 3Z"/></svg><span>功率</span></button>
+  <button data-page="params"><svg viewBox="0 0 24 24"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2.2"/><circle cx="9" cy="17" r="2.2"/></svg><span>参数</span></button>
   <button data-page="timer"><svg viewBox="0 0 24 24"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2M9 3h6"/></svg><span>定时</span></button>
   <button data-page="settings"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19 12a7 7 0 0 0-.1-1.2l2-1.5-2-3.4-2.3 1a7 7 0 0 0-2-1.2L14.2 3h-4l-.4 2.7a7 7 0 0 0-2 1.2l-2.3-1-2 3.4 2 1.5A7 7 0 0 0 5 12c0 .4 0 .8.1 1.2l-2 1.5 2 3.4 2.3-1a7 7 0 0 0 2 1.2l.4 2.7h4l.4-2.7a7 7 0 0 0 2-1.2l2.3 1 2-3.4-2-1.5c.1-.4.1-.8.1-1.2Z"/></svg><span>设置</span></button>
 </nav>

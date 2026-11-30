@@ -1,6 +1,6 @@
 {
-  "version": "3.6",
-  "versionCode": 36000,
-  "zipUrl": "https://github.com/aa1702501963-debug/iQOO-gt/releases/download/module-v3.6/iqoo_gt_v3.6.zip",
-  "changelog": "v3.6：新增「充电上限」，可在首页拖到 50~100%，充到设定电量自动停充；拔掉充电器再插上会重新判断，低于上限继续充；其余逻辑与 2.9.6 一致。"
+  "version": "3.7",
+  "versionCode": 37000,
+  "zipUrl": "https://github.com/aa1702501963-debug/iQOO-gt/releases/download/module-v3.7/iqoo_gt_v3.7.zip",
+  "changelog": "v3.7：底栏新增「参数」页，高级参数、电流策略、温度伪装、高级工具都收进去；打开 WebUI 会弹一次赞赏码，可永久关闭或关闭一次；去掉重复入口（功率页更多参数卡、设置页重复行、工具页重复项）。"
 }

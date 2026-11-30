@@ -281,6 +281,20 @@ case "$ACT" in
     ping)
         printf '{"ok":1,"pong":1,"ts":%s}' "$(date +%s 2>/dev/null || echo 0)"
         ;;
+    reward)
+        # v3.7：赞赏弹窗是否被永久关闭（标记文件跨 WebUI 端口/浏览器都有效）
+        if [ -f "$MODDIR/.reward_off" ]; then
+            printf '{"ok":1,"off":1}'
+        else
+            printf '{"ok":1,"off":0}'
+        fi
+        exit 0
+        ;;
+    rewardoff)
+        : > "$MODDIR/.reward_off" 2>/dev/null
+        printf '{"ok":1,"off":1}'
+        exit 0
+        ;;
     mode)
         V=$(qget "$QS" "v")
         [ -n "$V" ] || V=$(qget "$QS" "mode")
