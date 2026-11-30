@@ -695,11 +695,26 @@ real_temp() {
         done
     fi
 
-    # 4) 合理性兜底：电池 25.9℃ 时不可能有个热区只有 3.6℃，这种「个位数」读数
-    #    基本是某平台直接给 ℃ 被当成 0.1℃（_norm_temp2 的参照判断偶发失效时兜底）。
-    if [ -n "$_best" ] && [ "$_best" -ge 20 ] && [ "$_best" -lt 70 ] && \
-       [ -n "$_rt_ref" ] && [ "$_rt_ref" -gt 150 ] && [ $(( _rt_ref - _best )) -gt 100 ]; then
-        _best=$(( _best * 10 ))
+    # 4) 合理性兜底：4.2℃ / 3.6℃ 这种「个位数」读数，基本是某平台直接给 ℃
+    #    被当成 0.1℃（_norm_temp2 的参照判断偶发失效时兜底）。
+    #    ★ v2.9.6：不再只依赖 $BAT/temp 作参照——这台机器上 BAT/temp 本身也可能
+    #    是同一套错单位，参照失效时会把 42 原样留下。充电中（电流 >300mA）电池
+    #    不可能只有 4℃，所以「10~70 且正在充电」直接按 ℃ 处理。
+    if [ -n "$_best" ] && [ "$_best" -ge 10 ] && [ "$_best" -lt 70 ]; then
+        _rt_chg=0
+        _rt_st=""
+        read -r _rt_st < "$BAT/status" 2>/dev/null
+        case "$_rt_st" in Charging|Full) _rt_chg=1 ;; esac
+        _rt_cur=""
+        read -r _rt_cur < "$BAT/current_now" 2>/dev/null
+        case "$_rt_cur" in ''|*[!0-9-]*) _rt_cur=0 ;; esac
+        [ "$_rt_cur" -lt 0 ] && _rt_cur=$(( -_rt_cur ))
+        [ "$_rt_cur" -gt 300 ] && _rt_chg=1
+        if [ "$_rt_chg" = "1" ]; then
+            _best=$(( _best * 10 ))
+        elif [ -n "$_rt_ref" ] && [ "$_rt_ref" -gt 150 ] && [ $(( _rt_ref - _best )) -gt 100 ]; then
+            _best=$(( _best * 10 ))
+        fi
     fi
 
     # 5) 温度伪装开着时：如果所有电池传感器都被改写，扫到的就是伪装值。

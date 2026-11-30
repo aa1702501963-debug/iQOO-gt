@@ -381,6 +381,12 @@ case "$1" in
         KEEP_SRC=$(state_get EXT_TPOFF_ACTIVE); [ "$KEEP_SRC" = "1" ] || KEEP_SRC=0
         RT=$(real_temp_cached)
         case "$RT" in ''|*[!0-9]*) RT=-1 ;; esac
+        # ★ v2.9.6：4.2℃ 这类单位错位的读数，只要电池温度/电流表明正在充电，
+        #    就在状态出口再兜一层（real_temp 内部的参照判断偶发失效时也不会漏）。
+        _im_abs=${IM:-0}; [ "$_im_abs" -lt 0 ] && _im_abs=$(( -_im_abs ))
+        if [ "$RT" -ge 10 ] && [ "$RT" -lt 70 ] && { [ "${TB:-0}" -gt 150 ] || [ "$_im_abs" -gt 300 ]; }; then
+            RT=$(( RT * 10 ))
+        fi
         # ★ v1.0.3 修复：网页端「风扇」能力徽章读的是 fanOk，但此前后端从未产出该字段，
         #   导致即使 EXT_FAN=1 且 fanctld 正常运行，徽章也永远灰显。
         #   这里按「有硬件 + 已开配置 + 进程在跑」三条件给值，全部满足才算 fanOk=1。

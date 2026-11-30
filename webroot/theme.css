@@ -672,3 +672,11 @@ body.sheet-open .tabbar{opacity:0;pointer-events:none}
 .home-card{background:linear-gradient(180deg,rgba(14,22,48,.86),rgba(9,15,34,.84))}
 body.lite .home-card{background:linear-gradient(180deg,rgba(16,24,52,.98),rgba(9,15,34,.98))}
 .setrow span{color:#f0e7d3}
+/* v2.9.6：设置页赞赏码 */
+.reward-card{text-align:center}
+.reward-text{margin:0 0 12px;font-size:12px;line-height:1.75;color:var(--fg2);text-align:left}
+.reward-wrap{display:block;width:190px;max-width:70%;margin:0 auto;padding:8px;border:1px solid rgba(255,246,220,.14);border-radius:16px;background:#fff;box-shadow:0 8px 22px rgba(0,0,0,.28)}
+.reward-wrap:active{transform:scale(.985)}
+.reward-img{display:block;width:100%;height:auto;border-radius:10px}
+.reward-note{margin:10px 0 0;font-size:11px;color:var(--fg3)}
+.reward-big img{display:block;width:100%;height:auto;border-radius:14px;background:#fff}

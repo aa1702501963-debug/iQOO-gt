@@ -10,7 +10,7 @@
   var $ = function (id) { return document.getElementById(id); };
   var APP_NAME = 'Vivo iQOO充电管理';
   var APP_FULL = 'Vivo iQOO充电管理、温度伪装';
-  var APP_VER = 'v2.9.5';
+  var APP_VER = 'v2.9.6';
 
   /* ---------------- KSU / APatch 桥接探测 ---------------- */
   var KSU = null;
@@ -277,6 +277,17 @@
     return (n / 10).toFixed(1);
   }
 
+  /* ★ v2.9.6：真实温度兜底。
+     有些机型 thermal_zone 直接给 ℃，后端偶发把 42 当 0.1℃ 传上来；
+     只要电池温度/电流表明正在充电，4.2℃ 这种读数就不可能是真的，按 42.0℃ 显示。 */
+  function realTempC(o) {
+    var rt = num(o && o.realTemp, -1);
+    var tb = num(o && o.temp, 0);
+    var im = Math.abs(num(o && o.ibat, 0));
+    if (rt >= 10 && rt < 70 && (tb > 150 || im > 300)) { rt = rt * 10; }
+    return tempC(rt);
+  }
+
   /* ---------------- 文案 ---------------- */
   var PLAT_LABEL = {
     qcom: '高通骁龙', mtk: '联发科天玑', exynos: '三星 Exynos',
@@ -388,12 +399,12 @@
     var up = num(o.upper, 0);
     var orig = num(o.origUpper, 0);
     setText('vUpper', up > 0 ? (up + '%' + (orig > 0 && up !== orig ? ' / ' + orig + '%' : '')) : '—');
-    setText('vRtemp', tempC(o.realTemp));
+    setText('vRtemp', realTempC(o));
     setText('dmTxt', num(o.daemon, 0) === 1 ? '运行中' : '已停止');
 
     /* 第 1 页「温度」区：把模块用到的所有温度口径都摊开 */
     setText('tBatt', tempC(o.temp));
-    setText('tReal', tempC(o.realTemp));
+    setText('tReal', realTempC(o));
     var _upT = num(o.effTUp, 0);
     var _dnT = num(o.effTDown, 0);
     var _hdT = num(o.hardT, 0);
@@ -424,7 +435,7 @@
 
     var warns = [];
     if (num(o.tpoffActive, 0) === 1 && num(o.realTemp, -1) >= 0) {
-      warns.push('温度伪装开着：界面读数已伪装，控温仍按真实温度 ' + tempC(o.realTemp) + '℃ 判断。');
+      warns.push('温度伪装开着：界面读数已伪装，控温仍按真实温度 ' + realTempC(o) + '℃ 判断。');
     }
     if (num(o.direct, 0) === 1) { warns.push('温度到线，模块已暂停充电降温；温度降下来会自动恢复。'); }
     if (m !== 4 && num(o.daemon, 1) !== 1) { warns.push('保护进程没在运行，温度保护不会生效；去「高级工具」启动。'); }
@@ -2187,6 +2198,18 @@
     });
     var qr = $('quickRelease');
     if (qr) { qr.addEventListener('click', doRelease); }
+    var ro = $('rewardOpen');
+    if (ro) {
+      ro.onclick = function () {
+        openSheet('reward', '赞赏支持', '感谢每一份支持',
+          '<div class="reward-big"><img src="reward.webp" alt="雪花的赞赏码"></div>' +
+          '<div class="note" style="margin-top:10px">扫码请雪花喝杯咖啡。模块一直免费开源，你的支持会让它继续更新。</div>',
+          '<button id="rewardDone" class="btn btn-primary">关闭</button>',
+          function (el) {
+            var b = el.querySelector('#rewardDone'); if (b) { b.onclick = closeAll; }
+          });
+      };
+    }
     var lc = $('logClearHome');
     if (lc) {
       lc.onclick = function () {
@@ -2281,7 +2304,7 @@
       '<div class="detail-grid">' +
       '<div class="detail-item"><span class="k">当前状态</span><span class="v">' + (on ? '正常守护' : '没有保护') + '</span></div>' +
       '<div class="detail-item"><span class="k">硬停温度</span><span class="v">' + tempC(o.hardT) + '<small>℃</small></span></div>' +
-      '<div class="detail-item"><span class="k">真实电池温度</span><span class="v">' + tempC(o.realTemp) + '<small>℃</small></span></div>' +
+      '<div class="detail-item"><span class="k">真实电池温度</span><span class="v">' + realTempC(o) + '<small>℃</small></span></div>' +
       '</div><div class="note" style="margin-top:10px">停了保护进程，温度伪装仍然可以单独开关，但到线停充、功率限制都不会执行。</div></div>';
     var foot = '<button id="dmStart" class="btn btn-primary"' + (on ? ' disabled' : '') + '>启动保护</button>' +
       '<button id="dmStop" class="btn btn-danger"' + (!on ? ' disabled' : '') + '>停止保护</button>';
