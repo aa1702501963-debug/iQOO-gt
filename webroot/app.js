@@ -10,7 +10,7 @@
   var $ = function (id) { return document.getElementById(id); };
   var APP_NAME = 'Vivo iQOO充电管理';
   var APP_FULL = 'Vivo iQOO充电管理、温度伪装';
-  var APP_VER = 'v2.9.2';
+  var APP_VER = 'v2.9.3';
 
   /* ---------------- KSU / APatch 桥接探测 ---------------- */
   var KSU = null;
@@ -475,6 +475,8 @@
 
   function refresh(silent, forceFull) {
     if (pollBusy) { return Promise.resolve(); }
+    /* v2.9.3：WebUI 在后台时不再发请求，省电也避免回前台瞬间堆积 */
+    if (silent && document.hidden) { return Promise.resolve(last); }
     pollBusy = true;
 
     pollTick++;
@@ -1658,7 +1660,7 @@
       '<div style="display:flex;gap:14px;align-items:center;justify-content:center;margin:6px 0 2px;font-size:10.5px;color:var(--fg3)">' +
       '<span style="display:inline-flex;align-items:center;gap:5px"><i style="width:16px;height:3px;border-radius:2px;background:#7fd4e8;display:inline-block"></i>充电功率</span>' +
       '</div></div>' +
-      '<div class="sec" style="margin-top:12px"><div class="sec-title">这 60 秒</div><div class="detail-grid" id="pwMeta">' +
+      '<div class="sec" style="margin-top:12px"><div class="sec-title">这 2 分钟</div><div class="detail-grid" id="pwMeta">' +
       '<div class="detail-item"><span class="k">当前充电功率</span><span class="v" data-pwm="pin">—</span></div>' +
       '<div class="detail-item"><span class="k">峰值</span><span class="v" data-pwm="max">—</span></div>' +
       '<div class="detail-item"><span class="k">平均</span><span class="v" data-pwm="avg">—</span></div>' +
@@ -1668,7 +1670,7 @@
   }
 
   function openChartPanel() {
-    openSheet('chart', '功率曲线', '最近 60 秒 · 0.5 秒一采样', chartPanelHTML(), '<button id="chartClose" class="btn btn-primary">完成</button>', function (el) {
+    openSheet('chart', '功率曲线', '最近 2 分钟 · 1 秒一采样', chartPanelHTML(), '<button id="chartClose" class="btn btn-primary">完成</button>', function (el) {
       var b = el.querySelector('#chartClose'); if (b) { b.onclick = closeAll; }
       setTimeout(function () { drawPwChart(); updateChartMeta(); }, 30);
     });
@@ -1761,7 +1763,7 @@
       return;
     }
 
-    /* 采样点固定占 120 格（60 秒），从右往左长：点太少了也不拉伸，
+    /* 采样点固定占 120 格（1 秒一采样 ⇒ 2 分钟），从右往左长：点太少了也不拉伸，
        否则充了几秒的样子看起来像「曲线已经满了」 */
     var pn = pwHist.length;   /* 样本不足 120 个时贴着右侧「现在」生长，而不是堆在最左边 */
     function xAt(i) { return padL + iw * (PW_MAX - pn + i) / Math.max(1, PW_MAX - 1); }

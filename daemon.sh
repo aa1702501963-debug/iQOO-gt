@@ -140,7 +140,8 @@ apply_action() {
     case "$1" in
         set_power_cap)
             case "$2" in ''|*[!0-9]*) return 0 ;; esac
-            _w=$2; [ "$_w" -gt 200 ] && _w=200
+            # v2.9.3：与网页端允许的 300W 上限对齐（旧版夹到 200，界面显示 300W 实际只跑 200W）
+            _w=$2; [ "$_w" -gt 300 ] && _w=300
             if [ "$_w" -eq 0 ]; then
                 PWR=0; FMAX=0; RAMP_CUR=""; APPLIED=""; force_off
             else
@@ -152,7 +153,7 @@ apply_action() {
         set_screen_params)
             if [ "$SCR" = "off" ]; then _p=$5; _u=$6; _d=$7
             else _p=$2; _u=$3; _d=$4; fi
-            case "$_p" in ''|*[!0-9]*) ;; *) [ "$_p" -gt 200 ] && _p=200; PWR=$_p; RAMP_CUR="" ;; esac
+            case "$_p" in ''|*[!0-9]*) ;; *) [ "$_p" -gt 300 ] && _p=300; PWR=$_p; RAMP_CUR="" ;; esac
             case "$_u" in ''|*[!0-9]*) ;; *) [ "$_u" -gt 800 ] && _u=800; T_UP=$_u ;; esac
             case "$_d" in ''|*[!0-9]*) ;; *) [ "$_d" -gt 800 ] && _d=800; T_DOWN=$_d ;; esac ;;
         set_force_max)

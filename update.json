@@ -1,6 +1,6 @@
 {
-  "version": "v2.9.2",
-  "versionCode": 20902,
-  "zipUrl": "https://github.com/aa1702501963-debug/iQOO-gt/releases/latest/download/iqoo_gt_v2.9.2.zip",
-  "changelog": "v2.9.2（修复）：①修温度显示错位——部分机型 thermal_zone 直接给 ℃（42），被当成 0.1℃ 显示成 4.2℃，现在用电池温度做参照判断单位，42 显示 42.0℃；battery/temp 给 ℃ 的机型同样修正，温度墙不会再失效；②WebUI 不再闪/卡——状态轮询 0.5s→1s、完整状态 3s→10s、右上角连接点不再每拍闪、功率曲线 250ms→400ms 重绘、面板数值只在变化时写 DOM；安卓端自动关闭大范围磨砂与入场动画；③可调电流上限 20000mA→30000mA（与 pwrprobe 对齐），自定义功率校验 120W→300W；④功率面板设置同步进模块配置，守护进程不会再 2 秒后覆盖回去。"
+  "version": "v2.9.3",
+  "versionCode": 20903,
+  "zipUrl": "https://github.com/aa1702501963-debug/iQOO-gt/releases/latest/download/iqoo_gt_v2.9.3.zip",
+  "changelog": "v2.9.3（修复）：①功率曲线时间口径纠正（1 秒采样后 120 点=2 分钟，旧标签还写 60 秒）；②调电流不再反复重启守护进程（新增 ctl pwrconf，只写配置）；③「还原」会连配置里的 MAX_FCC/CUS_PWR_W 一起还原，不再被守护进程写回去；④网页允许 300W、守护却夹 200W 的口径对齐；⑤节点直写失败时仍下发限流配置，交给守护进程执行；⑥温度单位在拿不到电池参考值时增加兜底；⑦WebUI 切后台不再轮询。"
 }

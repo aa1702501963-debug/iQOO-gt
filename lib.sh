@@ -599,12 +599,18 @@ _norm_temp2() {
     _n=$(_norm_temp "$1") || return 1
     _r=$2
     case "$1" in ''|*[!0-9]*) echo "$_n"; return 0 ;; esac
-    if [ "$1" -gt 0 ] && [ "$1" -lt 120 ] && [ -n "$_r" ] && [ "$_r" -gt 0 ]; then
+    if [ "$1" -gt 0 ] && [ "$1" -lt 120 ]; then
         _alt=$(( $1 * 10 ))
         if [ "$_alt" -le 1200 ]; then
-            _d1=$(( _n > _r ? _n - _r : _r - _n ))
-            _d2=$(( _alt > _r ? _alt - _r : _r - _alt ))
-            [ "$_d2" -lt "$_d1" ] && { echo "$_alt"; return 0; }
+            if [ -n "$_r" ] && [ "$_r" -gt 0 ]; then
+                _d1=$(( _n > _r ? _n - _r : _r - _n ))
+                _d2=$(( _alt > _r ? _alt - _r : _r - _alt ))
+                [ "$_d2" -lt "$_d1" ] && { echo "$_alt"; return 0; }
+            else
+                # 拿不到参考温度时的兜底：30~60 在 0.1℃ 语义下是 3~6℃（极少见），
+                # 在 ℃ 语义下才是常见的充电温度，按 ℃ 处理。
+                [ "$1" -ge 30 ] && [ "$1" -le 60 ] && { echo "$_alt"; return 0; }
+            fi
         fi
     fi
     echo "$_n"

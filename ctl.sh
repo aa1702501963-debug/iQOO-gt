@@ -453,15 +453,20 @@ case "$1" in
         #   （与 conf 分开，避免脚本里改 EXT_* 之类的操作把档位也切走）
         shift
         [ $# -gt 0 ] || { echo "用法: ctl.sh saveparams KEY=VALUE [...]"; exit 1; }
+        _pwr_touched=0
         for kv in "$@"; do
             k=${kv%%=*}; v=${kv#*=}
             case "$k" in
                 LOW_PWR_W|LOW_PWR_W_OFF|FAIR_SCHED|LOW_T_UP_OFF|LOW_T_DOWN_OFF|CUS_PWR_W_OFF|CUS_T_UP_OFF|CUS_T_DOWN_OFF|LOW_T_UP|LOW_T_DOWN|EXT_T_UP|EXT_T_DOWN|EXT_T_UP_ON|EXT_T_DOWN_ON|CUS_PWR_W|CUS_T_UP|CUS_T_DOWN|CUS_FORCE_MAX|HARD_T|MAX_FCC|BOOST_MAX_SOC|SCHED_OFF_DELAY|SCHED_ON_DELAY|RAMP_STEP_MA|PROTO_MASK|FCCC_ENABLE|FCCC_MODE|FCCC_TARGET_MA|FCCC_TEMP_UP|FCCC_TEMP_DOWN|FCCC_DEADZONE|FCCC_MAX_CLAMP)
                     valid_val "$k" "$v" || { echo "跳过非法/越界值: $kv"; continue; }
-                    conf_set "$k" "$v" ;;
+                    conf_set "$k" "$v"
+                    case "$k" in MAX_FCC|CUS_PWR_W) _pwr_touched=1 ;; esac ;;
                 *) echo "未知配置项: $k" ;;
             esac
         done
+        # 高级参数里手动改过电流/功率上限后，作废「功率面板还原」的快照，
+        # 避免之后点还原把用户刚手填的值覆盖回旧值。
+        [ "$_pwr_touched" = "1" ] && state_set PWR_OLD_SET 0
         # ★ v2.9.1：不再因为改 CUS_* 就偷偷把档位切到「自己调」。
         #   旧版在极速/低温档打开「高级参数」，只改个硬停温度，档位就被换掉了。
         log "参数已保存"
@@ -484,6 +489,44 @@ case "$1" in
         done
         # 原厂档下不要为了改个参数就把守护拉起来
         [ "$(conf_get MODE 4)" = "4" ] || do_start >/dev/null
+        ;;
+
+    # ---- 网页「充电功率」面板专用：只写电流/功率两个上限，不重启守护进程 ----
+    #   ★ v2.9.3：旧实现走 saveparams，每松一次滑块就 do_start 一次，
+    #   保护进程被反复杀掉重启，调电流时会掉一拍温度保护，FCCC 状态也被重置。
+    pwrconf)
+        shift
+        _ma=$1; _pw=$2
+        case "$_ma" in ''|*[!0-9]*) echo "电流不正确"; exit 1 ;; esac
+        [ "$_ma" -ge 500 ] && [ "$_ma" -le 30000 ] || { echo "电流需在 500~30000mA"; exit 1; }
+        case "$_pw" in ''|*[!0-9]*) _pw=$(( (_ma + 199) / 200 )) ;; esac
+        [ "$_pw" -ge 0 ] && [ "$_pw" -le 2000 ] || _pw=2000
+        # 第一次改之前把用户原来的配置存下来，还原时原样还回去
+        if [ "$(state_get PWR_OLD_SET)" != "1" ]; then
+            state_set PWR_OLD_MAX "$(conf_get MAX_FCC 0)"
+            state_set PWR_OLD_CUS "$(conf_get CUS_PWR_W 45)"
+            state_set PWR_OLD_SET 1
+        fi
+        conf_set MAX_FCC "$_ma"
+        conf_set CUS_PWR_W "$_pw"
+        log "网页设电流上限 ${_ma}mA（同步功率上限 ${_pw}W）"
+        case "$(conf_get MODE 4)" in
+            1) echo "电流上限已同步为 ${_ma}mA；但低温慢充档不执行它，切到「自己调」或「极速快充」才生效" ;;
+            4) echo "电流上限已同步为 ${_ma}mA（原厂档不介入，切回自控档后生效）" ;;
+            *) echo "电流上限已同步为 ${_ma}mA（保护进程下一拍按此执行）" ;;
+        esac
+        ;;
+    pwrrestore)
+        if [ "$(state_get PWR_OLD_SET)" = "1" ]; then
+            _om=$(state_get PWR_OLD_MAX); _oc=$(state_get PWR_OLD_CUS)
+            case "$_om" in ''|*[!0-9]*) _om=0 ;; esac
+            case "$_oc" in ''|*[!0-9]*) _oc=45 ;; esac
+            conf_set MAX_FCC "$_om"; conf_set CUS_PWR_W "$_oc"
+            state_set PWR_OLD_SET 0
+            echo "已恢复原来的上限（MAX_FCC=${_om}，CUS_PWR_W=${_oc}）"
+        else
+            echo "没有需要恢复的电流设置"
+        fi
         ;;
 
     logclear) : > "$LOG" 2>/dev/null; echo "日志已清空" ;;
