@@ -355,29 +355,34 @@ keep_on() {
     # SOC 读不到时绝不乱写（旧版回退 50%：实际 80% 时会让系统去放电）
     case "$1" in ''|*[!0-9]*) log "电量读数不对，这次先不接管停充"; return 1 ;; esac
     if [ -d "$KEEPSOC" ]; then
-        echo "$1" > "$KEEPSOC/force_val" 2>/dev/null || return 1
-        echo 1 > "$KEEPSOC/force_active" 2>/dev/null || {
-            echo 0 > "$KEEPSOC/force_active" 2>/dev/null
-            return 1
-        }
-        _val=$(rd "$KEEPSOC/force_val")
-        _active=$(rd "$KEEPSOC/force_active")
-        [ "$_active" = "1" ] && [ "$_val" = "$1" ] || {
-            echo 0 > "$KEEPSOC/force_active" 2>/dev/null
-            return 1
-        }
-        return 0
+        # ★ v3.8.3：KEEP_CHG_SOC 存在但写不进去时，不再直接放弃——
+        #   这台机器可能还有通用 charging_enable 通道。先清 active 再走通用通道。
+        if echo "$1" > "$KEEPSOC/force_val" 2>/dev/null \
+           && echo 1 > "$KEEPSOC/force_active" 2>/dev/null; then
+            _val=$(rd "$KEEPSOC/force_val")
+            _active=$(rd "$KEEPSOC/force_active")
+            if [ "$_active" = "1" ] && [ "$_val" = "$1" ]; then
+                return 0
+            fi
+        fi
+        echo 0 > "$KEEPSOC/force_active" 2>/dev/null
+        log "KEEP_CHG_SOC 写入失败，改试通用停充通道"
     fi
     gen_chg_stop
 }
 
 keep_off() {
+    # 两个通道都要放干净：只放其中一个，keep_active 还会认为在停充。
+    _ko=1
     if [ -d "$KEEPSOC" ]; then
-        echo 0 > "$KEEPSOC/force_active" 2>/dev/null || return 1
-        echo 0 > "$KEEPSOC/force_val" 2>/dev/null || return 1
-        [ "$(rd "$KEEPSOC/force_active")" = "0" ] || return 1
+        echo 0 > "$KEEPSOC/force_active" 2>/dev/null
+        echo 0 > "$KEEPSOC/force_val" 2>/dev/null
+        [ "$(rd "$KEEPSOC/force_active")" = "0" ] || _ko=0
     fi
-    gen_chg_resume
+    if [ -n "$CHG_OFF" ]; then
+        gen_chg_resume || _ko=0
+    fi
+    [ "$_ko" = "1" ]
 }
 
 keep_state() { echo "$(rd $KEEPSOC/force_active)/$(rd $KEEPSOC/force_val)"; }
@@ -437,8 +442,13 @@ soc_limit_apply() {
     return 0
 }
 
-# 直驱是否【真的】在生效：厂家通道已被我们接管
-keep_active() { [ "$(rd $KEEPSOC/force_active)" = "1" ]; }
+# 直驱是否【真的】在生效：厂家通道或通用 charging_enable 任一被接管
+keep_active() {
+    [ "$(rd "$KEEPSOC/force_active" 2>/dev/null)" = "1" ] && return 0
+    [ -n "$CHG_OFF" ] && [ -r "$CHG_OFF" ] || return 1
+    [ "$(rd "$CHG_OFF" 2>/dev/null)" = "$CHG_OFF_VAL" ] && return 0
+    return 1
+}
 
 # 一键释放所有我们写过的控制（直驱 + 功率墙 + 充电上限 + 协议位图）
 release_all() {
@@ -709,6 +719,14 @@ real_temp() {
         return 0
     fi
 
+    # ★ v3.8.3：没开温度伪装时，电池自己的读数就是真实温度，直接返回。
+    #   旧逻辑仍然去扫 thermal_zone，可能挑到 20.1℃ 这种环境/外壳传感器，
+    #   于是界面出现「电池 25.0℃ / 真实 20.1℃」这种明显矛盾。
+    if [ "$(state_get EXT_TPOFF_ACTIVE 2>/dev/null)" != "1" ] && [ -n "$_rt_ref" ]; then
+        echo "$_rt_ref"
+        return 0
+    fi
+
     _best=""; _best_pri=99
 
     # 已被温度伪装改写的节点清单（tpspoof 成功写入后维护）：判断真实温度时必须绕开，
@@ -727,14 +745,15 @@ real_temp() {
         _pri=$(_temp_prio "$_ty")
         # pri 0 = 不认识的命名 → 归入 P3 兜底
         [ "$_pri" = "0" ] && _pri=3
-        # 已经拿到更高优先级的，跳过
-        [ "$_pri" -ge "$_best_pri" ] && [ -n "$_best" ] && continue
+        # 同优先级取最高温：电池可能有多个热区，先扫到的可能是环境/外壳的冷点。
+        [ "$_pri" -gt "$_best_pri" ] && [ -n "$_best" ] && continue
         _tv=""
         read -r _tv < "$_z/temp" 2>/dev/null
         _n=$(_norm_temp2 "$_tv" "$_rt_ref") || continue
         if [ -n "$_n" ]; then
-            _best="$_n"; _best_pri=$_pri
-            [ "$_pri" = "1" ] && break   # P1 命中立刻收手
+            if [ -z "$_best" ] || [ "$_pri" -lt "$_best_pri" ] || [ "$_n" -gt "$_best" ]; then
+                _best="$_n"; _best_pri=$_pri
+            fi
         fi
     done
 

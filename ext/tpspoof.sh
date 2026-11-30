@@ -596,6 +596,30 @@ restore_all_force() {
     return 0
 }
 
+# ---------------- 全局命名空间还原 ----------------
+# 旧版 stop 只在自己所在的 mount ns 里 umount；如果引擎当初是在 init ns
+# 挂的（daemon watch / su --mount-master），杀掉进程后当前 ns 看不到那份
+# 挂载，就会出现「界面显示未开启、电池温度还停在 25℃」。
+# 这里先让 init ns 里的自己执行一次只还原，再在当前 ns 兜底。
+restore_global() {
+    _rg=0
+    if command -v su >/dev/null 2>&1; then
+        su --mount-master -c "sh '$SELF' _restore_only" >/dev/null 2>&1 && _rg=1
+        if [ "$_rg" = "0" ]; then
+            su -M -c "sh '$SELF' _restore_only" >/dev/null 2>&1 && _rg=1
+        fi
+    fi
+    if [ "$_rg" = "0" ] && command -v nsenter >/dev/null 2>&1; then
+        nsenter -t 1 -m sh "$SELF" _restore_only >/dev/null 2>&1 && _rg=1
+        if [ "$_rg" = "0" ]; then
+            nsenter -t 1 -m -U -i -p -f sh "$SELF" _restore_only >/dev/null 2>&1 && _rg=1
+        fi
+    fi
+    restore_all >/dev/null 2>&1
+    restore_all_force >/dev/null 2>&1
+    return 0
+}
+
 # ---------------- 运行控制 ----------------
 pid_alive() {
     _p=$(cat "$PIDF" 2>/dev/null)
@@ -626,7 +650,7 @@ any_on() {
 
 do_start() {
     pid_alive && return 0
-    restore_all >/dev/null 2>&1
+    restore_global >/dev/null 2>&1
     discover_nodes
     rm -f "$ST" "$NODEF" "$REALC" "$MOUNTED" 2>/dev/null
 
@@ -741,12 +765,11 @@ do_stop() {
         kill -0 "$_p" 2>/dev/null && kill -9 "$_p" 2>/dev/null
     fi
     rm -f "$PIDF" 2>/dev/null
-    # 守护进程活着时，挂载在它的命名空间里，必须让它自己的 trap 去卸载；
-    # 这里再 restore_all 会把 $MOUNTED 抢删掉，导致真正的挂载永远卸不掉。
-    if [ "$_had" = "0" ]; then
-        restore_all
-        apply_all >/dev/null 2>&1
-    fi
+    # ★ v3.8.3：不再只依赖守护的 trap。trap 可能来不及跑（kill -9）、
+    #   或者挂载在 init ns 而当前 ns 看不到。统一做一次全局还原。
+    restore_global
+    # 停止就是停止：不要再 apply_all，否则配置里 BATT_ON 还是 1 时
+    # 会刚还原完又把伪装挂回去，用户看到「关了但温度没变」。
     set_active 0
     log "温度伪装已关闭，温度已还原"
 }
@@ -884,9 +907,9 @@ do_set() {   # $1=zone $2=on/off $3=温度
             while kill -0 "$_p" 2>/dev/null && [ "$_w" -lt 8 ]; do sleep 0.5; _w=$(( _w + 1 )); done
             kill -0 "$_p" 2>/dev/null && kill -9 "$_p" 2>/dev/null
             rm -f "$PIDF" 2>/dev/null
-        else
-            do_stop
         fi
+        restore_global
+        set_active 0
         echo "全部关闭，温度已还原"
     fi
 }
@@ -900,6 +923,7 @@ case "$1" in
     status) out_status ;;
     set)    do_set "$2" "$3" "$4" ;;
     _apply) discover_nodes; apply_all ;;
+    _restore_only) restore_all; restore_all_force ;;
     _loop)  _loop ;;
     watch)
         # 单次巡检（由 daemon 调起，此时本进程就在全局 mount ns）
@@ -938,8 +962,7 @@ case "$1" in
         ;;
     restoresafe)
         # v2.6：手动强制还原（从保险副本）。用于「温度卡在伪装值」时抢救。
-        restore_all
-        restore_all_force
+        restore_global
         ;;
     restore) restore_all ;;
     *) echo "用法: tpspoof.sh {start|stop|status|set <batt|cpu|gpu|ddr|cam> <0|1> [℃]|alloff|restore|restoresafe}" ;;

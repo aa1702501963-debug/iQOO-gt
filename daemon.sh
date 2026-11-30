@@ -554,7 +554,7 @@ while :; do
             # ★ v3.8.2：和 DIRECT 分支一样要自检 keep。外部（ctl release / 重装 /
             #   内核重置）把 keep 清掉后，内存里 DIRECT 还是 1，会「显示在停充、
             #   实际满流充电」。keep 不在就补写。
-            if [ "$DIRECT" != "1" ] || [ "$(rd "$KEEPSOC/force_active" 2>/dev/null)" != "1" ]; then
+            if [ "$DIRECT" != "1" ] || ! keep_active; then
                 if enter_direct; then
                     EV="HARD_DIRECT"; log "温度偏高（${TB}），已暂停充电降温（电量 ${SOC}%）"
                 else
@@ -565,7 +565,7 @@ while :; do
             fi
         elif [ "$SOC_LIM" != "0" ] && [ "${SOC:-0}" -ge "$SOC_LIM" ]; then
             # ---------------- 充电上限：到设定电量自动停充 ----------------
-            if [ "$SOC_HOLD" != "1" ] || [ "$(rd $KEEPSOC/force_active)" != "1" ]; then
+            if [ "$SOC_HOLD" != "1" ] || ! keep_active; then
                 if keep_on "$SOC"; then
                     SOC_HOLD=1
                     state_set SOC_HOLD 1
@@ -605,7 +605,7 @@ while :; do
                 RAMP_CUR=""
                 EV="RESUME"
                 log "温度降到 ${TB}，已恢复充电"
-            elif [ "$(rd $KEEPSOC/force_active)" != "1" ]; then
+            elif ! keep_active; then
                 if keep_on "$SOC"; then
                     state_set DIRECT 1
                     EV="DIRECT_REARM"

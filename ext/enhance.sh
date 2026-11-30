@@ -251,7 +251,15 @@ case "$1" in
         echo "已设置 $_k=$_v"
         # 立即生效
         case "$_k" in
-            EXT_TPOFF)        sh "$EXT/tpspoof.sh" set batt "$_v" >/dev/null 2>&1 ;;
+            EXT_TPOFF)
+                # ★ v3.8.3：关闭时走 alloff（全局还原），不只把 BATT_ON 置 0；
+                #   旧版只调 set batt 0，引擎被 kill 后若 trap 没跑完，温度会卡在伪装值。
+                if [ "$_v" = "1" ]; then
+                    sh "$EXT/tpspoof.sh" set batt 1 >/dev/null 2>&1
+                else
+                    sh "$EXT/tpspoof.sh" alloff >/dev/null 2>&1
+                fi
+                ;;
             EXT_FAN)          if [ "$_v" = "1" ]; then fanctld_start; else fanctld_stop; fi ;;
             EXT_THERMAL_OFF)  if [ "$_v" = "1" ]; then thermal_off_start; else thermal_off_stop; fi ;;
         esac

@@ -75,8 +75,8 @@
 
         <div class="hero-foot" id="effLine">正在读取当前策略…</div>
         <div class="chips">
-          <span class="chip"><i>上限</i><b id="vUpper">—</b></span>
-          <span class="chip"><i>真实温度</i><b id="vRtemp">—</b></span>
+          <span class="chip"><i>本次上限</i><b id="vSocLimit">—</b></span>
+          <span class="chip"><i>原厂上限</i><b id="vUpper">—</b></span>
           <span class="chip"><i>保护进程</i><b id="dmTxt">—</b></span>
         </div>
         <div id="warnBox" class="warnbox" hidden></div>
@@ -92,12 +92,22 @@
           <div class="tempitem"><span>硬停线</span><b id="tHard">—</b><i>℃</i></div>
           <div class="tempitem"><span>伪装目标</span><b id="tFake">—</b><i>℃</i></div>
         </div>
+        <div id="tRealHint" class="note" style="margin-top:8px">未开温度伪装时，真实温度直接取电池读数。</div>
         <div id="tpNs" class="note" hidden></div>
       </section>
 
       <section class="card home-card" id="pwCard">
-        <div class="card-head"><h2>充电功率曲线</h2><span>最近 2 分钟 · 1 秒一采样</span></div>
+        <div class="card-head"><h2>充电功率曲线</h2><span id="pwChartState">最近 2 分钟 · 1 秒一采样</span></div>
         <canvas id="pwChart" class="pwchart"></canvas>
+        <div class="pwlegend">
+          <span><i class="lg-pw"></i>充电功率</span>
+          <span><i class="lg-tp"></i>电池温度（真实）</span>
+        </div>
+        <div class="pwrecbar">
+          <button id="pwRecBtn" class="btn btn-ghost btn-sm">开始记录</button>
+          <button id="pwLiveBtn" class="btn btn-ghost btn-sm" hidden>回到实时</button>
+          <span id="pwRecNote">点「开始记录」，手动结束，不限时长</span>
+        </div>
         <div id="pwMeta" class="pwmeta">
           <div><span>当前</span><b data-pwm="pin">—</b></div>
           <div><span>峰值</span><b data-pwm="max">—</b></div>
@@ -218,7 +228,7 @@
 
       <footer class="foot">
         <p>Vivo iQOO充电管理、温度伪装 · 星月夜主题</p>
-        <p class="tiny" id="footVer">v3.8.2 · 雪花</p>
+        <p class="tiny" id="footVer">v3.8.3 · 雪花</p>
       </footer>
     </section>
 

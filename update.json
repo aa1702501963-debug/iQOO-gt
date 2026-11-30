@@ -1,6 +1,6 @@
 {
-  "version": "3.8.2",
-  "versionCode": 38002,
-  "zipUrl": "https://github.com/aa1702501963-debug/iQOO-gt/releases/download/module-v3.8.2/iqoo_gt_v3.8.2.zip",
-  "changelog": "v3.8.2：修复关闭/调高充电上限后仍停充、高温时误放温度保护；HARD 分支补 keep 自检；设置失败不再假报成功；每次打开 WebUI 自动检查更新。"
+  "version": "3.8.3",
+  "versionCode": 38003,
+  "zipUrl": "https://github.com/aa1702501963-debug/iQOO-gt/releases/download/module-v3.8.3/iqoo_gt_v3.8.3.zip",
+  "changelog": "v3.8.3：修复关闭温度伪装后仍读到 25℃（跨命名空间还原）、真实温度误取冷点；首页区分本次/原厂上限；功率曲线新增真实温度线和手动开始/结束记录，不限 2 分钟。"
 }
