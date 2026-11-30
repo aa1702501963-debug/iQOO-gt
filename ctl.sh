@@ -54,16 +54,16 @@ UPD_CACHE=${UPD_CACHE:-/data/adb/iqoo_gt.update.cache}
 # 取一个 URL 的正文：curl → wget → busybox wget 逐级兜底；单个 3 秒超时，失败返回空
 upd_fetch() {
     if [ -n "$CURL" ] && [ -x "$CURL" ]; then
-        "$CURL" -fsSL -m 3 -A "iqoo-gt-updater" "$1" 2>/dev/null && return 0
+        "$CURL" -fsSL -m 2 -A "iqoo-gt-updater" "$1" 2>/dev/null && return 0
     fi
     if command -v wget >/dev/null 2>&1; then
-        wget -q -T 3 -O - "$1" 2>/dev/null && return 0
+        wget -q -T 2 -O - "$1" 2>/dev/null && return 0
     fi
     # Magisk / KernelSU / APatch 自带 busybox，Android 本身多半没有 curl/wget
     for _bb in /data/adb/magisk/busybox /data/adb/ksu/bin/busybox \
                /data/adb/ap/bin/busybox /system/bin/busybox; do
         [ -x "$_bb" ] || continue
-        "$_bb" wget -q -T 3 -O - "$1" 2>/dev/null && return 0
+        "$_bb" wget -q -T 2 -O - "$1" 2>/dev/null && return 0
     done
     return 1
 }
@@ -87,27 +87,33 @@ do_update() {
 
     _body=""
     _src=""
-    # 30 分钟缓存：WebUI 每次打开都会自动查一次，不缓存的话每次都打四个镜像
+    # 10 分钟缓存：WebUI 每次打开都会自动查一次，不缓存的话每次都打四个镜像
     if [ "$1" != "force" ] && [ -s "$UPD_CACHE" ]; then
         _ts=$(head -n1 "$UPD_CACHE" 2>/dev/null)
         case "$_ts" in ''|*[!0-9]*) _ts=0 ;; esac
         _age=$(( $(date +%s) - _ts ))
-        if [ "$_age" -ge 0 ] && [ "$_age" -lt 1800 ]; then
+        if [ "$_age" -ge 0 ] && [ "$_age" -lt 600 ]; then
             _body=$(tail -n +2 "$UPD_CACHE" 2>/dev/null)
             case "$_body" in \{*) _src="cache" ;; *) _body="" ;; esac
         fi
     fi
     if [ -z "$_body" ]; then
+        # 多个源取「版本号最大」的那份：GitHub raw / jsDelivr / 代理的缓存时间不一样，
+        # 刚发版时 raw 可能还是旧的，只取第一个源会把「有新版本」误判成「已最新」。
+        _best=""; _bestc=-1
         for _u in "$UPDATE_RAW/update.json" \
                   "https://cdn.jsdelivr.net/gh/aa1702501963-debug/iQOO-gt@main/update.json" \
                   "https://ghfast.top/$UPDATE_RAW/update.json" \
                   "https://gh-proxy.com/$UPDATE_RAW/update.json"; do
-            _body=$(upd_fetch "$_u")
-            case "$_body" in
-                \{*) _src="$_u"; break ;;
-                *) _body="" ;;
-            esac
+            _b=$(upd_fetch "$_u")
+            case "$_b" in \{*) ;; *) continue ;; esac
+            _bc=$(upd_get "$_b" versionCode)
+            case "$_bc" in ''|*[!0-9]*) _bc=0 ;; esac
+            if [ "$_bc" -gt "$_bestc" ]; then
+                _bestc=$_bc; _best=$_b; _src=$_u
+            fi
         done
+        _body=$_best
         case "$_body" in
             \{*) { echo "$(date +%s)"; printf '%s\n' "$_body"; } > "$UPD_CACHE" 2>/dev/null ;;
         esac
