@@ -585,3 +585,29 @@ body.sheet-open #home{content-visibility:auto;contain:content}
   background:rgba(216,180,106,.92);color:#1b1408;font-size:12px;font-weight:600;
   text-decoration:none;border:1px solid rgba(255,246,220,.4)}
 .upd-dl:active{transform:scale(.98)}
+
+/* ---------- v2.9.2 流畅模式（安卓 WebView 自动启用）----------
+ * 大范围 backdrop-filter 会强制每一帧重新采样背后的内容：
+ * 首页 4 张卡片 + 面板头/尾 + 全屏遮罩同时开磨砂时，中端机会明显掉帧、
+ * 开关面板还会闪白。安卓端改用不透明底色（观感接近），并去掉入场位移动画。 */
+body.lite .card,
+body.lite .tile,
+body.lite .iconbtn,
+body.lite .sheet-head,
+body.lite .sheet-foot,
+body.lite .sheet-mask{
+  -webkit-backdrop-filter:none!important;backdrop-filter:none!important}
+body.lite .card{background:linear-gradient(180deg,rgba(20,28,58,.96),rgba(12,18,42,.96))}
+body.lite .tile{background:linear-gradient(168deg,rgba(22,32,68,.96),rgba(12,19,44,.96))}
+body.lite .iconbtn{background:rgba(20,31,66,.96)}
+body.lite .sheet-head{background:rgba(17,27,58,.99)}
+body.lite .sheet-foot{background:rgba(14,23,50,.99)}
+body.lite .sheet-mask{background:rgba(3,7,20,.76)}
+body.lite .card,body.lite .tile,body.lite .release-strip{animation:none}
+body.lite .pill::before{animation:none}
+/* 窄屏（360px 左右）四格读数不挤成省略号 */
+@media (max-width:380px){
+  .stat b{font-size:16px}
+  .stat span{font-size:9.5px}
+  .stat{padding:8px 3px 7px}
+}

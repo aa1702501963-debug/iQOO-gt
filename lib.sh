@@ -526,6 +526,11 @@ read_all() {
     SOC=""; TB=""; VB=""; IB=""; ST=""; UB=""; UI=""; UON=""
     read -r SOC < "$BAT/capacity"    2>/dev/null
     read -r TB  < "$BAT/temp"        2>/dev/null
+    # ★ v2.9.2：少数平台 battery/temp 直接给 ℃（42），多数给 0.1℃（420）。
+    #   0~99 在 0.1℃ 语义下是 0~9.9℃（充电时基本不可能），在 ℃ 语义下却是
+    #   20~99℃ 的常见区间，所以小值一律按 ℃ ×10。不修的话 42℃ 会被当成
+    #   4.2℃，温度墙（默认 45℃）永远不触发，等于没有保护。
+    case "$TB" in ''|*[!0-9]*) ;; *) [ "$TB" -gt 0 ] && [ "$TB" -lt 100 ] && TB=$(( TB * 10 )) ;; esac
     read -r VB  < "$BAT/voltage_now" 2>/dev/null
     read -r IB  < "$BAT/current_now" 2>/dev/null
     read -r ST  < "$BAT/status"      2>/dev/null
@@ -587,6 +592,24 @@ _norm_temp() {
     echo "$_n"
 }
 
+# 带参考温度的归一化：有些机型的 thermal_zone 直接给 ℃（42），有些给 0.1℃（420）。
+# 单独看 42 分不清是 4.2℃ 还是 42℃；拿电池温度（$2，0.1℃）当参照，
+# 谁的读数和电池温度更接近就用谁 —— 42 在电池 38.5℃ 时会被判成 42.0℃。
+_norm_temp2() {
+    _n=$(_norm_temp "$1") || return 1
+    _r=$2
+    case "$1" in ''|*[!0-9]*) echo "$_n"; return 0 ;; esac
+    if [ "$1" -gt 0 ] && [ "$1" -lt 120 ] && [ -n "$_r" ] && [ "$_r" -gt 0 ]; then
+        _alt=$(( $1 * 10 ))
+        if [ "$_alt" -le 1200 ]; then
+            _d1=$(( _n > _r ? _n - _r : _r - _n ))
+            _d2=$(( _alt > _r ? _alt - _r : _r - _alt ))
+            [ "$_d2" -lt "$_d1" ] && { echo "$_alt"; return 0; }
+        fi
+    fi
+    echo "$_n"
+}
+
 # 按 type 关键词给出优先级（1 最高）。无匹配输出 0
 _temp_prio() {
     case "$1" in
@@ -607,11 +630,21 @@ real_temp() {
     _rt_src=$(conf_get_ext EXT_REAL_TEMP_SRC auto 2>/dev/null)
     [ -n "$_rt_src" ] || _rt_src=auto
 
+    # 参考温度：电池自身读数（同一套单位：0.1℃）。用来判断热区给的是 ℃ 还是 0.1℃。
+    _rt_ref=""
+    _rt_rb=""
+    read -r _rt_rb < "$BAT/temp" 2>/dev/null
+    case "$_rt_rb" in
+        ''|*[!0-9]*) ;;
+        *) _rt_ref=$(_norm_temp "$_rt_rb")
+           [ "$_rt_rb" -gt 0 ] && [ "$_rt_rb" -lt 100 ] && _rt_ref=$(( _rt_rb * 10 )) ;;
+    esac
+
     # 1) 用户写死了具体路径 → 只认它（读不到就返回空，由上层降级告警）
     if [ "$_rt_src" != "auto" ]; then
         _rv=""
         read -r _rv < "$_rt_src" 2>/dev/null
-        _norm_temp "$_rv"
+        _norm_temp2 "$_rv" "$_rt_ref"
         return 0
     fi
 
@@ -637,7 +670,7 @@ real_temp() {
         [ "$_pri" -ge "$_best_pri" ] && [ -n "$_best" ] && continue
         _tv=""
         read -r _tv < "$_z/temp" 2>/dev/null
-        _n=$(_norm_temp "$_tv") || continue
+        _n=$(_norm_temp2 "$_tv" "$_rt_ref") || continue
         if [ -n "$_n" ]; then
             _best="$_n"; _best_pri=$_pri
             [ "$_pri" = "1" ] && break   # P1 命中立刻收手
@@ -651,7 +684,7 @@ real_temp() {
             case "$_faked" in *" $_ps "*) continue ;; esac
             _pv=""
             read -r _pv < "$_ps" 2>/dev/null
-            _n=$(_norm_temp "$_pv") || continue
+            _n=$(_norm_temp2 "$_pv" "$_rt_ref") || continue
             if [ -n "$_n" ]; then _best="$_n"; _best_pri=1; break; fi
         done
     fi
@@ -710,6 +743,8 @@ snapshot_write() {
     _sw_soc=""; _sw_tb=""; _sw_vb=""; _sw_ib=""; _sw_st=""; _sw_ub=""; _sw_ui=""; _sw_uon=""
     read -r _sw_soc < "$BAT/capacity"    2>/dev/null
     read -r _sw_tb  < "$BAT/temp"        2>/dev/null
+    # 与 read_all 同一套单位修正：小值按 ℃ 处理（见 read_all 注释）
+    case "$_sw_tb" in ''|*[!0-9]*) ;; *) [ "$_sw_tb" -gt 0 ] && [ "$_sw_tb" -lt 100 ] && _sw_tb=$(( _sw_tb * 10 )) ;; esac
     read -r _sw_vb  < "$BAT/voltage_now" 2>/dev/null
     read -r _sw_ib  < "$BAT/current_now" 2>/dev/null
     read -r _sw_st  < "$BAT/status"      2>/dev/null

@@ -2,7 +2,7 @@
  * Vivo iQOO充电管理、温度伪装 —— WebUI 前端
  * 作者：雪花
  * 结构：首页 4 个大按钮 → 二级列表 → 三级详情 → 四级节点/高级
- * 刷新：状态 / 温度面板 / 日志 全部 0.5 秒
+ * 刷新：状态 1 秒 / 温度面板与日志 0.5 秒
  * ============================================================= */
 (function () {
   'use strict';
@@ -10,7 +10,7 @@
   var $ = function (id) { return document.getElementById(id); };
   var APP_NAME = 'Vivo iQOO充电管理';
   var APP_FULL = 'Vivo iQOO充电管理、温度伪装';
-  var APP_VER = 'v2.9.1';
+  var APP_VER = 'v2.9.2';
 
   /* ---------------- KSU / APatch 桥接探测 ---------------- */
   var KSU = null;
@@ -234,8 +234,12 @@
   function link(state) {
     var d = $('linkDot');
     if (!d) { return; }
-    d.className = 'dot ' + (state === 1 ? 'dot-ok' : state === 0 ? 'dot-err' : 'dot-wait');
-    d.title = state === 1 ? '已连接' : state === 0 ? '连接失败' : '连接中';
+    var cls = 'dot ' + (state === 1 ? 'dot-ok' : state === 0 ? 'dot-err' : 'dot-wait');
+    /* ★ v2.9.2：轮询前不再把点改成黄色。旧版每 1 秒「黄→绿」切一次，
+       看起来就是右上角一直在闪。只反映最终结果，值没变就不碰 DOM。 */
+    if (d.className !== cls) { d.className = cls; }
+    var t = state === 1 ? '已连接' : state === 0 ? '连接失败' : '连接中';
+    if (d.title !== t) { d.title = t; }
   }
 
   function escapeHtml(s) {
@@ -451,7 +455,7 @@
    * 这样界面拿到的永远是「一份完整的状态对象」，业务代码不用改。
    * ============================================================= */
   var SNAP_EVERY = 1;        /* 每 N 次轮询走快照 */
-  var FULL_EVERY = 6;        /* 每 N 次轮询走一次完整 status（6 × 0.5s = 3s） */
+  var FULL_EVERY = 10;       /* 每 N 次轮询走一次完整 status（10 × 1s = 10s） */
   var pollTick = 0;
   var snapFail = 0;          /* 连续快照失败次数，超阈值就退回全量 */
   /* ★ v2.8：刚写完后端（保存参数 / 切档位 / 改机型）时置 1，
@@ -472,7 +476,6 @@
   function refresh(silent, forceFull) {
     if (pollBusy) { return Promise.resolve(); }
     pollBusy = true;
-    link(2);
 
     pollTick++;
     if (skipSnapOnce > 0) { skipSnapOnce--; forceFull = true; }
@@ -878,8 +881,11 @@
     if (hasSheet('chart')) {
       if (!tickTimer) {
         tickTimer = setInterval(function () {
+          /* 250ms 全量重画在手机上就是卡顿主因之一；400ms 足够顺，成本降 40%。
+             页面切到后台（WebView 隐藏）时直接跳过。 */
+          if (document.hidden) { return; }
           if (hasSheet('chart')) { drawPwChart(); updateChartMeta(); }
-        }, 250);
+        }, 400);
       }
     } else if (tickTimer) {
       clearInterval(tickTimer); tickTimer = null;
@@ -1026,9 +1032,15 @@
       if (a.innerHTML !== ah) { a.innerHTML = ah; }
     }
     var b = el.querySelector('[data-md="tdown"]');
-    if (b) { b.innerHTML = num(o.effTDown, 0) > 0 ? (num(o.effTDown, 0) / 10).toFixed(1) + '<small>℃</small>' : '—'; }
+    if (b) {
+      var bh = num(o.effTDown, 0) > 0 ? (num(o.effTDown, 0) / 10).toFixed(1) + '<small>℃</small>' : '—';
+      if (b.innerHTML !== bh) { b.innerHTML = bh; }
+    }
     var c = el.querySelector('[data-md="pwr"]');
-    if (c) { c.innerHTML = effP > 0 ? effP + '<small>W</small>' : '不限'; }
+    if (c) {
+      var ch = effP > 0 ? effP + '<small>W</small>' : '不限';
+      if (c.innerHTML !== ch) { c.innerHTML = ch; }
+    }
   }
 
   /* ---------------- 高级参数 ---------------- */
@@ -1061,11 +1073,13 @@
       '<div class="note" id="mgWarn">机型是从系统属性自动识别的。识别错了可以在这里手动指定：手动指定优先于自动识别，选「自动识别」即可恢复。标「未验证」的代码是社区自造的型号标识，不保证能对上你的机器。</div></div>' +
 
       '<div class="sec" style="margin-top:12px"><div class="sec-title">充电电流上限</div>' +
-      '<div class="slider-row"><input type="range" id="pwrRange" min="500" max="20000" step="100" value="5000">' +
+      '<div class="slider-row"><input type="range" id="pwrRange" min="500" max="30000" step="100" value="5000">' +
       '<span class="rangeval"><b id="pwrVal">5000</b><small>mA</small></span></div>' +
-      '<div class="note">这个值直接写进手机的充电电流限制节点。' +
+      '<div class="note">这个值直接写进手机的充电电流限制节点，同时同步到保护进程的电流上限，' +
+      '不会被守护进程改回去。范围 500–30000mA（30A）。' +
       '<b>调大 = 充得更快、更热</b>；<b>调小 = 更慢、更凉</b>。' +
-      '具体能不能生效，取决于机型和充电器，可以边充边看首页的充电功率。</div>' +
+      '实际能不能跑到，取决于充电器、线材和电池温度，可以边充边看首页的充电功率；' +
+      '温度到线时 FCCC / 硬停保护仍会优先降流或停充。</div>' +
       '<div id="pwrNodeBox" class="note" style="margin-top:8px">正在探测可写节点…</div></div>' +
 
       '<div class="note warn" style="margin-top:10px">提醒：功率 = 电压 × 电流。' +
@@ -1474,7 +1488,7 @@
     if (p.HARD_T !== undefined && (p.HARD_T < 350 || p.HARD_T > 600)) { toast('硬停温度请填 35–60℃', true); return; }
     if (p.CUS_T_UP !== undefined && (p.CUS_T_UP < 300 || p.CUS_T_UP > 550)) { toast('停充温度请填 30–55℃', true); return; }
     if (p.CUS_T_DOWN !== undefined && p.CUS_T_UP !== undefined && p.CUS_T_DOWN >= p.CUS_T_UP) { toast('恢复温度要低于停充温度', true); return; }
-    if (p.CUS_PWR_W !== undefined && (p.CUS_PWR_W < 0 || p.CUS_PWR_W > 120)) { toast('功率上限请填 0–120W', true); return; }
+    if (p.CUS_PWR_W !== undefined && (p.CUS_PWR_W < 0 || p.CUS_PWR_W > 300)) { toast('功率上限请填 0–300W', true); return; }
     var fm = el.querySelector('#pForceMax');
     p.CUS_FORCE_MAX = (fm && fm.checked) ? 1 : 0;
     var curMode = num((last || {}).mode, 0);
@@ -1680,10 +1694,17 @@
     var g = meta.querySelector('[data-pwm="avg"]');
     if (a) {
       var srcTxt = (chgPowerSrc(last || {}) === 'bat') ? '<small style="color:var(--warn)">≈</small>' : '';
-      a.innerHTML = lastP ? f1(lastP.pw) + '<small>W</small>' + srcTxt : '—';
+      var ah = lastP ? f1(lastP.pw) + '<small>W</small>' + srcTxt : '—';
+      if (a.innerHTML !== ah) { a.innerHTML = ah; }
     }
-    if (c) { c.innerHTML = max > 0 ? f1(max) + '<small>W</small>' : '—'; }
-    if (g) { g.innerHTML = avg > 0 ? f1(avg) + '<small>W</small>' : '—'; }
+    if (c) {
+      var ch = max > 0 ? f1(max) + '<small>W</small>' : '—';
+      if (c.innerHTML !== ch) { c.innerHTML = ch; }
+    }
+    if (g) {
+      var gh = avg > 0 ? f1(avg) + '<small>W</small>' : '—';
+      if (g.innerHTML !== gh) { g.innerHTML = gh; }
+    }
   }
 
   function drawPwChart() {
@@ -2296,6 +2317,13 @@
 
   /* ---------------- 启动 ---------------- */
   function start() {
+    /* ★ v2.9.2 流畅模式：手机 WebView 上大范围 backdrop-filter（首页卡片、面板头尾、
+       全屏遮罩）是掉帧/闪烁的主要来源。安卓端默认关掉磨砂，改用不透明底色，
+       观感差别很小，滚动和开面板会明显顺很多。 */
+    try {
+      if (/Android/i.test(navigator.userAgent || '')) { document.body.classList.add('lite'); }
+    } catch (e) {}
+
     document.querySelectorAll('.tile').forEach(function (b) {
       b.addEventListener('click', function () { openPanel(b.getAttribute('data-panel')); });
     });
@@ -2361,7 +2389,7 @@
     loadTp(true).catch(function () {});
     /* 首屏数据先出来，再在后台查更新；后端有 30 分钟缓存 */
     setTimeout(autoCheckUpdate, 1200);
-    statusTimer = setInterval(function () { refresh(true).catch(function () {}); }, 500);
+    statusTimer = setInterval(function () { refresh(true).catch(function () {}); }, 1000);
     window.addEventListener('resize', function () { drawPwChart(); });
   }
 

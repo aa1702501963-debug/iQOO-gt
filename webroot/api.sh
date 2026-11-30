@@ -448,8 +448,19 @@ case "$ACT" in
         [ -n "$V" ] || { out_err "缺少 v"; exit 0; }
         is_int "$V" || { out_err "电流必须是整数"; exit 0; }
         [ "$V" -ge 500 ] && [ "$V" -le 30000 ] || { out_err "电流需在 500~30000mA"; exit 0; }
-        _r=$(sh "$MODDIR/ext/pwrprobe.sh" set "$V" 2>/dev/null)
-        printf '{"ok":1,"msg":"%s"}' "$(jstr "${_r:-已处理}")"
+        if _r=$(sh "$MODDIR/ext/pwrprobe.sh" set "$V" 2>/dev/null); then
+            # ★ v2.9.2：只写节点的话，守护进程每 2 秒会用自己的目标覆盖回去，
+            #   表现就是「调了没反应 / 一会儿又变回去」。这里把电流上限和对应功率
+            #   一起写进模块配置，让守护进程按同一个目标执行。
+            #   原厂档（MODE=4）不介入，配置留着下次切换档位时生效。
+            # 功率按 5V 上限折算，保证「功率上限」这一层不会先卡住；
+            # 真正封顶交给 MAX_FCC，所以不动 CUS_FORCE_MAX（否则之后改功率会失效）。
+            _w=$(( (V * 5 + 999) / 1000 ))
+            sh "$CTL" saveparams MAX_FCC="$V" CUS_PWR_W="$_w" >/dev/null 2>&1
+            printf '{"ok":1,"msg":"%s"}' "$(jstr "${_r:-已设置} · 守护上限已同步 ${V}mA")"
+        else
+            printf '{"ok":1,"msg":"%s"}' "$(jstr "${_r:-没有可写节点，只有直写方式失败}")"
+        fi
         exit 0
         ;;
 
