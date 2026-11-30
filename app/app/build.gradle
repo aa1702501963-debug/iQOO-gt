@@ -1,0 +1,57 @@
+plugins {
+    id 'com.android.application'
+}
+
+def signingProps = new Properties()
+def signingFile = rootProject.file('signing.properties')
+if (signingFile.exists()) {
+    signingFile.withInputStream { signingProps.load(it) }
+}
+
+android {
+    namespace 'com.xuehua.iqoocharge'
+    compileSdk 33
+
+    defaultConfig {
+        applicationId 'com.xuehua.iqoocharge'
+        minSdk 24
+        targetSdk 33
+        versionCode 1
+        versionName '1.0.0'
+    }
+
+    signingConfigs {
+        release {
+            if (signingFile.exists()) {
+                storeFile file(signingProps.getProperty('storeFile'))
+                storePassword signingProps.getProperty('storePassword')
+                keyAlias signingProps.getProperty('keyAlias')
+                keyPassword signingProps.getProperty('keyPassword')
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            shrinkResources false
+            if (signingFile.exists()) {
+                signingConfig signingConfigs.release
+            }
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_1_8
+        targetCompatibility JavaVersion.VERSION_1_8
+    }
+
+    // WebUI 中的 mp3 / jpg / webp 等资源必须保持原样，不能二次压缩。
+    aaptOptions {
+        noCompress 'mp3', 'jpg', 'webp', 'sh', 'jq', 'prop'
+    }
+}
+
+dependencies {
+    // 原生 Java + WebView，无第三方运行库。
+}

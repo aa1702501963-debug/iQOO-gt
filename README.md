@@ -6,6 +6,17 @@
 
 ---
 
+## Android Root 软件版（APK）
+
+模块后端已经封装成独立 App，不装模块、不用 KernelSU WebUI，直接装 APK 并授予 Root 即可。
+
+- 软件版本：**v1.0.0 (1)**（模块后端仍为 **v2.9.6 / 20906**）
+- 下载：[iQOO-Charge-Root-v1.0.0.apk](https://github.com/aa1702501963-debug/iQOO-gt/releases/download/app-v1.0.0/iQOO-Charge-Root-v1.0.0.apk)
+- 源码与编译说明：[app/README.md](app/README.md)
+- 首页右上角会显示 Root 授权状态；所有后端操作都通过 `su -c` 执行。
+
+---
+
 ## 这玩意能干什么
 
 一句话：**插着充电器的时候，让手机少受温度限制，充得快一点。**
