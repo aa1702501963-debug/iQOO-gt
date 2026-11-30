@@ -6,7 +6,7 @@
 - 最低系统：Android 7.0（API 24）
 - 目标系统：Android 13（API 33）
 - APK：[`app-release/iQOO-Charge-Root-v1.0.0.apk`](../app-release/iQOO-Charge-Root-v1.0.0.apk)
-- APK SHA-256：`b26434f1d65db44aed69f7abf61252364c9ff0db2ab4599ad83d59833dcb5e4a`
+- APK SHA-256：`9df094b03e515b32c98cd2857702e337529bc6ff8be40f1c22705b84338e6ce9`
 
 ## 它是怎么跑的
 
@@ -22,7 +22,7 @@
 | 软件（APK） | 1.0.0 (1) |
 | 模块后端 | v2.9.6 (20906) |
 
-模块后端原样保留，没有改写模块版本号；软件后续升级只改 `app/build.gradle` 里的 `versionCode` / `versionName`。
+App 额外内置了 arm64 静态 `jq`（`assets/module/bin/jq`），FCCC 策略引擎首次使用不需要联网下载；模块后端逻辑与版本号没有改动。软件后续升级只改 `app/build.gradle` 里的 `versionCode` / `versionName`。
 
 ## 自己编译
 

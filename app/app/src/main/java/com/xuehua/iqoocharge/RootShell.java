@@ -11,7 +11,6 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
-import java.util.concurrent.TimeUnit;
 
 /** 所有 WebUI 请求统一经 su -c 执行，不在应用进程里直接碰充电节点。 */
 final class RootShell {
@@ -22,6 +21,7 @@ final class RootShell {
     static final int STATE_CHECKING = 0;
     static final int STATE_GRANTED = 1;
     static final int STATE_DENIED = -1;
+    private static final int TIMEOUT = Integer.MIN_VALUE;
 
     private static final ExecutorService EXECUTOR = Executors.newCachedThreadPool();
     private static final Object API_LOCK = new Object();
@@ -68,7 +68,7 @@ final class RootShell {
             if (!granted) return error(rootMessage);
         }
         String api = AssetInstaller.backendDir(context).getAbsolutePath() + "/webroot/api.sh";
-        String command = "export PATH=/system/bin:/system/xbin:/vendor/bin:/product/bin:/sbin:$PATH; "
+        String command = "export PATH=/data/adb/modules/iqoo_gt/bin:/data/adb/ksu/bin:/data/adb/ap/bin:/data/adb/magisk:/system/bin:/system/xbin:/vendor/bin:/product/bin:/sbin:$PATH; "
                 + "sh " + quote(api) + " " + quote(query);
         Result result = runSu(command, 35);
         String out = result.stdout.trim();
@@ -92,7 +92,7 @@ final class RootShell {
             Result check = runSu("id", 12);
             if (check.exitCode != 0 || !check.stdout.contains("uid=0")) return;
             String service = AssetInstaller.backendDir(app).getAbsolutePath() + "/service.sh";
-            runSu("export PATH=/system/bin:/system/xbin:/vendor/bin:/product/bin:/sbin:$PATH; sh "
+            runSu("export PATH=/data/adb/modules/iqoo_gt/bin:/data/adb/ksu/bin:/data/adb/ap/bin:/data/adb/magisk:/system/bin:/system/xbin:/vendor/bin:/product/bin:/sbin:$PATH; sh "
                     + quote(service), 25);
         });
     }
@@ -126,14 +126,18 @@ final class RootShell {
             ByteArrayOutputStream stderr = new ByteArrayOutputStream();
             Thread outThread = pump(running.getInputStream(), stdout);
             Thread errThread = pump(running.getErrorStream(), stderr);
-            boolean finished = running.waitFor(timeoutSeconds, TimeUnit.SECONDS);
-            if (!finished) {
+            int code = waitForCompat(running, timeoutSeconds);
+            if (code == TIMEOUT) {
                 result.timedOut = true;
                 running.destroy();
-                if (!running.waitFor(1, TimeUnit.SECONDS)) running.destroyForcibly();
+                try { Thread.sleep(120); } catch (InterruptedException ignored) {
+                    Thread.currentThread().interrupt();
+                }
+                // destroy() 在多数 ROM 上足够；不调用 API 26 才有的 destroyForcibly()
+                running.destroy();
                 result.exitCode = 124;
             } else {
-                result.exitCode = running.exitValue();
+                result.exitCode = code;
             }
             outThread.join(1500);
             errThread.join(1500);
@@ -146,6 +150,24 @@ final class RootShell {
             if (process != null) process.destroy();
         }
         return result;
+    }
+
+    /** Process.waitFor(timeout, unit) 是 API 26 才有的；这里用轮询兼容 Android 7.0。 */
+    private static int waitForCompat(Process process, int timeoutSeconds) {
+        long deadline = System.currentTimeMillis() + timeoutSeconds * 1000L;
+        while (System.currentTimeMillis() < deadline) {
+            try {
+                return process.exitValue();
+            } catch (IllegalThreadStateException stillRunning) {
+                try {
+                    Thread.sleep(60);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    return TIMEOUT;
+                }
+            }
+        }
+        return TIMEOUT;
     }
 
     private static Thread pump(InputStream in, ByteArrayOutputStream out) {

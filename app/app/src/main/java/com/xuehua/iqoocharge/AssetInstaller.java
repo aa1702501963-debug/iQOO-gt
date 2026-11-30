@@ -61,7 +61,8 @@ final class AssetInstaller {
         }
         target.setReadable(true, false);
         String name = target.getName();
-        if (name.endsWith(".sh") || name.equals("tpoff") || name.equals("fanctld")) {
+        if (name.endsWith(".sh") || name.equals("tpoff") || name.equals("fanctld")
+                || name.equals("jq")) {
             target.setExecutable(true, false);
         }
     }
