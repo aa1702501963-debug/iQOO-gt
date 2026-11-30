@@ -87,17 +87,10 @@ upd_num() {
 }
 
 do_update() {
-    # 更新检查只对比已安装的 APK 软件；旧版脚本包版本不再参与更新判断。
-    _curc=0
-    if command -v pm >/dev/null 2>&1; then
-        _curc=$(pm dump com.xuehua.iqoocharge 2>/dev/null | sed -n 's/.*versionCode=\([0-9]*\).*/\1/p' | head -n1)
-    fi
+    _cur=$(grep '^version=' "$MODDIR/module.prop" 2>/dev/null | head -n1 | cut -d= -f2)
+    _curc=$(grep '^versionCode=' "$MODDIR/module.prop" 2>/dev/null | head -n1 | cut -d= -f2)
+    [ -n "$_cur" ] || _cur="未知"
     case "$_curc" in ''|*[!0-9]*) _curc=0 ;; esac
-    if [ "$_curc" -gt 0 ]; then
-        _cur="软件 $_curc"
-    else
-        _cur="未安装 APK"
-    fi
 
     _body=""
     _src=""
@@ -141,9 +134,7 @@ do_update() {
 
     _lv=$(upd_get "$_body" version)
     _lvc=$(upd_get "$_body" versionCode)
-    _zip=$(upd_get "$_body" apkUrl)
-    [ -z "$_zip" ] && _zip=$(upd_get "$_body" zipUrl)
-    [ -z "$_zip" ] && _zip=$(upd_get "$_body" url)
+    _zip=$(upd_get "$_body" zipUrl)
     _log=$(upd_get "$_body" changelog)
     [ -n "$_lv" ] || _lv="$_cur"
     case "$_lvc" in ''|*[!0-9]*) _lvc=$(upd_num "$_lv") ;; esac
@@ -193,6 +184,8 @@ do_stop() {
     # 无条件把官方上限还原（不只依赖 DIRECT 标志：标志可能因强杀而残留/丢失）
     upper_set "$(orig_upper)"
     state_set DIRECT 0
+    # 停守护也要把「电量上限」的停充保持清掉，避免停了模块还被卡在不充电
+    state_set SOC_HOLD 0
 }
 
 # 释放 = 切到原厂档 + 停守护 + 还原节点。
@@ -200,6 +193,8 @@ do_stop() {
 do_release() {
     conf_set MODE 4
     do_stop >/dev/null
+    # 交还官方 = 连「充电上限」的停充保持一起放开
+    state_set SOC_HOLD 0
     # 一键交还 = 停止一切干预：温度伪装/风扇都要关掉并还原，而且要把开关本身清零，
     # 否则下次开机会被 service.sh 重新拉起来（旧版连停都没停，交还后仍是假温度）
     if [ -f "$MODDIR/ext/tpspoof.sh" ]; then
@@ -262,6 +257,7 @@ case "$1" in
         # ★ v2.8：FCCC 电流策略层（7 个配置项）
         C_FCCC_EN=""; C_FCCC_TGT=""; C_FCCC_UP=""; C_FCCC_DN=""
         C_FCCC_DZ=""; C_FCCC_CLM=""; C_FCCC_MD=""
+        C_SOC_LIMIT=""
         while IFS='=' read -r _k _v; do
             case "$_k" in
                 \#*|'') continue ;;
@@ -295,6 +291,7 @@ case "$1" in
                 FCCC_DEADZONE)   C_FCCC_DZ=$_v ;;
                 FCCC_MAX_CLAMP)  C_FCCC_CLM=$_v ;;
                 FCCC_MODE)       C_FCCC_MD=$_v ;;
+                SOC_LIMIT)       C_SOC_LIMIT=$_v ;;
                 CUS_PWR_W_OFF)   C_CUS_PWR_OFF=$_v ;;
                 CUS_T_UP_OFF)    C_CUS_T_UP_OFF=$_v ;;
                 CUS_T_DOWN_OFF)  C_CUS_T_DOWN_OFF=$_v ;;
@@ -421,7 +418,9 @@ case "$1" in
         if [ -n "$_fp" ] && kill -0 "$_fp" 2>/dev/null; then FAN_RUN=1; fi
         FAN_OK=0
         [ "$FAN_CAP" = "1" ] && [ "$FAN_ON" = "1" ] && [ "$FAN_RUN" = "1" ] && FAN_OK=1
-        printf '{"ok":1,"mode":%s,"modeName":"%s","temp":%s,"tempC":%s,"soc":%s,"vbat":%s,"ibat":%s,"pw":%s,"pwin":%s,"direct":%s,"directReal":%s,"keepSoc":"%s/%s","daemon":%s,"pid":"%s","forceActive":%s,"forceVal":%s,"upper":"%s","origUpper":"%s","tUp":%s,"tDown":%s,"pwrCap":%s,"forceMax":%s,"cusTUp":%s,"cusTDown":%s,"cusPwr":%s,"cusForceMax":%s,"hardT":%s,"protoMask":%s,"protoLive":"%s","protoOnline":"%s","stale":%s,"status":"%s","screen":"%s","effTUp":%s,"effTDown":%s,"effPwrCap":%s,"lowPwrOff":%s,"extTUpOn":%s,"extTDownOn":%s,"boostMaxSoc":%s,"maxFcc":%s,"sched":"%s","schedRemain":%s,"schedOffDelay":%s,"schedOnDelay":%s,"rampStep":%s,"fairSched":%s,"pwrOn":%s,"pwrOff":%s,"tUpOn":%s,"tUpOff":%s,"tDownOn":%s,"tDownOff":%s,"tpoffActive":%s,"realTemp":%s,"fanOk":%s,"fanCap":%s,"plat":"%s","platName":"%s","socModel":"%s","brand":"%s","model":"%s","device":"%s","profile":"%s","profileAdded":%s,"profileUpdated":%s,"profileKept":%s,"fcccCfg":%s,"fcccOn":%s,"fcccPaused":%s,"fcccErr":%s,"fcccMode":%s,"fcccTarget":%s,"fcccTempUp":%s,"fcccTempDown":%s,"fcccDeadzone":%s,"fcccClamp":%s,"fcccEff":%s,"fcccStage":%s}'\
+        _SOC_HOLD=$(state_get SOC_HOLD)
+        [ "$_SOC_HOLD" = "1" ] || _SOC_HOLD=0
+        printf '{"ok":1,"mode":%s,"modeName":"%s","temp":%s,"tempC":%s,"soc":%s,"vbat":%s,"ibat":%s,"pw":%s,"pwin":%s,"direct":%s,"directReal":%s,"keepSoc":"%s/%s","daemon":%s,"pid":"%s","forceActive":%s,"forceVal":%s,"upper":"%s","origUpper":"%s","tUp":%s,"tDown":%s,"pwrCap":%s,"forceMax":%s,"cusTUp":%s,"cusTDown":%s,"cusPwr":%s,"cusForceMax":%s,"hardT":%s,"protoMask":%s,"protoLive":"%s","protoOnline":"%s","stale":%s,"status":"%s","screen":"%s","effTUp":%s,"effTDown":%s,"effPwrCap":%s,"lowPwrOff":%s,"extTUpOn":%s,"extTDownOn":%s,"boostMaxSoc":%s,"maxFcc":%s,"sched":"%s","schedRemain":%s,"schedOffDelay":%s,"schedOnDelay":%s,"rampStep":%s,"fairSched":%s,"pwrOn":%s,"pwrOff":%s,"tUpOn":%s,"tUpOff":%s,"tDownOn":%s,"tDownOff":%s,"tpoffActive":%s,"realTemp":%s,"fanOk":%s,"fanCap":%s,"plat":"%s","platName":"%s","socModel":"%s","brand":"%s","model":"%s","device":"%s","profile":"%s","profileAdded":%s,"profileUpdated":%s,"profileKept":%s,"fcccCfg":%s,"fcccOn":%s,"fcccPaused":%s,"fcccErr":%s,"fcccMode":%s,"fcccTarget":%s,"fcccTempUp":%s,"fcccTempDown":%s,"fcccDeadzone":%s,"fcccClamp":%s,"fcccEff":%s,"fcccStage":%s,"socLimit":%s,"socHold":%s}'\
             "$MODE" "$(mode_name $MODE)" \
             "${TB:-0}" "$TEMPC" \
             "${SOC:-0}" "${VM:-0}" "${IM:-0}" "${PW:-0}" "${PWI:-0}" \
@@ -443,7 +442,7 @@ case "$1" in
             "${_PA:-0}" "${_PU:-0}" "${_PK:-0}" \
             "$_FCCC_CFG" "$_FCCC_ON" "$_FCCC_PAUSED" "$_FCCC_ERR" "${C_FCCC_MD:-3}" "${C_FCCC_TGT:-12000}" \
             "${C_FCCC_UP:-430}" "${C_FCCC_DN:-400}" "${C_FCCC_DZ:-200}" "${C_FCCC_CLM:-0}" \
-            "$_FCCC_EFF" "$_FCCC_STG"
+            "$_FCCC_EFF" "$_FCCC_STG" "${C_SOC_LIMIT:-0}" "$_SOC_HOLD"
         ;;
 
     mode)
@@ -459,6 +458,35 @@ case "$1" in
         else
             do_start >/dev/null
             echo "档位已切换 → $M ($(mode_name $M))"
+        fi
+        ;;
+
+    soclimit)
+        # ★ v3.6：单次充电上限（按电量停充）。0 = 关闭，50~100 = 到点停充
+        _v=$2
+        case "$_v" in ''|*[!0-9]*) echo "电量上限需填 0 或 50~100 的整数"; exit 1 ;; esac
+        if [ "$_v" != "0" ] && { [ "$_v" -lt 50 ] || [ "$_v" -gt 100 ]; }; then
+            echo "电量上限需在 50~100%"; exit 1
+        fi
+        conf_set SOC_LIMIT "$_v"
+        # 改了上限就清掉上一次的停充保持，让这一拍立刻按新值重新判断
+        state_set SOC_HOLD 0
+        if [ "$_v" = "0" ]; then
+            log "已关闭充电上限"
+            echo "已关闭充电上限，会一直充到满"
+            [ "$(conf_get MODE 4)" = "4" ] || do_start >/dev/null
+        else
+            _mode=$(conf_get MODE 4)
+            if [ "$_mode" = "4" ]; then
+                conf_set MODE 3
+                do_start >/dev/null
+                log "充电上限 ${_v}%：原厂档不接管，已切到「自己调」"
+                echo "充电上限 ${_v}%；原厂档不接管充电，已切到「自己调」"
+            else
+                do_start >/dev/null
+                log "充电上限设为 ${_v}%"
+                echo "充电上限 ${_v}%，到点自动停充"
+            fi
         fi
         ;;
 

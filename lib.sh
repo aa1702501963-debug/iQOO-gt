@@ -817,11 +817,12 @@ snapshot_write() {
     _sw_tempid="${_sw_sgn}${_sw_tbv}"
     _sw_tempc="${_sw_sgn}$(( _sw_tbv / 10 )).$(( _sw_tbv % 10 ))"
 
-    printf '{"ok":1,"snap":1,"ts":%s,"mode":%s,"modeName":"%s","temp":%s,"tempC":%s,"soc":%s,"vbat":%s,"ibat":%s,"pw":%s,"pwin":%s,"usbOnline":%s,"direct":%s,"daemon":%s,"status":"%s"}' \
+    printf '{"ok":1,"snap":1,"ts":%s,"mode":%s,"modeName":"%s","temp":%s,"tempC":%s,"soc":%s,"vbat":%s,"ibat":%s,"pw":%s,"pwin":%s,"usbOnline":%s,"direct":%s,"daemon":%s,"status":"%s","socLimit":%s,"socHold":%s}' \
         "$_sw_ts" "${MODE:-4}" "${MODE_NAME:-交给手机}" \
         "$_sw_tempid" "$_sw_tempc" \
         "${_sw_soc:-0}" "$_sw_vm" "$_sw_im" "$_sw_pw" "$_sw_pwin" "${_sw_uon:-0}" \
         "${DIRECT:-0}" "${DM:-0}" "${_sw_st:-Unknown}" \
+        "${SOC_LIM:-0}" "${SOC_HOLD:-0}" \
         > "$_sw_tmp" 2>/dev/null && mv -f "$_sw_tmp" "$SNAP" 2>/dev/null
     return 0
 }

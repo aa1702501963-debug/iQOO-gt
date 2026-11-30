@@ -1,9 +1,0 @@
-#MAGISK
-#
-# Vivo iQOO充电管理、温度伪装 — updater-script 占位文件
-# 作者：雪花
-#
-# Magisk / KernelSU / APatch 均只检查此文件存在，
-# 真正的安装逻辑在 update-binary 中执行。
-# 此文件内容不会被 shell 执行，仅作兼容占位。
-#

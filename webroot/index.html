@@ -134,6 +134,16 @@
       </section>
 
       <section class="card home-card">
+        <div class="card-head"><h2>充电上限</h2><span id="socLimitNow">未开启</span></div>
+        <div class="slider-row"><input type="range" id="socLimitRange" min="50" max="100" step="5" value="80"><span class="rangeval"><b id="socLimitVal">80</b><small>%</small></span></div>
+        <div class="pwr-actions">
+          <button id="socLimitOn" class="btn btn-primary btn-sm">开启到点停充</button>
+          <button id="socLimitOff" class="btn btn-ghost btn-sm">关闭</button>
+        </div>
+        <div id="socLimitNote" class="note">充到设定电量自动停充。拔掉充电器再插上会重新判断：低于上限就继续充。</div>
+      </section>
+
+      <section class="card home-card">
         <div class="card-head"><h2>更多参数</h2><span>按需再进</span></div>
         <button class="setrow" data-open="params"><span>高级参数</span><b>停充温度 · 功率 · 电流 ›</b></button>
         <button class="setrow" data-open="fccc"><span>电流策略 FCCC</span><b>按温度分档降流 ›</b></button>

@@ -396,6 +396,26 @@
       if (tag.className !== tcls) { tag.className = tcls; }
     }
 
+    /* ★ v3.6：单次充电上限 */
+    var lim = num(o.socLimit, 0);
+    if (lim !== 0 && (lim < 50 || lim > 100)) { lim = 0; }
+    var limRng = $('socLimitRange');
+    if (limRng && document.activeElement !== limRng) {
+      var limWant = lim > 0 ? lim : num(limRng.value, 80);
+      if (num(limRng.value, 0) !== limWant) { limRng.value = limWant; }
+      setText('socLimitVal', limWant);
+    }
+    if (lim > 0) {
+      var socNow = num(o.soc, 0);
+      if (num(o.socHold, 0) === 1 || socNow >= lim) {
+        setText('socLimitNow', '已到 ' + lim + '%，已停充');
+      } else {
+        setText('socLimitNow', '到 ' + lim + '% 停充');
+      }
+    } else {
+      setText('socLimitNow', '未开启');
+    }
+
     var up = num(o.upper, 0);
     var orig = num(o.origUpper, 0);
     setText('vUpper', up > 0 ? (up + '%' + (orig > 0 && up !== orig ? ' / ' + orig + '%' : '')) : '—');
@@ -1921,6 +1941,31 @@
     }
   }
 
+  /* ---------------- 充电上限（v3.6） ---------------- */
+  var socLimitReady = false;
+
+  function initSocLimit() {
+    if (socLimitReady) { return; }
+    socLimitReady = true;
+    var rng = $('socLimitRange');
+    var val = $('socLimitVal');
+    if (!rng) { return; }
+    rng.addEventListener('input', function () { if (val) { val.textContent = rng.value; } });
+    rng.addEventListener('change', function () { setSocLimit(num(rng.value, 80)); });
+    var on = $('socLimitOn');
+    if (on) { on.onclick = function () { setSocLimit(num(rng.value, 80)); }; }
+    var off = $('socLimitOff');
+    if (off) { off.onclick = function () { setSocLimit(0); }; }
+  }
+
+  function setSocLimit(v) {
+    call({ act: 'soclimit', v: v }).then(function (o) {
+      if (!o || o.ok !== 1) { throw new Error((o && o.msg) || '设置失败'); }
+      if (o.data && o.data.ok === 1) { last = o.data; renderHome(o.data); }
+      toast(v > 0 ? ('充电到 ' + v + '% 自动停') : '已关闭充电上限');
+    })['catch'](function (e) { toast('设置失败：' + (e.message || e), true); });
+  }
+
   /* ---------------- 第 2 页：功率 ---------------- */
   var powerReady = false;
   var powerSug = 0;
@@ -2703,6 +2748,7 @@
     document.querySelectorAll('#tabbar button').forEach(function (b) {
       b.addEventListener('click', function () { showPage(b.getAttribute('data-page')); });
     });
+    initSocLimit();
     initPowerPage();
     initTimerPage();
     initSettingsPage();

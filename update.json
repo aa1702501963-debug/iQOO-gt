@@ -1,7 +1,6 @@
 {
-  "version": "4.2",
-  "versionCode": 42000,
-  "apkUrl": "https://github.com/aa1702501963-debug/iQOO-gt/releases/download/app-v4.2/iQOO-Charge-Root-v4.2.apk",
-  "zipUrl": "https://github.com/aa1702501963-debug/iQOO-gt/releases/download/app-v4.2/iQOO-Charge-Root-v4.2.apk",
-  "changelog": "v4.2：首页新增滑动充电上限，到设定电量自动停充，拔插充电器重新判断；未充电时不再显示功率数值与曲线；一键交还官方移到功率页；功率曲线改为单线条并显示实时/最高/平均。"
+  "version": "3.6",
+  "versionCode": 36000,
+  "zipUrl": "https://github.com/aa1702501963-debug/iQOO-gt/releases/download/module-v3.6/iqoo_gt_v3.6.zip",
+  "changelog": "v3.6：新增「充电上限」，可在首页拖到 50~100%，充到设定电量自动停充；拔掉充电器再插上会重新判断，低于上限继续充；其余逻辑与 2.9.6 一致。"
 }
