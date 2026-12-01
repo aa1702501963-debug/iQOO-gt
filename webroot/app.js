@@ -10,7 +10,7 @@
   var $ = function (id) { return document.getElementById(id); };
   var APP_NAME = 'Vivo iQOO充电管理';
   var APP_FULL = 'Vivo iQOO充电管理、温度伪装';
-  var APP_VER = 'v3.8.6';
+  var APP_VER = 'v3.8.7';
 
   /* ---------------- KSU / APatch 桥接探测 ---------------- */
   var KSU = null;
@@ -559,7 +559,9 @@
     for (var i = 0; i < tpLast.zones.length; i++) {
       if (num(tpLast.zones[i].on, 0) === 1) { n++; }
     }
-    return n ? ('已开 ' + n + ' 项') : '未开启';
+    var base = n ? ('已开 ' + n + ' 项') : '未开启';
+    if (num((last || {}).tempMount, 0) > 0) { base += ' · 有残留'; }
+    return base;
   }
 
   function tpFakeTarget() {
@@ -621,6 +623,14 @@
   var FULL_EVERY = 10;       /* 每 N 次轮询走一次完整 status（10 × 1s = 10s） */
   var pollTick = 0;
   var snapFail = 0;          /* 连续快照失败次数，超阈值就退回全量 */
+  /* v3.8.7：参数页输入保护。轮询每秒把后端旧值写回输入框，
+     用户点保存/输入后输入框失焦，下一拍就被旧值盖回去，看起来一直闪。
+     这里在用户输入/保存后的几秒内暂停回写这几个参数。 */
+  var paramHoldUntil = 0;
+  function holdParamEdit(ms) {
+    var until = Date.now() + (ms || 2500);
+    if (until > paramHoldUntil) { paramHoldUntil = until; }
+  }
   /* ★ v2.8：刚写完后端（保存参数 / 切档位 / 改机型）时置 1，
      让紧接着的那一拍强制走完整 status —— 否则会拿到 daemon 上一拍写的旧快照，
      界面把用户刚改的值「闪回」旧值（最长 3 秒），看着像没生效。 */
@@ -1640,10 +1650,19 @@
   var forceMaxBusy = false;
   function setForceMax(on) {
     if (forceMaxBusy) { return; }
+    holdParamEdit(6000);
     forceMaxBusy = true;
     var cb = $('parForceMax');
     if (cb) { cb.disabled = true; }
-    call({ act: 'setall', CUS_FORCE_MAX: on ? 1 : 0 }).then(function (o) {
+    if (on) {
+      var fw0 = $('parForceW');
+      if (fw0) { fw0.value = '0'; fw0.disabled = true; }
+      var fs0 = $('parForceWSave');
+      if (fs0) { fs0.disabled = true; }
+    }
+    var payload = { act: 'setall', CUS_FORCE_MAX: on ? 1 : 0 };
+    if (on) { payload.CUS_FORCE_W = 0; }
+    call(payload).then(function (o) {
       if (!o || o.ok !== 1) { throw new Error((o && o.msg) || '保存失败'); }
       toast(on ? '已打开强制最大电流（自己调档生效）' : '已关闭强制最大电流');
       return refresh(true, true);
@@ -1661,10 +1680,13 @@
     var el = $('parForceW');
     var w = el ? num(el.value, 0) : 0;
     if (w < 0 || w > 300) { toast('强制功率请填 0–300W', true); return; }
+    holdParamEdit(6000);
     forceWBusy = true;
     var btn = $('parForceWSave');
     if (btn) { btn.disabled = true; }
-    call({ act: 'setall', CUS_FORCE_W: w }).then(function (o) {
+    var payload = { act: 'setall', CUS_FORCE_W: w };
+    if (w > 0) { payload.CUS_FORCE_MAX = 0; }
+    call(payload).then(function (o) {
       if (!o || o.ok !== 1) { throw new Error((o && o.msg) || '保存失败'); }
       toast(w > 0 ? ('强制功率已设为 ' + w + 'W（仅自己调档生效）') : '强制功率已关闭');
       return refresh(true, true);
@@ -1686,10 +1708,12 @@
     var soc = sel ? num(sel.value, 80) : 80;
     if (w < 0 || w > 300) { toast('冲刺功率请填 0–300W', true); return; }
     if (soc < 1 || soc > 100) { toast('冲刺截止电量请填 1–100%', true); return; }
+    holdParamEdit(6000);
     boostBusy = true;
     var btn = $('parBoostSave');
     if (btn) { btn.disabled = true; }
-    call({ act: 'setall', CUS_BOOST_W: w, CUS_BOOST_SOC: Math.round(soc), CUS_BOOST_NODES: (nel && nel.checked) ? 1 : 0 }).then(function (o) {
+    var nodes = (w > 0 && nel && nel.checked) ? 1 : 0;
+    call({ act: 'setall', CUS_BOOST_W: w, CUS_BOOST_SOC: Math.round(soc), CUS_BOOST_NODES: nodes }).then(function (o) {
       if (!o || o.ok !== 1) { throw new Error((o && o.msg) || '保存失败'); }
       toast(w > 0 ? ('温度冲刺已设为 ' + w + 'W，低于 ' + Math.round(soc) + '% 且温度有余量时生效') : '温度冲刺已关闭');
       return refresh(true, true);
@@ -1723,6 +1747,7 @@
     if (p.CUS_PWR_W !== undefined && (p.CUS_PWR_W < 0 || p.CUS_PWR_W > 300)) { toast('功率上限请填 0–300W', true); return; }
     var fm = el.querySelector('#pForceMax');
     p.CUS_FORCE_MAX = (fm && fm.checked) ? 1 : 0;
+    holdParamEdit(6000);
     var curMode = num((last || {}).mode, 0);
     btn.disabled = true;
     call(p).then(function (o) {
@@ -1773,7 +1798,7 @@
         all.onclick = function () {
           call({ act: 'tpalloff' }).then(function (o) {
             if (o && o.ok === 1) { toast('已全部关闭并还原真实温度'); loadTp(true); }
-            else { toast((o && o.msg) || '关闭失败', true); }
+            else { toast((o && (o.err || o.msg)) || '关闭失败', true); }
           }).catch(function (e) { toast('关闭失败：' + (e.message || e), true); });
         };
       }
@@ -1785,7 +1810,7 @@
           if (!window.confirm('强制还原会用备份把温度写回真实值。\n如果之前没有开过伪装，这个操作不会改变任何东西。\n继续？')) { return; }
           call({ act: 'tpsafe' }).then(function (o) {
             if (o && o.ok === 1) { toast(o.msg || '已强制还原'); loadTp(true); }
-            else { toast((o && o.msg) || '强制还原失败', true); }
+            else { toast((o && (o.err || o.msg)) || '强制还原失败', true); }
           }).catch(function (e) { toast('强制还原失败：' + (e.message || e), true); });
         };
       }
@@ -2291,29 +2316,72 @@
     else if (paused) { sub = '已开启 · 本档暂停 ›'; }
     else { sub = '已开启 · 实发 ' + num(o.fcccEff, 0) + 'mA ›'; }
     setText('parFcccSub', sub);
-    var fm = $('parForceMax');
-    if (fm && document.activeElement !== fm) {
-      var wantFm = num(o.cusForceMax, 0) === 1;
-      if (fm.checked !== wantFm) { fm.checked = wantFm; }
+
+    var hold = Date.now() < paramHoldUntil;
+    var fmOn = num(o.cusForceMax, 0) === 1;
+    var forceW = num(o.cusForceW, 0);
+    var boostW = num(o.cusBoostW, 0);
+    var boostNodes = num(o.cusBoostNodes, 0) === 1;
+
+    if (!hold) {
+      var fm = $('parForceMax');
+      if (fm && document.activeElement !== fm && fm.checked !== fmOn) { fm.checked = fmOn; }
+      var fw = $('parForceW');
+      if (fw && document.activeElement !== fw) {
+        var fws = String(forceW);
+        if (fw.value !== fws) { fw.value = fws; }
+      }
+      var bw = $('parBoostW');
+      if (bw && document.activeElement !== bw) {
+        var bws = String(boostW);
+        if (bw.value !== bws) { bw.value = bws; }
+      }
+      var bs = $('parBoostSoc');
+      if (bs && document.activeElement !== bs) {
+        var bsoc = num(o.cusBoostSoc, 80);
+        if (bsoc < 1) { bsoc = 80; }
+        var bss = String(bsoc);
+        if (bs.value !== bss) { bs.value = bss; }
+      }
+      var bn = $('parBoostNodes');
+      if (bn && document.activeElement !== bn && bn.checked !== boostNodes) { bn.checked = boostNodes; }
     }
-    var fw = $('parForceW');
-    if (fw && document.activeElement !== fw) {
-      fw.value = String(num(o.cusForceW, 0));
+
+    /* 这两个开关是“互斥/有前置条件”的，不能只靠后端默默忽略：
+       强制最大电流开着时，强制功率输入和保存按钮直接禁用；
+       冲刺功率为 0 时，节点同步开关直接禁用。 */
+    var fwInput = $('parForceW');
+    var fwSave = $('parForceWSave');
+    if (fwInput) { fwInput.disabled = fmOn; }
+    if (fwSave) { fwSave.disabled = fmOn; }
+    var nodesCb = $('parBoostNodes');
+    var boostInput = $('parBoostW');
+    var boostNow = boostInput ? num(boostInput.value, boostW) : boostW;
+    if (nodesCb) { nodesCb.disabled = boostNow <= 0; }
+
+    var fh = $('parForceHint');
+    if (fh) {
+      var fmsg = '';
+      if (fmOn) {
+        fmsg = '强制最大电流已开启：强制功率会被忽略，先关掉上面的开关，再保存功率。';
+      } else if (forceW > 0) {
+        fmsg = '强制功率会越过 MAX_FCC 封顶，但温度墙、硬停和充电上限仍然生效。';
+      }
+      fh.hidden = !fmsg;
+      if (fmsg && fh.textContent !== fmsg) { fh.textContent = fmsg; }
     }
-    var bw = $('parBoostW');
-    if (bw && document.activeElement !== bw) {
-      bw.value = String(num(o.cusBoostW, 0));
+    var bh = $('parBoostHint');
+    if (bh) {
+      var bmsg = '';
+      if (boostNow <= 0) {
+        bmsg = '冲刺功率是 0，冲刺和额外节点同步都不会执行。';
+      } else if (boostNodes) {
+        bmsg = '冲刺时尝试同步 CMS / VFCS / BAT 节点；写不进会自动跳过，退出时还原。';
+      }
+      bh.hidden = !bmsg;
+      if (bmsg && bh.textContent !== bmsg) { bh.textContent = bmsg; }
     }
-    var bs = $('parBoostSoc');
-    if (bs && document.activeElement !== bs) {
-      var bsoc = num(o.cusBoostSoc, 80);
-      if (bsoc < 1) { bsoc = 80; }
-      bs.value = String(bsoc);
-    }
-    var bn = $('parBoostNodes');
-    if (bn && document.activeElement !== bn) {
-      bn.checked = num(o.cusBoostNodes, 0) === 1;
-    }
+
     setText('setTpSub', tpSummary() + ' ›');
     setText('setToolsSub', num(o.daemon, 0) === 1 ? '保护进程运行中 · 风扇 · 设备 ›' : '保护进程已停止 · 风扇 · 设备 ›');
   }
@@ -2706,6 +2774,20 @@
     if (fwbtn) { fwbtn.onclick = setForceW; }
     var bbtn = $('parBoostSave');
     if (bbtn) { bbtn.onclick = setBoost; }
+    /* v3.8.7：用户一碰这几个参数就进入保护期，轮询不会在保存请求返回前
+       把旧值写回来。之前点保存后按钮拿到焦点、输入框失焦，下一拍就被覆盖，
+       表现就是数字闪回、开关自己跳。 */
+    ['parForceW', 'parBoostW', 'parBoostSoc'].forEach(function (id) {
+      var el = $(id);
+      if (!el) { return; }
+      el.addEventListener('input', function () { holdParamEdit(3000); });
+      el.addEventListener('change', function () { holdParamEdit(3000); });
+    });
+    ['parForceMax', 'parBoostNodes'].forEach(function (id) {
+      var el = $(id);
+      if (!el) { return; }
+      el.addEventListener('change', function () { holdParamEdit(3000); });
+    });
     on('setTp', function () { openTpPanel(); });
     on('setAbout', function () { openAbout(); });
     var qr = $('quickRelease');

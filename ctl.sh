@@ -538,16 +538,41 @@ case "$1" in
         shift
         [ $# -gt 0 ] || { echo "用法: ctl.sh saveparams KEY=VALUE [...]"; exit 1; }
         _pwr_touched=0
+        _force_max_req=0; _force_max_val=0; _force_w_req=0; _force_w_val=0
+        _boost_w_req=0; _boost_w_val=0
         for kv in "$@"; do
             k=${kv%%=*}; v=${kv#*=}
             case "$k" in
                 LOW_PWR_W|LOW_PWR_W_OFF|FAIR_SCHED|LOW_T_UP_OFF|LOW_T_DOWN_OFF|CUS_PWR_W_OFF|CUS_T_UP_OFF|CUS_T_DOWN_OFF|LOW_T_UP|LOW_T_DOWN|EXT_T_UP|EXT_T_DOWN|EXT_T_UP_ON|EXT_T_DOWN_ON|CUS_PWR_W|CUS_T_UP|CUS_T_DOWN|CUS_FORCE_MAX|CUS_FORCE_W|CUS_BOOST_W|CUS_BOOST_SOC|CUS_BOOST_MARGIN|CUS_BOOST_NODES|HARD_T|MAX_FCC|BOOST_MAX_SOC|SCHED_OFF_DELAY|SCHED_ON_DELAY|RAMP_STEP_MA|PROTO_MASK|FCCC_ENABLE|FCCC_MODE|FCCC_TARGET_MA|FCCC_TEMP_UP|FCCC_TEMP_DOWN|FCCC_DEADZONE|FCCC_MAX_CLAMP)
                     valid_val "$k" "$v" || { echo "跳过非法/越界值: $kv"; continue; }
                     conf_set "$k" "$v"
-                    case "$k" in MAX_FCC|CUS_PWR_W) _pwr_touched=1 ;; esac ;;
+                    case "$k" in
+                        CUS_FORCE_MAX) _force_max_req=1; _force_max_val=$v ;;
+                        CUS_FORCE_W)   _force_w_req=1; _force_w_val=$v ;;
+                        CUS_BOOST_W)   _boost_w_req=1; _boost_w_val=$v ;;
+                        MAX_FCC|CUS_PWR_W) _pwr_touched=1 ;;
+                    esac ;;
                 *) echo "未知配置项: $k" ;;
             esac
         done
+        # v3.8.7：强制最大电流和强制功率是互斥的两条路。
+        #   只改其中一个时，自动把另一个清掉；两个同时提交时以「强制功率」为准。
+        #   旧版两个都留着，守护按强制最大电流跑，用户填的 80W 看起来完全没生效。
+        if [ "$_force_max_req" = 1 ] && [ "$_force_max_val" = 1 ]; then
+            if [ "$_force_w_req" = 1 ] && [ "$_force_w_val" -gt 0 ]; then
+                conf_set CUS_FORCE_MAX 0
+                echo "强制功率优先，已关闭强制最大电流"
+            else
+                conf_set CUS_FORCE_W 0
+                echo "强制最大电流已开，已清空强制功率"
+            fi
+        elif [ "$_force_w_req" = 1 ] && [ "$_force_w_val" -gt 0 ]; then
+            conf_set CUS_FORCE_MAX 0
+        fi
+        # 冲刺功率为 0 时，额外节点同步没有意义，顺手清掉，避免界面显示“开着但永远不写”。
+        if { [ "$_boost_w_req" = 1 ] && [ "$_boost_w_val" = 0 ]; } || [ "$(conf_get CUS_BOOST_W 0)" = "0" ]; then
+            conf_set CUS_BOOST_NODES 0
+        fi
         # 高级参数里手动改过电流/功率上限后，作废「功率面板还原」的快照，
         # 避免之后点还原把用户刚手填的值覆盖回旧值。
         [ "$_pwr_touched" = "1" ] && state_set PWR_OLD_SET 0

@@ -459,17 +459,27 @@ case "$ACT" in
             [ "$T" -ge 25 ] && [ "$T" -le 65 ] || { out_err "温度需在 25~65℃"; exit 0; }
         fi
         _r=$(sh "$MODDIR/ext/tpspoof.sh" set "$Z" "$O" "$T" 2>/dev/null)
+        _rc=$?
         _tp=$(sh "$MODDIR/ext/tpspoof.sh" status 2>/dev/null)
         case "$_tp" in \{*) ;; *) _tp='{"ok":1,"run":0,"zones":[]}' ;; esac
-        printf '{"ok":1,"msg":"%s","data":%s}' "$(jstr "${_r:-已处理}")" "$_tp"
+        if [ "$_rc" -ne 0 ]; then
+            printf '{"ok":0,"err":"%s","data":%s}' "$(jstr "${_r:-温度开关保存失败}")" "$_tp"
+        else
+            printf '{"ok":1,"msg":"%s","data":%s}' "$(jstr "${_r:-已处理}")" "$_tp"
+        fi
         exit 0
         ;;
 
     tpalloff)
         _r=$(sh "$MODDIR/ext/tpspoof.sh" alloff 2>/dev/null)
+        _rc=$?
         _tp=$(sh "$MODDIR/ext/tpspoof.sh" status 2>/dev/null)
         case "$_tp" in \{*) ;; *) _tp='{"ok":1,"run":0,"zones":[]}' ;; esac
-        printf '{"ok":1,"msg":"%s","data":%s}' "$(jstr "${_r:-已全部关闭}")" "$_tp"
+        if [ "$_rc" -ne 0 ]; then
+            printf '{"ok":0,"err":"%s","data":%s}' "$(jstr "${_r:-关闭未完成，还有温度挂载残留}")" "$_tp"
+        else
+            printf '{"ok":1,"msg":"%s","data":%s}' "$(jstr "${_r:-已全部关闭}")" "$_tp"
+        fi
         exit 0
         ;;
 
@@ -477,9 +487,14 @@ case "$ACT" in
         # ★ v2.6：强制还原（从原值保险副本）
         #   用于温度卡在伪装值、或关闭后没还原干净时抢救。
         _r=$(sh "$MODDIR/ext/tpspoof.sh" restoresafe 2>/dev/null)
+        _rc=$?
         _tp=$(sh "$MODDIR/ext/tpspoof.sh" status 2>/dev/null)
         case "$_tp" in \{*) ;; *) _tp='{"ok":1,"run":0,"zones":[]}' ;; esac
-        printf '{"ok":1,"msg":"%s","data":%s}' "$(jstr "${_r:-已强制还原}")" "$_tp"
+        if [ "$_rc" -ne 0 ]; then
+            printf '{"ok":0,"err":"%s","data":%s}' "$(jstr "${_r:-强制还原未完成，还有温度挂载残留}")" "$_tp"
+        else
+            printf '{"ok":1,"msg":"%s","data":%s}' "$(jstr "${_r:-已强制还原}")" "$_tp"
+        fi
         exit 0
         ;;
 

@@ -54,6 +54,9 @@ NSTEST=$RUN/nstest
 #   enhance.sh watch 起 tpspoof，天然就在全局命名空间，不依赖 nsenter。
 #   这样即使设备既没有可用的 su --mount-master、也没有 nsenter，也能全局生效。
 PENDING=$RUN/pending
+# v3.8.7：WebUI 可能和真正的挂载不在同一个 mount namespace。
+#   do_stop 只写这个请求文件，由运行在全局命名空间的 daemon 执行真正的 unmount。
+RESTORE_REQ=${TP_RESTORE_REQ:-/data/adb/iqoo_gt.restore_req}
 TPFS=${TP_FS:-/data/adb/iqoo_gt.tpfs}
 SYS=${TP_SYS:-/sys}
 
@@ -247,12 +250,28 @@ unmark_mounted() {
 umount_node() {
     _p=$1
     _i=0
-    while is_mounted "$_p" && [ "$_i" -lt 3 ]; do
-        umount "$_p" 2>/dev/null || umount -l "$_p" 2>/dev/null
-        _i=$(( _i + 1 ))
-    done
-    # 还挂着就保留记录，下次重试；现在删掉会让这个挂载永远失联
-    is_mounted "$_p" || unmark_mounted "$_p"
+    _seen=0
+    _recorded=0
+    is_mounted "$_p" && _seen=1
+    grep -qF "$_p|" "$MOUNTED" 2>/dev/null && _recorded=1
+    # 即使当前命名空间看不到，也尝试一次 umount：如果调用者恰好在 init ns
+    # （daemon / _restore_only），这一步才会真正把挂载卸掉。
+    if [ "$_seen" = "1" ] || [ "$_recorded" = "1" ]; then
+        while [ "$_i" -lt 3 ]; do
+            umount "$_p" 2>/dev/null || umount -l "$_p" 2>/dev/null
+            is_mounted "$_p" || break
+            _i=$(( _i + 1 ))
+        done
+    fi
+    if is_mounted "$_p"; then
+        return 1
+    fi
+    # 有记录但当前 ns 看不见：可能挂在 init ns，不能删记录，否则重启前永远失联。
+    if [ "$_recorded" = "1" ] && [ "$_seen" = "0" ]; then
+        return 2
+    fi
+    unmark_mounted "$_p"
+    return 0
 }
 
 # ---------------- 伪装源文件 ----------------
@@ -539,20 +558,26 @@ set_active() {
 # ---------------- 还原 ----------------
 restore_all() {
     _left=0
+    _unsure=0
     if [ -f "$MOUNTED" ]; then
         while IFS='|' read -r _p _s; do
             [ -n "$_p" ] || continue
             umount_node "$_p"
+            _rc=$?
+            [ "$_rc" -ne 0 ] && _unsure=1
         done < "$MOUNTED"
         while IFS='|' read -r _p _s; do
             [ -n "$_p" ] || continue
             is_mounted "$_p" && _left=1
         done < "$MOUNTED"
     fi
-    if [ "$_left" = "0" ]; then
+    # init ns 里还有挂载时，不能删记录/源目录，否则当前 ns 永远找不到它，
+    # 用户只能重启。这里把“看不见但记录还在”的情况一律当作未完成。
+    _all_mounts=$(mount_count_all 2>/dev/null || echo 1)
+    case "$_all_mounts" in ''|*[!0-9]*) _all_mounts=1 ;; esac
+    [ "$_all_mounts" -gt 0 ] && _left=1
+    if [ "$_left" = "0" ] && [ "$_unsure" = "0" ]; then
         rm -f "$MOUNTED" "$NODEF" "$ST" "$REALC" 2>/dev/null
-    else
-        rm -f "$NODEF" "$ST" "$REALC" 2>/dev/null
     fi
     if [ -f "$ORIG" ]; then
         while IFS='|' read -r _p _v _m; do
@@ -563,11 +588,16 @@ restore_all() {
                 printf '%s\n' "$_v" > "$_p" 2>/dev/null
             elif [ "$_m" = "bind" ]; then
                 umount_node "$_p"
+                _rc=$?
+                [ "$_rc" -ne 0 ] && _unsure=1
             fi
         done < "$ORIG"
-        [ "$_left" = "0" ] && rm -f "$ORIG" 2>/dev/null
     fi
-    if [ "$_left" = "0" ]; then
+    _all_mounts=$(mount_count_all 2>/dev/null || echo 1)
+    case "$_all_mounts" in ''|*[!0-9]*) _all_mounts=1 ;; esac
+    [ "$_all_mounts" -gt 0 ] && _left=1
+    if [ "$_left" = "0" ] && [ "$_unsure" = "0" ]; then
+        rm -f "$ORIG" 2>/dev/null
         if is_mounted "$TPFS"; then
             umount "$TPFS" 2>/dev/null || umount -l "$TPFS" 2>/dev/null
         fi
@@ -577,7 +607,24 @@ restore_all() {
     purge_spoof_mounts
     # 真实温度有 8 秒缓存，还原后必须清掉，否则界面还要假 8 秒
     rm -f /data/adb/iqoo_gt.rt 2>/dev/null
-    set_active 0
+    # 以 init ns + 当前 ns 的实际挂载点数为最终判据；purge 可能刚清掉最后几个，
+    # 不能再拿前面的 _left/_unsure 把“其实已经干净”误判成残留。
+    _all_mounts=$(mount_count_all 2>/dev/null || echo 1)
+    case "$_all_mounts" in ''|*[!0-9]*) _all_mounts=1 ;; esac
+    if [ "$_all_mounts" = "0" ]; then
+        rm -f "$MOUNTED" "$NODEF" "$ST" "$REALC" "$ORIG" 2>/dev/null
+        if is_mounted "$TPFS"; then
+            umount "$TPFS" 2>/dev/null || umount -l "$TPFS" 2>/dev/null
+        fi
+        rm -rf "$TPFS" 2>/dev/null
+        set_active 0
+        return 0
+    fi
+    # 还有挂载没卸掉：保持 ACTIVE=1，让守护继续按真实温度保护；
+    # 同时把记录留下，下次关闭/守护巡检还能继续清理。
+    set_active 1
+    log "温度还原未完成：仍有 ${_all_mounts} 处挂载残留（记录保留，等待守护重试）"
+    return 1
 }
 
 # ============================================================
@@ -638,12 +685,51 @@ purge_spoof_mounts() {
     return 0
 }
 
+# 读取 init 命名空间（PID 1）里属于本模块的挂载点。
+# 不依赖 nsenter：/proc/1/mountinfo 在任何命名空间都能读到，字段 5 是挂载点。
+init_mount_points() {
+    for _imp_f in /proc/1/mountinfo /proc/1/mounts; do
+        [ -r "$_imp_f" ] || continue
+        if [ "$_imp_f" = "/proc/1/mountinfo" ]; then
+            awk -v p="$TPFS/" 'index($0,p){print $5}' "$_imp_f" 2>/dev/null
+        else
+            awk -v p="$TPFS/" 'index($0,p){print $2}' "$_imp_f" 2>/dev/null
+        fi
+    done | sort -u
+}
+
+mount_count_all() {
+    {
+        if [ -r /proc/self/mountinfo ]; then
+            awk -v p="$TPFS/" 'index($0,p){print $5}' /proc/self/mountinfo 2>/dev/null
+        fi
+        init_mount_points
+    } | sort -u | wc -l | tr -d ' '
+}
+
+# 请求 daemon 在它自己的（全局）命名空间里执行一次还原。
+# WebUI 所在进程常常和 init ns 不在一起，直接 umount 看不到挂载点；
+# daemon 是 service.sh 在 late_start 拉起的，天然在全局 ns。
+request_global_restore() {
+    [ "$TP_IN_DAEMON" = "1" ] && return 0
+    daemon_running || return 1
+    : > "$RESTORE_REQ" 2>/dev/null || return 1
+    _rq_i=0
+    while [ -f "$RESTORE_REQ" ] && [ "$_rq_i" -lt 20 ]; do
+        sleep 0.25
+        _rq_i=$(( _rq_i + 1 ))
+    done
+    [ ! -f "$RESTORE_REQ" ]
+}
+
 # ---------------- 全局命名空间还原 ----------------
 # 旧版 stop 只在自己所在的 mount ns 里 umount；如果引擎当初是在 init ns
 # 挂的（daemon watch / su --mount-master），杀掉进程后当前 ns 看不到那份
 # 挂载，就会出现「界面显示未开启、电池温度还停在 25℃」。
 # 这里先让 init ns 里的自己执行一次只还原，再在当前 ns 兜底。
 restore_global() {
+    # 先请全局 ns 里的 daemon 动手；它能看到并卸载真正的挂载。
+    request_global_restore >/dev/null 2>&1 || true
     _rg=0
     if command -v su >/dev/null 2>&1; then
         su --mount-master -c "sh '$SELF' _restore_only" >/dev/null 2>&1 && _rg=1
@@ -672,7 +758,12 @@ restore_global() {
     restore_all >/dev/null 2>&1
     restore_all_force >/dev/null 2>&1
     purge_spoof_mounts >/dev/null 2>&1
-    log "温度还原：init_ns=$_rg"
+    # 不要只看 su/nsenter 的退出码：它们可能成功返回但什么都没做。
+    # 用 init ns 的 mountinfo 实际数一遍，还有残留就明确报失败，保留记录下次再试。
+    _rg_left=$(mount_count_all 2>/dev/null || echo 1)
+    [ "$_rg_left" = "0" ] && _rg=1
+    log "温度还原：init_ns=$_rg，残留挂载=${_rg_left:-未知}"
+    [ "$_rg_left" = "0" ] || return 1
     return 0
 }
 
@@ -825,11 +916,17 @@ do_stop() {
     rm -f "$PIDF" 2>/dev/null
     # ★ v3.8.3：不再只依赖守护的 trap。trap 可能来不及跑（kill -9）、
     #   或者挂载在 init ns 而当前 ns 看不到。统一做一次全局还原。
-    restore_global
-    # 停止就是停止：不要再 apply_all，否则配置里 BATT_ON 还是 1 时
-    # 会刚还原完又把伪装挂回去，用户看到「关了但温度没变」。
-    set_active 0
-    log "温度伪装已关闭，温度已还原"
+    if restore_global; then
+        # 停止就是停止：不要再 apply_all，否则配置里 BATT_ON 还是 1 时
+        # 会刚还原完又把伪装挂回去，用户看到「关了但温度没变」。
+        set_active 0
+        log "温度伪装已关闭，温度已还原"
+        return 0
+    fi
+    # 还原不完整时保持 ACTIVE=1，让守护继续按真实温度保护；记录也保留。
+    set_active 1
+    log "温度伪装关闭失败：还有挂载没卸掉，已保留记录等待重试"
+    return 1
 }
 
 _loop() {
@@ -904,9 +1001,9 @@ do_set() {   # $1=zone $2=on/off $3=温度
     if [ -n "$_dt" ]; then
         case "$_dt" in ''|*[!0-9]*) echo "温度必须是整数"; return 1 ;; esac
         [ "$_dt" -ge 25 ] && [ "$_dt" -le 65 ] || { echo "温度需在 25~65℃"; return 1; }
-        cfg_set "${_du}_T" "$_dt"
+        cfg_set "${_du}_T" "$_dt" || { echo "温度配置写入失败"; return 1; }
     fi
-    cfg_set "${_du}_ON" "$_don"
+    cfg_set "${_du}_ON" "$_don" || { echo "开关配置写入失败"; return 1; }
     # 分项一开就同步总开关，避免 watch 把刚开的这一路当残留清掉
     sync_master
 
@@ -968,9 +1065,14 @@ do_set() {   # $1=zone $2=on/off $3=温度
             kill -0 "$_p" 2>/dev/null && kill -9 "$_p" 2>/dev/null
             rm -f "$PIDF" 2>/dev/null
         fi
-        restore_global
-        set_active 0
-        echo "全部关闭，温度已还原"
+        if restore_global; then
+            set_active 0
+            echo "全部关闭，温度已还原"
+        else
+            set_active 1
+            echo "关闭未完成：还有温度挂载残留，已保留记录，请再点一次或重启前先点强制还原"
+            return 1
+        fi
     fi
 }
 
@@ -983,7 +1085,12 @@ case "$1" in
     status) out_status ;;
     set)    do_set "$2" "$3" "$4" ;;
     _apply) discover_nodes; apply_all ;;
-    _restore_only) restore_all; restore_all_force ;;
+    _restore_only)
+        restore_all
+        _ro_rc=$?
+        restore_all_force >/dev/null 2>&1
+        exit "$_ro_rc"
+        ;;
     _loop)  _loop ;;
     watch)
         # 单次巡检（由 daemon 调起，此时本进程就在全局 mount ns）
@@ -1010,16 +1117,23 @@ case "$1" in
         if any_on; then pid_alive || do_start; else pid_alive && do_stop; fi
         ;;
     alloff)
+        _ao_cfg=0
         for _z in $ZONES; do
             _u=$(echo "$_z" | tr 'a-z' 'A-Z')
-            cfg_set "${_u}_ON" 0
+            cfg_set "${_u}_ON" 0 || _ao_cfg=1
         done
-        do_stop
+        _ao_rc=$_ao_cfg
+        do_stop || _ao_rc=1
         # v2.6：do_stop 已经调过 restore_all，这里再用备份兜底一次，
         #   确保「关掉伪装」一定把值还回去，不留残留。
         restore_all_force >/dev/null 2>&1
         sync_master
-        echo "已全部关闭，温度已还原"
+        if [ "$_ao_rc" = "0" ]; then
+            echo "已全部关闭，温度已还原"
+        else
+            echo "关闭未完成：还有温度挂载残留，已保留记录，请再点一次或点强制还原"
+        fi
+        exit "$_ao_rc"
         ;;
     restoresafe)
         # v2.6：手动强制还原（从保险副本）。用于「温度卡在伪装值」时抢救。
@@ -1028,4 +1142,4 @@ case "$1" in
     restore) restore_all ;;
     *) echo "用法: tpspoof.sh {start|stop|status|set <batt|cpu|gpu|ddr|cam> <0|1> [℃]|alloff|restore|restoresafe}" ;;
 esac
-exit 0
+exit $?

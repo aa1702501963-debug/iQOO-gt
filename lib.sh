@@ -911,9 +911,23 @@ real_temp() {
 # 统计本模块残留的温度 bind mount 数量（不碰系统自带挂载）
 # 只认挂载源在 /data/adb/iqoo_gt.tpfs 下的条目；旧版/异常退出留下的也能数出来。
 spoof_mount_count() {
-    _smc=0
     _smfs=${TP_FS:-/data/adb/iqoo_gt.tpfs}
-    if [ -r /proc/mounts ]; then
+    # v3.8.7：只看当前 /proc/mounts 会漏掉 init namespace 里的挂载，
+    # 导致“关闭了但温度没还原”时界面仍显示 0 残留，real_temp 还会误信假电池温度。
+    # mountinfo 第 5 列是挂载点，把当前 ns 和 PID 1 的挂载点去重后计数。
+    _smc=$(
+        {
+            if [ -r /proc/self/mountinfo ]; then
+                awk -v p="$_smfs/" 'index($0,p){print $5}' /proc/self/mountinfo 2>/dev/null
+            fi
+            if [ -r /proc/1/mountinfo ]; then
+                awk -v p="$_smfs/" 'index($0,p){print $5}' /proc/1/mountinfo 2>/dev/null
+            fi
+        } | sort -u | wc -l | tr -d ' '
+    )
+    case "$_smc" in ''|*[!0-9]*) _smc=0 ;; esac
+    # 老内核/受限环境没有 mountinfo 时退回 /proc/mounts
+    if [ "$_smc" = "0" ] && [ -r /proc/mounts ]; then
         while read -r _sms _smt _smrest; do
             case "$_sms" in "$_smfs"/*) _smc=$((_smc + 1)) ;; esac
         done < /proc/mounts

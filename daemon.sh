@@ -19,6 +19,11 @@ MODDIR=${0%/*}
 . "$MODDIR/lib.sh"
 
 ensure_conf
+# v3.8.7：冲刺功率为 0 时，额外节点开关没有意义，启动时清一次，
+# 避免界面显示“同步已开”但守护永远不会写。
+if [ "$(conf_get CUS_BOOST_W 0)" = "0" ] && [ "$(conf_get CUS_BOOST_NODES 0)" = "1" ]; then
+    conf_set CUS_BOOST_NODES 0
+fi
 ORIG=$(orig_upper)
 # ★ v3.6：充电上限日志去重标记（内存里维护，避免每拍读文件）
 SOC_LOGGED=$(state_get SOC_LOGGED)
@@ -35,6 +40,13 @@ if [ -n "$GEN_PWR" ] && [ -w "$GEN_PWR" ]; then
         fi
     fi
 fi
+# v3.8.7：老版本可能把记录删了但 bind mount 还留在 init ns。
+# 启动时如果配置里没有开启伪装，就在 daemon 自己的全局 ns 清一次残留；
+# 只清没开启的情况，避免把用户正在用的伪装卸掉。
+if [ -f "$MODDIR/ext/tpspoof.sh" ] && [ "$(conf_get BATT_ON 0)" != "1" ]; then
+    ( TP_IN_DAEMON=1 sh "$MODDIR/ext/tpspoof.sh" restoresafe >/dev/null 2>&1 & )
+fi
+
 ensure_votable >/dev/null 2>&1
 if [ ! -d "$DCHG" ] && [ -z "$GEN_PWR" ]; then
     log "这台手机找不到能控制充电的地方，暂时管不了充电"
@@ -122,7 +134,7 @@ log "保护已启动，手机原厂充电上限 ${ORIG:-未知}"
 
 # 增强层（温度伪装/风扇/温控服务，全部默认关）：由开关决定，这里只负责启动与巡检
 if [ -f "$MODDIR/ext/enhance.sh" ]; then
-    ( sh "$MODDIR/ext/enhance.sh" start >/dev/null 2>&1 & )
+    ( TP_IN_DAEMON=1 sh "$MODDIR/ext/enhance.sh" start >/dev/null 2>&1 & )
 fi
 
 # ---------------- 策略（AI「创造」模式的产出）----------------
@@ -389,6 +401,19 @@ while :; do
     # daemon 在全局 mount ns，由它调 enhance.sh watch 起的 tpspoof
     # 自然就在全局命名空间，不需要 nsenter / su --mount-master。
     # =========================================================
+    # v3.8.7：WebUI 和 init 的 mount namespace 可能不同。
+    # 关闭温度伪装时 WebUI 只落一个请求文件，这里由 daemon 在全局 ns 真正 unmount。
+    _tp_rq=/data/adb/iqoo_gt.restore_req
+    if [ -f "$_tp_rq" ] && [ -f "$MODDIR/ext/tpspoof.sh" ]; then
+        if TP_IN_DAEMON=1 sh "$MODDIR/ext/tpspoof.sh" _restore_only >/dev/null 2>&1; then
+            rm -f "$_tp_rq" 2>/dev/null
+            log "温度伪装：已按 WebUI 请求完成全局还原"
+        else
+            # 保留请求，下一拍继续试；同时保持 ACTIVE，避免温度保护失效。
+            log "温度伪装：全局还原仍有残留，下一拍重试"
+        fi
+    fi
+
     _need_watch=0
     [ $(( TICK % 2 )) -eq 0 ] && _need_watch=1
     [ -f "$MODDIR/ext/../run/pending" ] && _need_watch=1
@@ -396,7 +421,8 @@ while :; do
     [ -f "/data/adb/modules_update/iqoo_gt/run/pending" ] && _need_watch=1
     if [ "$_need_watch" = "1" ]; then
         [ -d "$DCHG" ] || ensure_votable >/dev/null 2>&1
-        [ -f "$MODDIR/ext/enhance.sh" ] && ( sh "$MODDIR/ext/enhance.sh" watch >/dev/null 2>&1 & )
+        # 让 watch 及它拉起的 tpspoof 知道自己在全局 ns，关闭时不要再向自己发请求。
+        [ -f "$MODDIR/ext/enhance.sh" ] && ( TP_IN_DAEMON=1 sh "$MODDIR/ext/enhance.sh" watch >/dev/null 2>&1 & )
     fi
 
     read_all

@@ -1,6 +1,6 @@
 {
-  "version": "3.8.6",
-  "versionCode": 38006,
-  "zipUrl": "https://github.com/aa1702501963-debug/iQOO-gt/releases/download/module-v3.8.6/iqoo_gt_v3.8.6.zip",
-  "changelog": "v3.8.6：新增实验性「温度余量冲刺」——电量低于截止值、温度离停充线还有余量时，临时把目标功率抬到更高值，接近温度线自动回落到普通功率；可选同步 CMS/VFCS/BAT 额外快充节点，写不进自动跳过并还原。默认关闭，温度墙、硬停、充电上限和 FCCC 约束不变。"
+  "version": "3.8.7",
+  "versionCode": 38007,
+  "zipUrl": "https://github.com/aa1702501963-debug/iQOO-gt/releases/download/module-v3.8.7/iqoo_gt_v3.8.7.zip",
+  "changelog": "v3.8.7：修复强制最大电流与强制功率互相冲突、强制功率不生效；冲刺关闭时禁用并清理额外节点开关；修复参数页轮询导致的闪烁和数字闪回；修复温度伪装关闭后不还原、必须重启的问题——跨 mount namespace 检测残留，由全局守护执行卸载，失败会保留记录并明确报错。"
 }
