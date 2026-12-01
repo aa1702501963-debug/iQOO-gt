@@ -204,9 +204,10 @@ do_release() {
         sh "$MODDIR/ext/tpspoof.sh" alloff >/dev/null 2>&1
     fi
     if [ -f "$MODDIR/ext/enhance.sh" ]; then
-        sh "$MODDIR/ext/enhance.sh" set EXT_TPOFF 0 >/dev/null 2>&1
-        sh "$MODDIR/ext/enhance.sh" set EXT_FAN 0 >/dev/null 2>&1
-        sh "$MODDIR/ext/enhance.sh" set EXT_THERMAL_OFF 0 >/dev/null 2>&1
+        # 先只写持久化配置，再统一停止一次；避免旧流程里 TPOFF/FAN/THERMAL 各自重复 alloff/stop。
+        sh "$MODDIR/ext/enhance.sh" setconf EXT_TPOFF 0 >/dev/null 2>&1
+        sh "$MODDIR/ext/enhance.sh" setconf EXT_FAN 0 >/dev/null 2>&1
+        sh "$MODDIR/ext/enhance.sh" setconf EXT_THERMAL_OFF 0 >/dev/null 2>&1
         sh "$MODDIR/ext/enhance.sh" stop >/dev/null 2>&1
     fi
     echo "已交还手机：充电限制和温度伪装都关了，完全交给系统"

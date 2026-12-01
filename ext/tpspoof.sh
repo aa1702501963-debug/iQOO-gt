@@ -60,6 +60,16 @@ RESTORE_REQ=${TP_RESTORE_REQ:-/data/adb/iqoo_gt.restore_req}
 TPFS=${TP_FS:-/data/adb/iqoo_gt.tpfs}
 SYS=${TP_SYS:-/sys}
 
+# 跨命名空间命令单独限时：个别 Root 后端/SELinux 阻塞时，不能拖垮交还流程。
+tp_to() {
+    _tt_s=$1; shift
+    if command -v timeout >/dev/null 2>&1; then
+        timeout "$_tt_s" "$@"
+    else
+        "$@"
+    fi
+}
+
 # ============================================================
 #  v3.9.0：Android framework 同步（借鉴 Extreme GT Plus 的接口）
 # ------------------------------------------------------------
@@ -140,8 +150,10 @@ cfg_get() {   # $1=键 $2=缺省
 
 cfg_set() {   # $1=键 $2=值
     conf_init
+    _cg_tmp="$CONF.write.tmp"
     if grep -q "^$1=" "$CONF" 2>/dev/null; then
-        sed -i "s/^$1=.*/$1=$2/" "$CONF" 2>/dev/null
+        sed "s/^$1=.*/$1=$2/" "$CONF" > "$_cg_tmp" 2>/dev/null && \
+            mv -f "$_cg_tmp" "$CONF" 2>/dev/null || rm -f "$_cg_tmp" 2>/dev/null
     else
         echo "$1=$2" >> "$CONF" 2>/dev/null
     fi
@@ -1005,17 +1017,17 @@ purge_init_mounts() {
         # 还在 init mountinfo 里，说明 direct umount 没生效；试 su/nsenter。
         if still_anywhere "$_pim_p"; then
             if command -v su >/dev/null 2>&1; then
-                su -c "umount '$_pim_p' 2>/dev/null || umount -l '$_pim_p' 2>/dev/null" >/dev/null 2>&1
+                tp_to 2 su -c "umount '$_pim_p' 2>/dev/null || umount -l '$_pim_p' 2>/dev/null" >/dev/null 2>&1
             fi
         fi
         if still_anywhere "$_pim_p"; then
             if command -v nsenter >/dev/null 2>&1; then
-                nsenter -t 1 -m sh -c "umount '$_pim_p' 2>/dev/null || umount -l '$_pim_p' 2>/dev/null" >/dev/null 2>&1
+                tp_to 2 nsenter -t 1 -m sh -c "umount '$_pim_p' 2>/dev/null || umount -l '$_pim_p' 2>/dev/null" >/dev/null 2>&1
             fi
         fi
         if still_anywhere "$_pim_p"; then
             if command -v su >/dev/null 2>&1 && command -v nsenter >/dev/null 2>&1; then
-                su -c "nsenter -t 1 -m sh -c \"umount '$_pim_p' 2>/dev/null || umount -l '$_pim_p' 2>/dev/null\"" >/dev/null 2>&1
+                tp_to 2 su -c "nsenter -t 1 -m sh -c \"umount '$_pim_p' 2>/dev/null || umount -l '$_pim_p' 2>/dev/null\"" >/dev/null 2>&1
             fi
         fi
         # 有的 Root 方案把挂载留在某个子进程的 mount ns 里（不是 PID 1）。
@@ -1027,10 +1039,10 @@ purge_init_mounts() {
                 [ "$_pim_pid" = "$$" ] && continue
                 awk -v t="$_pim_p" '$5==t {f=1} END{exit !f}' "$_pim_mi" 2>/dev/null || continue
                 if command -v nsenter >/dev/null 2>&1; then
-                    nsenter -t "$_pim_pid" -m sh -c "umount '$_pim_p' 2>/dev/null || umount -l '$_pim_p' 2>/dev/null" >/dev/null 2>&1
+                    tp_to 2 nsenter -t "$_pim_pid" -m sh -c "umount '$_pim_p' 2>/dev/null || umount -l '$_pim_p' 2>/dev/null" >/dev/null 2>&1
                 fi
                 if command -v su >/dev/null 2>&1 && command -v nsenter >/dev/null 2>&1; then
-                    su -c "nsenter -t $_pim_pid -m sh -c \"umount '$_pim_p' 2>/dev/null || umount -l '$_pim_p' 2>/dev/null\"" >/dev/null 2>&1
+                    tp_to 2 su -c "nsenter -t $_pim_pid -m sh -c \"umount '$_pim_p' 2>/dev/null || umount -l '$_pim_p' 2>/dev/null\"" >/dev/null 2>&1
                 fi
                 still_anywhere "$_pim_p" || break
             done
@@ -1190,34 +1202,38 @@ restore_global() {
     # 先请全局 ns 里的 daemon 动手；它能看到并卸载真正的挂载。
     request_global_restore >/dev/null 2>&1 || true
     _rg=0
-    if command -v su >/dev/null 2>&1; then
-        su --mount-master -c "sh '$SELF' _restore_only" >/dev/null 2>&1 && _rg=1
-        if [ "$_rg" = "0" ]; then
-            su -M -c "sh '$SELF' _restore_only" >/dev/null 2>&1 && _rg=1
+    # 没有残留挂载、也没有运行态时，不再试 su/nsenter；避免干净关闭也被命名空间命令卡住。
+    _rg_left=$(mount_count_all 2>/dev/null || echo 1)
+    if [ "$_rg_left" != "0" ] || active_on; then
+        if command -v su >/dev/null 2>&1; then
+            tp_to 3 su --mount-master -c "sh '$SELF' _restore_only" >/dev/null 2>&1 && _rg=1
+            if [ "$_rg" = "0" ]; then
+                tp_to 3 su -M -c "sh '$SELF' _restore_only" >/dev/null 2>&1 && _rg=1
+            fi
+            # 某些 KernelSU/APatch 的 su 默认就在 init mount ns，但既不认
+            # --mount-master 也不认 -M。旧版漏了这条最普通的路径。
+            if [ "$_rg" = "0" ]; then
+                tp_to 3 su -c "sh '$SELF' _restore_only" >/dev/null 2>&1 && _rg=1
+            fi
         fi
-        # 某些 KernelSU/APatch 的 su 默认就在 init mount ns，但既不认
-        # --mount-master 也不认 -M。旧版漏了这条最普通的路径。
-        if [ "$_rg" = "0" ]; then
-            su -c "sh '$SELF' _restore_only" >/dev/null 2>&1 && _rg=1
+        if [ "$_rg" = "0" ] && command -v nsenter >/dev/null 2>&1; then
+            # 不同 toybox/busybox 对 nsenter 参数顺序支持不一样，全部试一遍
+            tp_to 3 nsenter -t 1 -m sh "$SELF" _restore_only >/dev/null 2>&1 && _rg=1
+            if [ "$_rg" = "0" ]; then
+                tp_to 3 nsenter -m -t 1 sh "$SELF" _restore_only >/dev/null 2>&1 && _rg=1
+            fi
+            if [ "$_rg" = "0" ]; then
+                tp_to 3 nsenter --mount=/proc/1/ns/mnt sh "$SELF" _restore_only >/dev/null 2>&1 && _rg=1
+            fi
+            if [ "$_rg" = "0" ]; then
+                tp_to 3 nsenter -t 1 -m -U -i -p -f sh "$SELF" _restore_only >/dev/null 2>&1 && _rg=1
+            fi
         fi
-    fi
-    if [ "$_rg" = "0" ] && command -v nsenter >/dev/null 2>&1; then
-        # 不同 toybox/busybox 对 nsenter 参数顺序支持不一样，全部试一遍
-        nsenter -t 1 -m sh "$SELF" _restore_only >/dev/null 2>&1 && _rg=1
-        if [ "$_rg" = "0" ]; then
-            nsenter -m -t 1 sh "$SELF" _restore_only >/dev/null 2>&1 && _rg=1
+        # 再不行：让 init 命名空间里的 su 自己执行 nsenter（部分 KernelSU 版本
+        # 直接调用 nsenter 会被 SELinux 拦，但 su -c 可以）
+        if [ "$_rg" = "0" ] && command -v su >/dev/null 2>&1 && command -v nsenter >/dev/null 2>&1; then
+            tp_to 3 su -c "nsenter -t 1 -m sh '$SELF' _restore_only" >/dev/null 2>&1 && _rg=1
         fi
-        if [ "$_rg" = "0" ]; then
-            nsenter --mount=/proc/1/ns/mnt sh "$SELF" _restore_only >/dev/null 2>&1 && _rg=1
-        fi
-        if [ "$_rg" = "0" ]; then
-            nsenter -t 1 -m -U -i -p -f sh "$SELF" _restore_only >/dev/null 2>&1 && _rg=1
-        fi
-    fi
-    # 再不行：让 init 命名空间里的 su 自己执行 nsenter（部分 KernelSU 版本
-    # 直接调用 nsenter 会被 SELinux 拦，但 su -c 可以）
-    if [ "$_rg" = "0" ] && command -v su >/dev/null 2>&1 && command -v nsenter >/dev/null 2>&1; then
-        su -c "nsenter -t 1 -m sh '$SELF' _restore_only" >/dev/null 2>&1 && _rg=1
     fi
     restore_all >/dev/null 2>&1
     restore_all_force >/dev/null 2>&1

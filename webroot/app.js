@@ -10,7 +10,7 @@
   var $ = function (id) { return document.getElementById(id); };
   var APP_NAME = 'Vivo iQOO充电管理';
   var APP_FULL = 'Vivo iQOO充电管理、温度伪装';
-  var APP_VER = 'v4.0.0';
+  var APP_VER = 'v4.0.1';
 
   /* ---------------- KSU / APatch 桥接探测 ---------------- */
   var KSU = null;
@@ -3270,7 +3270,15 @@
       toast('已交还手机，全部干预已停止');
       closeAll();
       return refresh(true, true);
-    }).catch(function (e) { toast('交还失败：' + (e.message || e), true); });
+    }).catch(function (e) {
+      var msg = (e && e.message) || String(e);
+      if (/超时|Timeout/i.test(msg)) {
+        toast('交还响应超时：后台可能仍在交还，稍后自动刷新', true);
+      } else {
+        toast('交还失败：' + msg, true);
+      }
+      setTimeout(function () { closeAll(); refresh(true, true); }, 800);
+    });
   }
 
   /* ---------------- 首页打开面板 ---------------- */

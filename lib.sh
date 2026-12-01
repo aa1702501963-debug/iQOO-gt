@@ -74,6 +74,17 @@ JQ_CONF=/data/adb/iqoo_gt.jq.conf
 CURL=${CC_CURL:-/system/bin/curl}
 [ -x "$CURL" ] || CURL=$(command -v curl 2>/dev/null)
 
+# 短超时封装：root/su/settings/dumpsys 等外部命令个别机型可能阻塞，
+# 释放流程不能被一条卡住的命令拖过前端 15 秒限制。
+run_to() {
+    _rt_s=$1; shift
+    if command -v timeout >/dev/null 2>&1; then
+        timeout "$_rt_s" "$@"
+    else
+        "$@"
+    fi
+}
+
 # jq 实际路径：CC_JQ（测试）> 缓存 > 旧的「随模块分发」位置。
 # 注意用「能否 --version」判断，而不是只看 [ -x ]：架构不符的文件也是可执行的。
 _jq_ok() { [ -x "$1" ] && "$1" --version >/dev/null 2>&1; }
@@ -404,7 +415,7 @@ FCCC_DEADZONE=200
 FCCC_MAX_CLAMP=0
 EOF
 }
-ensure_conf() { [ -f "$CONF" ] || conf_defaults; }
+ensure_conf() { [ -f "$CONF" ] || conf_defaults; [ -s "$CONF" ] || conf_defaults; }
 
 # ---------------- 增强层配置（ext/enhance.conf）----------------
 # 独立于主 CONF：主模块不依赖增强层存在，增强层缺席时全部返回默认值。
@@ -440,10 +451,13 @@ conf_get() {
 
 conf_set() {
     ensure_conf
+    _cs_tmp="$CONF.write.tmp"
     if grep -q "^$1=" "$CONF" 2>/dev/null; then
-        sed -i "s|^$1=.*|$1=$2|" "$CONF"
+        # 先写临时文件再 rename，避免写配置中途掉电/被强杀留下半截主配置。
+        sed "s|^$1=.*|$1=$2|" "$CONF" > "$_cs_tmp" 2>/dev/null && \
+            mv -f "$_cs_tmp" "$CONF" 2>/dev/null || rm -f "$_cs_tmp" 2>/dev/null
     else
-        echo "$1=$2" >> "$CONF"
+        echo "$1=$2" >> "$CONF" 2>/dev/null
     fi
 }
 
@@ -857,7 +871,7 @@ upper_cur() {
             echo "$_v"; return 0
         fi
     fi
-    v=$(settings get secure smart_charge_upper_value 2>/dev/null)
+    v=$(run_to 3 settings get secure smart_charge_upper_value 2>/dev/null)
     case "$v" in ''|null) v=95 ;; esac
     printf '%s %s\n' "$(date +%s)" "$v" > "$UPPER_CACHE" 2>/dev/null
     echo "$v"
@@ -867,7 +881,7 @@ upper_set() {
     # 原厂值未知（非 vivo / 本来没设过上限）⇒ 什么都不写，避免凭空写入 95
     [ -n "$1" ] || return 0
     # 写失败（SELinux/权限/系统未就绪）时不能写缓存，否则 status 会在 8 秒内显示「我以为写成功了」的上限
-    if settings put secure smart_charge_upper_value "$1" 2>/dev/null; then
+    if run_to 3 settings put secure smart_charge_upper_value "$1" 2>/dev/null; then
         printf '%s %s\n' "$(date +%s)" "$1" > "$UPPER_CACHE" 2>/dev/null
     else
         rm -f "$UPPER_CACHE" 2>/dev/null
@@ -878,7 +892,7 @@ upper_set() {
 
 # 只认系统里真实存在的数值；读不到 ⇒ 记空（表示「无原厂上限开关」），不再凭空当 95
 capture_orig_upper() {
-    v=$(settings get secure smart_charge_upper_value 2>/dev/null)
+    v=$(run_to 3 settings get secure smart_charge_upper_value 2>/dev/null)
     case "$v" in ''|null|*[!0-9]*) v="" ;; esac
     state_set ORIG_UPPER "$v"
     echo "$v"

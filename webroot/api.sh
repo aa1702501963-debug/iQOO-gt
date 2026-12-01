@@ -393,8 +393,12 @@ case "$ACT" in
         write_then_status "${_r:-（无返回）}"; exit 0
         ;;
     release)
-        _r=$(sh "$CTL" release 2>/dev/null)
-        write_then_status "${_r:-（无返回）}"; exit 0
+        _r=$(sh "$CTL" release 2>/dev/null); _rc=$?
+        # 交还流程不再同步跑一次完整 status：状态由前端下一轮轮询刷新，避免状态接口卡住被误判成交还失败。
+        if [ "$_rc" -ne 0 ]; then
+            out_err "${_r:-交还失败}"; exit 0
+        fi
+        printf '{"ok":1,"msg":"%s"}' "$(jstr "${_r:-已交还手机}")"; exit 0
         ;;
     daemon)
         V=$(qget "$QS" "v")

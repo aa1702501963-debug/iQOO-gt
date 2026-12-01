@@ -36,6 +36,15 @@ _log() {
     echo "$(date '+%H:%M:%S') $1" >> "$LOG" 2>/dev/null
 }
 
+enh_to() {
+    _eh_s=$1; shift
+    if command -v timeout >/dev/null 2>&1; then
+        timeout "$_eh_s" "$@"
+    else
+        "$@"
+    fi
+}
+
 # 读配置（缺省值即「全关」）
 _cfg() {
     _k=$1; _d=$2
@@ -104,6 +113,11 @@ tpspoof_start() {
 }
 
 tpspoof_stop() {
+    # 进程不在、配置也没有开启项时，不再重复跑一次全局还原，避免交还流程被命名空间命令拖住。
+    _tp_pid=$(cat "$RUN/tpspoof.pid" 2>/dev/null)
+    if { [ -z "$_tp_pid" ] || ! kill -0 "$_tp_pid" 2>/dev/null; } && ! tpspoof_any_on; then
+        return 0
+    fi
     sh "$EXT/tpspoof.sh" stop >/dev/null 2>&1
 }
 
@@ -210,10 +224,10 @@ thermal_cooling_restore() {
 thermal_off_start() {
     # 停止系统温控服务：仅当用户明确开启
     if [ "$(getprop init.svc.thermal_core 2>/dev/null)" = "running" ]; then
-        stop thermal_core 2>/dev/null && _log "已关闭系统温控服务（散热保护会减弱）"
+        enh_to 2 stop thermal_core 2>/dev/null && _log "已关闭系统温控服务（散热保护会减弱）"
     fi
     if [ "$(getprop init.svc.thermald 2>/dev/null)" = "running" ]; then
-        stop thermald 2>/dev/null && _log "已关闭系统温控服务（散热保护会减弱）"
+        enh_to 2 stop thermald 2>/dev/null && _log "已关闭系统温控服务（散热保护会减弱）"
     fi
     # 冷却设备全部置 0；先把原值记下来，关闭时还原，避免卸载/关闭后散热档位残留 0。
     thermal_cooling_save
@@ -235,11 +249,23 @@ thermal_off_start() {
 thermal_off_stop() {
     [ "$(thermal_off_status)" = "active" ] || return 0
     # 恢复：让 init 重新拉起服务，冷却设备交还内核
-    start thermal_core 2>/dev/null
-    start thermald 2>/dev/null
+    enh_to 2 start thermal_core 2>/dev/null
+    enh_to 2 start thermald 2>/dev/null
     thermal_cooling_restore
     _log "已尝试重新开启系统温控服务；若没恢复请手动重启手机"
     return 0
+}
+
+ecfg_set() {
+    _ek=$1; _ev=$2
+    [ -f "$CONF" ] || cp -f "$EXT/enhance.conf.default" "$CONF" 2>/dev/null
+    _et="$CONF.write.tmp"
+    if grep -q "^${_ek}=" "$CONF" 2>/dev/null; then
+        sed "s/^${_ek}=.*/${_ek}=${_ev}/" "$CONF" > "$_et" 2>/dev/null && \
+            mv -f "$_et" "$CONF" 2>/dev/null || rm -f "$_et" 2>/dev/null
+    else
+        echo "${_ek}=${_ev}" >> "$CONF" 2>/dev/null
+    fi
 }
 
 # ------------------------------------------------------------------
@@ -252,6 +278,12 @@ DO_TPOFF=$(_cfg EXT_TPOFF 0)
 DO_FAN=$(_cfg EXT_FAN 0)
 DO_THERMAL=$(_cfg EXT_THERMAL_OFF 0)
 DO_WATCH=$(_cfg EXT_WATCH 1)     # 巡检：组件意外退出时自动重启（1=开）
+
+# 开机对齐一次：旧版本可能分项配置还开着、总开关被清掉。只在启动时读一次，不进后台循环。
+if tpspoof_any_on; then
+    DO_TPOFF=1
+    ecfg_set EXT_TPOFF 1
+fi
 
 case "$1" in
     start)
@@ -300,12 +332,7 @@ case "$1" in
         _k=$2; _v=$3
         case "$_k" in EXT_TPOFF|EXT_FAN|EXT_THERMAL_OFF|EXT_WATCH) ;; *) echo "非法键"; exit 1 ;; esac
         case "$_v" in 0|1) ;; *) echo "值必须为 0 或 1"; exit 1 ;; esac
-        [ -f "$CONF" ] || cp -f "$EXT/enhance.conf.default" "$CONF" 2>/dev/null
-        if grep -q "^${_k}=" "$CONF" 2>/dev/null; then
-            sed -i "s/^${_k}=.*/${_k}=${_v}/" "$CONF" 2>/dev/null
-        else
-            echo "${_k}=${_v}" >> "$CONF" 2>/dev/null
-        fi
+        ecfg_set "$_k" "$_v"
         echo "已设置 $_k=$_v"
         # 立即生效
         case "$_k" in
@@ -322,7 +349,15 @@ case "$1" in
             EXT_THERMAL_OFF)  if [ "$_v" = "1" ]; then thermal_off_start; else thermal_off_stop; fi ;;
         esac
         ;;
+    setconf)
+        # 只写持久化配置，不触发启停；交还流程用它避免重复 alloff/stop。
+        _k=$2; _v=$3
+        case "$_k" in EXT_TPOFF|EXT_FAN|EXT_THERMAL_OFF|EXT_WATCH) ;; *) echo "非法键"; exit 1 ;; esac
+        case "$_v" in 0|1) ;; *) echo "值必须为 0 或 1"; exit 1 ;; esac
+        ecfg_set "$_k" "$_v"
+        echo "已保存 $_k=$_v"
+        ;;
     *)
-        echo "用法: enhance.sh {start|stop|status|watch|set KEY 0|1}"
+        echo "用法: enhance.sh {start|stop|status|watch|set KEY 0|1|setconf KEY 0|1}"
         ;;
 esac

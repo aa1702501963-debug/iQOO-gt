@@ -1,6 +1,6 @@
 {
-  "version": "4.0.0",
-  "versionCode": 40000,
-  "zipUrl": "https://github.com/aa1702501963-debug/iQOO-gt/releases/download/module-v4.0.0/iqoo_gt_v4.0.0.zip",
-  "changelog": "v4.0.0：充电曲线新增绿色剩余电量线，记录开始/结束电量与增量；手动记录不再限定时长；温度曲线按本次记录区间动态展开，小幅波动更明显；未改动充电策略、温度阈值和后台保护逻辑。"
+  "version": "4.0.1",
+  "versionCode": 40001,
+  "zipUrl": "https://github.com/aa1702501963-debug/iQOO-gt/releases/download/module-v4.0.1/iqoo_gt_v4.0.1.zip",
+  "changelog": "v4.0.1：优化一键交还流程，减少重复温度还原；给 su/nsenter/settings/温控服务等阻塞命令加短超时；交还接口不再同步跑完整状态刷新；配置改为临时文件写入后替换，降低掉电或强杀导致配置半截丢失的概率；开机对齐温度伪装总开关。未改动充电策略、温度阈值和后台保护逻辑。"
 }
