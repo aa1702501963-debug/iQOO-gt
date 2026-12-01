@@ -1,6 +1,6 @@
 {
-  "version": "4.2.2",
-  "versionCode": 40202,
-  "zipUrl": "https://github.com/aa1702501963-debug/iQOO-gt/releases/download/module-v4.2.2/iqoo_gt_v4.2.2.zip",
-  "changelog": "v4.2.2：点选「自己调」档位后直接打开功率参数二级面板，当前已在自己调档时点卡片也直接进面板；其它档位仍进详情看生效值。未改动充电策略、温度阈值、FCCC 降流规则和后台保护逻辑。"
+  "version": "4.2.3",
+  "versionCode": 40203,
+  "zipUrl": "https://github.com/aa1702501963-debug/iQOO-gt/releases/download/module-v4.2.3/iqoo_gt_v4.2.3.zip",
+  "changelog": "v4.2.3：点「自己调」卡片先打开功率参数面板，调完保存成功后才切换到「自己调」档，不保存不切档；已在自己调档时只保存不重复切档；其它档位仍立刻切换。未改动充电策略、温度阈值、FCCC 降流规则和后台保护逻辑。"
 }

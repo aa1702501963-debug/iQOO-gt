@@ -1169,17 +1169,17 @@
   function openModePanel() {
     var body = '<div class="sec"><div class="sec-title">选一个充电档位</div>' +
       modeCardsHTML() +
-      '<div class="note">点一下立刻切换，带「当前」标记的是正在用的档位。切完可以继续进详情看实际生效值。</div></div>';
+      '<div class="note">点一下切换档位；「自己调」会先打开参数面板，调完点保存才切过去。带「当前」标记的是正在用的档位。</div></div>';
     var foot = '<button id="btnAdvParams" class="btn btn-ghost">温度参数</button>' +
       '<button id="btnModeClose" class="btn btn-primary">完成</button>';
     openSheet('mode', '充电模式', '点一下立刻切换', body, foot, function (el) {
       el.querySelectorAll('.modecard').forEach(function (card) {
         card.addEventListener('click', function () {
           var m = num(card.dataset.m, 4);
-          if (last && num(last.mode, 4) === m) {
-            if (m === 3) { openCustomPwrPanel(); } else { openModeDetail(m); }
-            return;
-          }
+          var isCur = last && num(last.mode, 4) === m;
+          /* 自己调：点卡片先进功率参数面板，调完保存才切档 */
+          if (m === 3) { openCustomPwrPanel(!isCur); return; }
+          if (isCur) { openModeDetail(m); return; }
           setMode(m);
         });
       });
@@ -1207,7 +1207,7 @@
       toast('已切到「' + (MODE_META[m] || MODE_META[4]).name + '」' + (o.msg ? ' · ' + o.msg : ''));
       return refresh(true, true);
     }).then(function () {
-      if (m === 3) { openCustomPwrPanel(); } else { openModeDetail(m); }
+      openModeDetail(m);
     }).catch(function (e) {
       toast(e.message || String(e), true);
     });
@@ -1245,9 +1245,17 @@
     else if (cur) { foot += '<button id="mdParams" class="btn btn-ghost">温度参数</button>'; }
     openSheet('modeDetail', meta.name, cur ? '当前正在使用' : '还没有启用', body, foot, function (el) {
       var sw = el.querySelector('#mdSwitch');
-      if (sw) { sw.onclick = function () { setMode(m); }; }
+      if (sw) {
+        sw.onclick = m === 3
+          ? function () { openCustomPwrPanel(true); }
+          : function () { setMode(m); };
+      }
       var pp = el.querySelector('#mdParams');
-      if (pp) { pp.onclick = m === 3 ? openCustomPwrPanel : openTempPanel; }
+      if (pp) {
+        pp.onclick = m === 3
+          ? function () { openCustomPwrPanel(!cur); }
+          : openTempPanel;
+      }
     });
   }
 
@@ -1691,9 +1699,13 @@
     });
   }
 
-  /* ---------------- 自己调 · 功率参数面板 ---------------- */
-  function openCustomPwrPanel() {
+  /* ---------------- 自己调 · 功率参数面板 ----------------
+     pendingSwitch=true 表示是从「别的档位点自己调卡片」进来的：
+     先在本面板调参数，点保存成功后才真正切到「自己调」档。 */
+  function openCustomPwrPanel(pendingSwitch) {
     var o = last || {};
+    var curMode = num(o.mode, 4);
+    var willSwitch = pendingSwitch === true && curMode !== 3;
     var fmOn = num(o.cusForceMax, 0) === 1;
     var forceW = num(o.cusForceW, 0);
     var boostW = num(o.cusBoostW, 0);
@@ -1733,14 +1745,16 @@
       '<button class="row" data-cp="pwr"><span class="row-main"><span class="row-title">电流上限 / 机型建议</span><span class="row-sub">按机型给建议值，直接写充电电流节点</span></span><span class="row-right">›</span></button>' +
       '<button class="row" data-cp="fccc"><span class="row-main"><span class="row-title">电流策略 FCCC</span><span class="row-sub">按温度分档自动降电流</span></span><span class="row-right">›</span></button>' +
       '</div>' +
-      '<div class="note">这些参数只在「自己调」档生效；保存后档位不变。不确定就点「恢复当前值」。</div>';
+      '<div class="note">' + (willSwitch
+        ? '先在这里调参数，点底部按钮保存成功后才切换到「自己调」档；不保存就不会切档。'
+        : '这些参数只在「自己调」档生效；保存后档位不变。不确定就点「恢复当前值」。') + '</div>';
     var foot = '<button id="btnResetP" class="btn btn-ghost">恢复当前值</button>' +
-      '<button id="btnSaveP" class="btn btn-primary">保存功率</button>';
-    openSheet('customPwr', '功率参数', '只在「自己调」档生效', body, foot, function (el) {
+      '<button id="btnSaveP" class="btn btn-primary">' + (willSwitch ? '保存并切到「自己调」' : '保存功率') + '</button>';
+    openSheet('customPwr', willSwitch ? '自己调 · 参数' : '功率参数', willSwitch ? '先调参数，保存后切档' : '只在「自己调」档生效', body, foot, function (el) {
       var r = el.querySelector('#btnResetP');
-      if (r) { r.onclick = function () { closeTop(); openCustomPwrPanel(); }; }
+      if (r) { r.onclick = function () { closeTop(); openCustomPwrPanel(pendingSwitch); }; }
       var s = el.querySelector('#btnSaveP');
-      if (s) { s.onclick = function () { saveCustomPwrParams(el, s); }; }
+      if (s) { s.onclick = function () { saveCustomPwrParams(el, s, willSwitch); }; }
       bindCustomPwrExtras(el);
       el.querySelectorAll('[data-cp]').forEach(function (row) {
         row.addEventListener('click', function () {
@@ -1890,7 +1904,7 @@
     });
   }
 
-  function saveCustomPwrParams(el, btn) {
+  function saveCustomPwrParams(el, btn, willSwitch) {
     var p = { act: 'setall' };
     var keys = [
       ['pCusPwr', 'CUS_PWR_W', 1], ['pMaxFcc', 'MAX_FCC', 1], ['pRamp', 'RAMP_STEP_MA', 1],
@@ -1907,9 +1921,20 @@
     call(p).then(function (o) {
       btn.disabled = false;
       if (!o || o.ok !== 1) { throw new Error((o && o.msg) || '保存失败'); }
-      toast(curMode === 3 ? '功率参数已保存' : '功率参数已保存（在「自己调」档生效，档位没变）');
-      guardFull();
-      return refresh(true, true);
+      if (!willSwitch) {
+        toast(curMode === 3 ? '功率参数已保存' : '功率参数已保存（在「自己调」档生效，档位没变）');
+        guardFull();
+        return refresh(true, true);
+      }
+      /* 先保存参数，参数写成功后再真正切到「自己调」档 */
+      return call({ act: 'mode', v: 3 }).then(function (r) {
+        if (!r || r.ok !== 1) { throw new Error('参数已保存，但切档失败：' + ((r && r.msg) || '未知原因')); }
+        if (r.data && r.data.ok === 1) { last = r.data; }
+        guardFull();
+        toast('参数已保存，已切到「自己调」');
+        closeAll();
+        return refresh(true, true);
+      });
     }).catch(function (e) {
       btn.disabled = false;
       toast('保存失败：' + (e.message || e), true);
@@ -2834,10 +2859,10 @@
         var card = e.target.closest ? e.target.closest('.modecard') : null;
         if (!card) { return; }
         var m = num(card.getAttribute('data-m'), 4);
-        if (last && num(last.mode, 4) === m) {
-          if (m === 3) { openCustomPwrPanel(); } else { toast('已经是「' + MODE_META[m].name + '」'); }
-          return;
-        }
+        var isCur = last && num(last.mode, 4) === m;
+        /* 自己调：点卡片先进功率参数面板，调完保存才切档 */
+        if (m === 3) { openCustomPwrPanel(!isCur); return; }
+        if (isCur) { toast('已经是「' + MODE_META[m].name + '」'); return; }
         applyModeQuick(m);
       });
     }
@@ -2949,8 +2974,6 @@
       updatePowerPage();
       toast('已切到「' + (MODE_META[m] || MODE_META[4]).name + '」' + (o.msg ? ' · ' + o.msg : ''));
       return refresh(true, true);
-    }).then(function () {
-      if (m === 3) { openCustomPwrPanel(); }
     })['catch'](function (e) { toast(e.message || String(e), true); });
   }
 
