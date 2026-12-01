@@ -169,34 +169,35 @@
 
       <section class="card home-card">
         <div class="card-head"><h2>充电电流</h2><span>「自己调」档</span></div>
+        <div class="note" id="nodeInfo">正在检测本机可写节点…</div>
         <div class="swline">
-          <span class="swtxt"><b>强制最大电流</b><small>打开后忽略功率上限，直接按「最大充电电流」跑</small></span>
+          <span class="swtxt"><b>强制最大电流</b><small>打开后不再按瓦数限流，直接跑到本机最大电流。</small></span>
           <label class="switch"><input type="checkbox" id="parForceMax"><i></i></label>
         </div>
-        <div class="note ok" style="margin-top:8px">日常建议关着；只有想让充电器一直满电流时再打开。</div>
+        <div class="note ok" style="margin-top:8px">平时建议关闭；只有想一直满电流充时才打开。</div>
         <div class="form" style="margin-top:6px">
           <div class="frow">
-            <div class="flabel"><b>强制功率（实验）</b><small>0=关；按目标瓦数直接写电流，越过 MAX_FCC 封顶，温度保护仍生效</small></div>
+            <div class="flabel"><b>强制功率（实验）</b><small>按瓦数直接设电流；0=关闭。温度保护仍然有效。</small></div>
             <div class="finput"><input id="parForceW" type="number" inputmode="numeric" min="0" max="300" step="5" value="0"><span>W</span></div>
           </div>
         </div>
-        <button id="parForceWSave" class="btn btn-primary btn-sm" style="margin-top:8px">保存强制功率</button>
+        <button id="parForceWSave" class="btn btn-primary btn-sm" style="margin-top:8px">保存功率</button>
         <div id="parForceHint" class="note warn" style="margin-top:8px" hidden></div>
         <div class="form" style="margin-top:12px">
           <div class="frow">
-            <div class="flabel"><b>温度余量冲刺（实验）</b><small>0=关；电量低于截止值、温度低于停充线 2℃ 时临时抬到该功率，接近温度线自动回落</small></div>
+            <div class="flabel"><b>温度余量冲刺（实验）</b><small>电量低于截止值、温度还凉时临时提高功率；0=关闭。</small></div>
             <div class="finput"><input id="parBoostW" type="number" inputmode="numeric" min="0" max="300" step="5" value="0"><span>W</span></div>
           </div>
           <div class="frow">
-            <div class="flabel"><b>冲刺截止电量</b><small>超过这个电量就不再冲刺，交回普通功率</small></div>
+            <div class="flabel"><b>冲刺截止电量</b><small>电量超过这个值就不再冲刺。</small></div>
             <div class="finput"><input id="parBoostSoc" type="number" inputmode="numeric" min="1" max="100" step="5" value="80"><span>%</span></div>
           </div>
         </div>
         <div class="swline" style="margin-top:4px">
-          <span class="swtxt"><b>同步额外快充节点</b><small>DCHG_FCC 被驱动钳制时再开；会尝试写 CMS/VFCS/BAT，写不进自动跳过</small></span>
+          <span class="swtxt"><b>同步额外快充节点</b><small>主电流节点被限制时再开；只写本机存在的额外节点。</small></span>
           <label class="switch"><input type="checkbox" id="parBoostNodes"><i></i></label>
         </div>
-        <button id="parBoostSave" class="btn btn-primary btn-sm" style="margin-top:8px">保存温度冲刺</button>
+        <button id="parBoostSave" class="btn btn-primary btn-sm" style="margin-top:8px">保存冲刺</button>
         <div id="parBoostHint" class="note warn" style="margin-top:8px" hidden></div>
       </section>
 
@@ -263,7 +264,7 @@
 
       <footer class="foot">
         <p>Vivo iQOO充电管理、温度伪装 · 星月夜主题</p>
-        <p class="tiny" id="footVer">v3.8.7 · 雪花</p>
+        <p class="tiny" id="footVer">v3.8.8 · 雪花</p>
       </footer>
     </section>
 

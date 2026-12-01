@@ -10,7 +10,7 @@
   var $ = function (id) { return document.getElementById(id); };
   var APP_NAME = 'Vivo iQOO充电管理';
   var APP_FULL = 'Vivo iQOO充电管理、温度伪装';
-  var APP_VER = 'v3.8.7';
+  var APP_VER = 'v3.8.8';
 
   /* ---------------- KSU / APatch 桥接探测 ---------------- */
   var KSU = null;
@@ -518,10 +518,14 @@
     /* ★ v3.8.4：界面说没开伪装，但还挂着我们的 bind mount ⇒ 读到的是假温度。
        先自动尝试还原一次；失败就提示用户点温度卡里的「强制还原温度」。 */
     var tm = num(o.tempMount, 0);
+    var tpPass = num(o.tempPass, 0) === 1;
     var tpm = $('tpMount');
     if (tpm) {
       if (num(o.tpoffActive, 0) === 1) {
         tpm.hidden = true;
+      } else if (tm > 0 && tpPass) {
+        tpm.hidden = false;
+        tpm.textContent = '温度节点：兼容模式（挂载没卸掉，读数已跟随真实温度）';
       } else if (tm > 0) {
         tpm.hidden = false;
         tpm.textContent = '温度节点：检测到 ' + tm + ' 处残留挂载，温度可能还是假值';
@@ -530,7 +534,7 @@
         tpm.textContent = '温度节点：干净（没有残留挂载）';
       }
     }
-    if (tm > 0 && num(o.tpoffActive, 0) !== 1) {
+    if (tm > 0 && num(o.tpoffActive, 0) !== 1 && !tpPass) {
       warns.push('检测到 ' + tm + ' 处温度伪装挂载残留（开关显示未开启），当前温度可能不是实际值。已尝试自动清理，没清掉就点温度卡里的「强制还原温度」。');
       if (!tempFixTried) {
         tempFixTried = true;
@@ -560,7 +564,9 @@
       if (num(tpLast.zones[i].on, 0) === 1) { n++; }
     }
     var base = n ? ('已开 ' + n + ' 项') : '未开启';
-    if (num((last || {}).tempMount, 0) > 0) { base += ' · 有残留'; }
+    if (num((last || {}).tempMount, 0) > 0) {
+      base += num((last || {}).tempPass, 0) === 1 ? ' · 兼容模式' : ' · 有残留';
+    }
     return base;
   }
 
@@ -1670,7 +1676,7 @@
       toast('保存失败：' + (e.message || e), true);
     }).then(function () {
       forceMaxBusy = false;
-      if (cb) { cb.disabled = false; }
+      if (cb) { cb.disabled = num((last || {}).forceNodeOk, 1) !== 1; }
     });
   }
 
@@ -1694,7 +1700,7 @@
       toast('保存失败：' + (e.message || e), true);
     }).then(function () {
       forceWBusy = false;
-      if (btn) { btn.disabled = false; }
+      if (btn) { btn.disabled = num((last || {}).forceNodeOk, 1) !== 1; }
     });
   }
 
@@ -1721,7 +1727,7 @@
       toast('保存失败：' + (e.message || e), true);
     }).then(function () {
       boostBusy = false;
-      if (btn) { btn.disabled = false; }
+      if (btn) { btn.disabled = num((last || {}).forceNodeOk, 1) !== 1; }
     });
   }
 
@@ -2322,6 +2328,10 @@
     var forceW = num(o.cusForceW, 0);
     var boostW = num(o.cusBoostW, 0);
     var boostNodes = num(o.cusBoostNodes, 0) === 1;
+    /* 老后端没有这两个字段时按“可用”处理，避免升级后突然把旧机锁死。 */
+    var forceNodeOk = o.forceNodeOk === undefined ? true : num(o.forceNodeOk, 0) === 1;
+    var extraNodes = num(o.extraNodeCount, 0);
+    var lockForce = !forceNodeOk;
 
     if (!hold) {
       var fm = $('parForceMax');
@@ -2347,22 +2357,46 @@
       if (bn && document.activeElement !== bn && bn.checked !== boostNodes) { bn.checked = boostNodes; }
     }
 
-    /* 这两个开关是“互斥/有前置条件”的，不能只靠后端默默忽略：
-       强制最大电流开着时，强制功率输入和保存按钮直接禁用；
-       冲刺功率为 0 时，节点同步开关直接禁用。 */
+    /* 这些开关有互斥或节点前置条件，不能只靠后端默默忽略：
+       没有可写 force 节点时，强制电流/强制功率/冲刺全部锁死；
+       强制最大电流开着时，强制功率输入和保存按钮禁用；
+       冲刺功率为 0 或没有额外节点时，节点同步开关禁用。 */
     var fwInput = $('parForceW');
     var fwSave = $('parForceWSave');
-    if (fwInput) { fwInput.disabled = fmOn; }
-    if (fwSave) { fwSave.disabled = fmOn; }
-    var nodesCb = $('parBoostNodes');
+    var fmaxCb = $('parForceMax');
     var boostInput = $('parBoostW');
+    var boostSoc = $('parBoostSoc');
+    var boostSave = $('parBoostSave');
+    var nodesCb = $('parBoostNodes');
     var boostNow = boostInput ? num(boostInput.value, boostW) : boostW;
-    if (nodesCb) { nodesCb.disabled = boostNow <= 0; }
+    if (fmaxCb) { fmaxCb.disabled = lockForce; }
+    if (fwInput) { fwInput.disabled = fmOn || lockForce; }
+    if (fwSave) { fwSave.disabled = fmOn || lockForce; }
+    if (boostInput) { boostInput.disabled = lockForce; }
+    if (boostSoc) { boostSoc.disabled = lockForce; }
+    if (boostSave) { boostSave.disabled = lockForce; }
+    if (nodesCb) { nodesCb.disabled = lockForce || boostNow <= 0 || extraNodes <= 0; }
+
+    var ni = $('nodeInfo');
+    if (ni) {
+      var nmsg;
+      if (!forceNodeOk) {
+        nmsg = '本机没有可写的充电电流节点，下面的开关已锁定。';
+      } else if (extraNodes > 0) {
+        nmsg = '本机节点已识别：主电流可用，额外快充节点 ' + extraNodes + ' 个。';
+      } else {
+        nmsg = '本机节点已识别：主电流可用，没有找到额外快充节点。';
+      }
+      ni.hidden = false;
+      if (ni.textContent !== nmsg) { ni.textContent = nmsg; }
+    }
 
     var fh = $('parForceHint');
     if (fh) {
       var fmsg = '';
-      if (fmOn) {
+      if (lockForce) {
+        fmsg = '本机没有可写的电流节点，强制最大电流和强制功率都用不了。';
+      } else if (fmOn) {
         fmsg = '强制最大电流已开启：强制功率会被忽略，先关掉上面的开关，再保存功率。';
       } else if (forceW > 0) {
         fmsg = '强制功率会越过 MAX_FCC 封顶，但温度墙、硬停和充电上限仍然生效。';
@@ -2373,10 +2407,14 @@
     var bh = $('parBoostHint');
     if (bh) {
       var bmsg = '';
-      if (boostNow <= 0) {
+      if (lockForce) {
+        bmsg = '本机没有可写的电流节点，冲刺用不了。';
+      } else if (boostNow <= 0) {
         bmsg = '冲刺功率是 0，冲刺和额外节点同步都不会执行。';
+      } else if (extraNodes <= 0) {
+        bmsg = '本机没有找到额外快充节点，节点同步开关已锁定。';
       } else if (boostNodes) {
-        bmsg = '冲刺时尝试同步 CMS / VFCS / BAT 节点；写不进会自动跳过，退出时还原。';
+        bmsg = '冲刺时只写本机存在的额外节点；写不进会自动跳过，退出时还原。';
       }
       bh.hidden = !bmsg;
       if (bmsg && bh.textContent !== bmsg) { bh.textContent = bmsg; }

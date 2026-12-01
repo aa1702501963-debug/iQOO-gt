@@ -365,6 +365,26 @@ boost_nodes_count() {
     [ -s "$_bnc_f" ] && wc -l < "$_bnc_f" 2>/dev/null | tr -d ' ' || echo 0
 }
 
+# 只探测、不写：本机到底有几个可写的额外快充节点。
+# 网页端用这个数把「同步额外快充节点」锁上，避免没有节点时开关看起来能开、实际永远不写。
+boost_nodes_probe() {
+    _bnp_n=0
+    for _bnp_p in \
+        "$CMS/fchg_fcc_ma" \
+        "$CMS/fastchg_current_max" \
+        "$CMS/fchg_curr_max_ma" \
+        "$CMS/constant_charge_current_max" \
+        "$VFCS/fchg_fcc_ma" \
+        "$VFCS/constant_charge_current_max" \
+        "$BAT/constant_charge_current_max"; do
+        [ -w "$_bnp_p" ] || continue
+        _bnp_v=$(rd "$_bnp_p")
+        case "$_bnp_v" in ''|*[!0-9]*) continue ;; esac
+        [ "$_bnp_v" -gt 0 ] && _bnp_n=$(( _bnp_n + 1 ))
+    done
+    echo "$_bnp_n"
+}
+
 _boost_write_raw() {
     _bwr_p=$1; _bwr_v=$2
     [ -w "$_bwr_p" ] || return 1
@@ -912,18 +932,14 @@ real_temp() {
 # 只认挂载源在 /data/adb/iqoo_gt.tpfs 下的条目；旧版/异常退出留下的也能数出来。
 spoof_mount_count() {
     _smfs=${TP_FS:-/data/adb/iqoo_gt.tpfs}
-    # v3.8.7：只看当前 /proc/mounts 会漏掉 init namespace 里的挂载，
-    # 导致“关闭了但温度没还原”时界面仍显示 0 残留，real_temp 还会误信假电池温度。
-    # mountinfo 第 5 列是挂载点，把当前 ns 和 PID 1 的挂载点去重后计数。
+    # v3.8.8：不能只看 self + PID 1。部分 Root 方案把挂载留在子进程的
+    # mount namespace，系统服务读得到、模块却以为干净。这里扫所有进程，
+    # 有重复挂载点会 sort -u，不会重复计数。
     _smc=$(
-        {
-            if [ -r /proc/self/mountinfo ]; then
-                awk -v p="$_smfs/" 'index($0,p){print $5}' /proc/self/mountinfo 2>/dev/null
-            fi
-            if [ -r /proc/1/mountinfo ]; then
-                awk -v p="$_smfs/" 'index($0,p){print $5}' /proc/1/mountinfo 2>/dev/null
-            fi
-        } | sort -u | wc -l | tr -d ' '
+        for _smf in /proc/[0-9]*/mountinfo; do
+            [ -r "$_smf" ] || continue
+            awk -v p="$_smfs/" 'index($0,p){print $5}' "$_smf" 2>/dev/null
+        done | sort -u | wc -l | tr -d ' '
     )
     case "$_smc" in ''|*[!0-9]*) _smc=0 ;; esac
     # 老内核/受限环境没有 mountinfo 时退回 /proc/mounts
@@ -935,6 +951,10 @@ spoof_mount_count() {
     echo "$_smc"
 }
 
+# 卸载失败后的兼容模式标记：伪装源已经被改成真实温度。
+spoof_passthrough() {
+    [ -f "${MODDIR:-/data/adb/modules/iqoo_gt}/ext/run/passthrough" ] && echo 1 || echo 0
+}
 # 带 8 秒缓存的 real_temp（网页端每秒轮询 status，避免每次遍历全部 thermal_zone）
 RT_CACHE=${CC_RT_CACHE:-/data/adb/iqoo_gt.rt}
 real_temp_cached() {

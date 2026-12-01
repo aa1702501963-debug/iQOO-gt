@@ -690,3 +690,9 @@ body.lite .home-card{background:linear-gradient(180deg,rgba(16,24,52,.98),rgba(9
 .reward-img{display:block;width:100%;height:auto;border-radius:10px}
 .reward-note{margin:10px 0 0;font-size:11px;color:var(--fg3)}
 .reward-big img{display:block;width:100%;height:auto;border-radius:14px;background:#fff}
+
+/* v3.8.8：节点探测不到时，开关/输入框用明显的禁用状态，避免“看起来能开”。 */
+.switch input:disabled + i{opacity:.38;cursor:not-allowed}
+.switch input:disabled + i::after{box-shadow:none}
+.finput input:disabled{opacity:.45;cursor:not-allowed}
+.btn:disabled{opacity:.45;cursor:not-allowed}

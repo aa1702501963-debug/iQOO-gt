@@ -605,6 +605,8 @@ restore_all() {
     fi
     # ★ v3.8.4：MOUNTED/ORIG 可能丢了，最后按挂载源再扫一遍
     purge_spoof_mounts
+    # v3.8.8：当前进程看不到的 init ns 挂载，再从 /proc/1/mountinfo 捞一遍
+    purge_init_mounts
     # 真实温度有 8 秒缓存，还原后必须清掉，否则界面还要假 8 秒
     rm -f /data/adb/iqoo_gt.rt 2>/dev/null
     # 以 init ns + 当前 ns 的实际挂载点数为最终判据；purge 可能刚清掉最后几个，
@@ -617,6 +619,7 @@ restore_all() {
             umount "$TPFS" 2>/dev/null || umount -l "$TPFS" 2>/dev/null
         fi
         rm -rf "$TPFS" 2>/dev/null
+        rm -f "$RUN/passthrough" 2>/dev/null
         set_active 0
         return 0
     fi
@@ -685,6 +688,53 @@ purge_spoof_mounts() {
     return 0
 }
 
+# 针对 init ns 中、当前进程看不到的挂载点做最后一轮清理。
+# 先 direct umount（如果调用者恰好就在 init ns），再走普通 su / nsenter。
+still_anywhere() {
+    all_mount_points 2>/dev/null | grep -qxF "$1"
+}
+
+purge_init_mounts() {
+    all_mount_points 2>/dev/null | while read -r _pim_p; do
+        [ -n "$_pim_p" ] || continue
+        case "$_pim_p" in /sys/*|/proc/*|/dev/*) ;; *) continue ;; esac
+        umount "$_pim_p" 2>/dev/null || umount -l "$_pim_p" 2>/dev/null
+        # 还在 init mountinfo 里，说明 direct umount 没生效；试 su/nsenter。
+        if still_anywhere "$_pim_p"; then
+            if command -v su >/dev/null 2>&1; then
+                su -c "umount '$_pim_p' 2>/dev/null || umount -l '$_pim_p' 2>/dev/null" >/dev/null 2>&1
+            fi
+        fi
+        if still_anywhere "$_pim_p"; then
+            if command -v nsenter >/dev/null 2>&1; then
+                nsenter -t 1 -m sh -c "umount '$_pim_p' 2>/dev/null || umount -l '$_pim_p' 2>/dev/null" >/dev/null 2>&1
+            fi
+        fi
+        if still_anywhere "$_pim_p"; then
+            if command -v su >/dev/null 2>&1 && command -v nsenter >/dev/null 2>&1; then
+                su -c "nsenter -t 1 -m sh -c \"umount '$_pim_p' 2>/dev/null || umount -l '$_pim_p' 2>/dev/null\"" >/dev/null 2>&1
+            fi
+        fi
+        # 有的 Root 方案把挂载留在某个子进程的 mount ns 里（不是 PID 1）。
+        # 扫 /proc/*/mountinfo 找 owner，再进它的 ns 卸载；这是旧版完全没做的。
+        if still_anywhere "$_pim_p"; then
+            for _pim_mi in /proc/[0-9]*/mountinfo; do
+                [ -r "$_pim_mi" ] || continue
+                _pim_pid=${_pim_mi#/proc/}; _pim_pid=${_pim_pid%/mountinfo}
+                [ "$_pim_pid" = "$$" ] && continue
+                awk -v t="$_pim_p" '$5==t {f=1} END{exit !f}' "$_pim_mi" 2>/dev/null || continue
+                if command -v nsenter >/dev/null 2>&1; then
+                    nsenter -t "$_pim_pid" -m sh -c "umount '$_pim_p' 2>/dev/null || umount -l '$_pim_p' 2>/dev/null" >/dev/null 2>&1
+                fi
+                if command -v su >/dev/null 2>&1 && command -v nsenter >/dev/null 2>&1; then
+                    su -c "nsenter -t $_pim_pid -m sh -c \"umount '$_pim_p' 2>/dev/null || umount -l '$_pim_p' 2>/dev/null\"" >/dev/null 2>&1
+                fi
+                still_anywhere "$_pim_p" || break
+            done
+        fi
+    done
+}
+
 # 读取 init 命名空间（PID 1）里属于本模块的挂载点。
 # 不依赖 nsenter：/proc/1/mountinfo 在任何命名空间都能读到，字段 5 是挂载点。
 init_mount_points() {
@@ -698,13 +748,101 @@ init_mount_points() {
     done | sort -u
 }
 
+# 扫描所有进程的 mountinfo。v3.8.7 只看 self + PID 1，漏掉了
+# “挂载留在某个子进程 mount namespace”的情况；那种情况下系统服务读得到、
+# 模块自己却以为已经干净了。
+all_mount_points() {
+    for _amp_f in /proc/[0-9]*/mountinfo; do
+        [ -r "$_amp_f" ] || continue
+        awk -v p="$TPFS/" 'index($0,p){print $5}' "$_amp_f" 2>/dev/null
+    done | sort -u
+}
+
 mount_count_all() {
     {
         if [ -r /proc/self/mountinfo ]; then
             awk -v p="$TPFS/" 'index($0,p){print $5}' /proc/self/mountinfo 2>/dev/null
         fi
-        init_mount_points
+        all_mount_points
     } | sort -u | wc -l | tr -d ' '
+}
+
+# 部分设备（尤其老 KernelSU/APatch + 某些厂商 SELinux）死活卸不掉
+# init ns 里的 bind mount。此时只报“失败”用户仍然看到假温度；
+# 最后一招：把伪装源文件的内容改成真实温度。这样即使挂载还在，
+# 系统、第三方 App 读到的也是真实温度，只是模块内部仍保留一条挂载记录。
+passthrough_real_temp() {
+    _pt_c=""; _pt_best=0
+    # 优先找没被挂载的 batt 节点，读它当前的真实温度。
+    # 取其中最高温：固定温度节点常是 25℃，热区才是电池真实热点。
+    for _pt_p in $(awk -F'|' '$1=="batt"{print $2}' "$NODEF" 2>/dev/null); do
+        [ -e "$_pt_p" ] || continue
+        grep -q "^$_pt_p|" "$MOUNTED" 2>/dev/null && continue
+        _pt_v=$(cat "$_pt_p" 2>/dev/null)
+        _pt_dc=$(to_dc "$_pt_v")
+        case "$_pt_dc" in ''|*[!0-9]*) continue ;; esac
+        [ "$_pt_dc" -gt "$_pt_best" ] && _pt_best=$_pt_dc
+    done
+    if [ "$_pt_best" -gt 0 ]; then
+        _pt_dc=$_pt_best
+        _pt_c=$(awk -v d="$_pt_dc" 'BEGIN{printf "%.1f", d/10}')
+    fi
+    if [ -z "$_pt_c" ]; then
+        _pt_dc=$(awk -F'|' '$1=="batt"{print $2; exit}' "$REALC" 2>/dev/null)
+        case "$_pt_dc" in ''|*[!0-9]*) _pt_dc=0 ;; esac
+        [ "$_pt_dc" -gt 0 ] && _pt_c=$(awk -v d="$_pt_dc" 'BEGIN{printf "%.1f", d/10}')
+    fi
+    [ -n "$_pt_c" ] || return 1
+    _pt_dc=$(awk -v d="$_pt_c" 'BEGIN{printf "%d", d*10}')
+
+    _pt_ok=0
+    [ -f "$MOUNTED" ] || return 1
+    while IFS='|' read -r _pt_t _pt_s; do
+        [ -n "$_pt_t" ] || continue
+        [ -n "$_pt_s" ] || continue
+        awk -F'|' -v p="$_pt_t" '$1=="batt" && $2==p {f=1} END{exit !f}' "$NODEF" 2>/dev/null || continue
+        [ -e "$_pt_s" ] || continue
+        _pt_cur=$(cat "$_pt_s" 2>/dev/null)
+        [ -n "$_pt_cur" ] || continue
+        # 不能直接用 calc_val：它按整数℃ 算，透传温度可能有 0.1℃ 小数。
+        # 这里沿用源文件原来的量纲（1℃ / 0.1℃ / 0.01℃ / 0.001℃）。
+        _pt_new=$(awk -v cur="$_pt_cur" -v dc="$_pt_dc" 'BEGIN{
+            if (cur ~ /\./) {
+                n=split(cur,a,"."); d=length(a[2]); if (d>3) d=3;
+                if (d==1) printf "%.1f", dc/10;
+                else if (d==2) printf "%.2f", dc/10;
+                else if (d==3) printf "%.3f", dc/10;
+                else printf "%d", dc/10;
+            } else {
+                v=cur+0;
+                if (v>=10000) f=1000;
+                else if (v>=1000) f=100;
+                else if (v>=100) f=10;
+                else f=1;
+                printf "%d", (dc*f)/10
+            }
+        }' 2>/dev/null)
+        [ -n "$_pt_new" ] || continue
+        [ "$_pt_new" = "$_pt_cur" ] && { _pt_ok=$((_pt_ok+1)); continue; }
+        chmod 644 "$_pt_s" 2>/dev/null
+        printf '%s\n' "$_pt_new" > "$_pt_s" 2>/dev/null
+        chmod 444 "$_pt_s" 2>/dev/null
+        [ "$(cat "$_pt_s" 2>/dev/null)" = "$_pt_new" ] && _pt_ok=$((_pt_ok+1))
+    done < "$MOUNTED"
+    if [ "$_pt_ok" -gt 0 ]; then
+        # 同步更新 real 备份，否则伪装面板的 real_temp() 还会读旧的原值。
+        if [ -f "$REALC" ]; then
+            awk -F'|' -v d="$_pt_dc" 'BEGIN{f=0} $1=="batt"{print "batt|"d; f=1; next} {print} END{if(!f) print "batt|"d}' \
+                "$REALC" > "$REALC.tmp" 2>/dev/null && mv -f "$REALC.tmp" "$REALC" 2>/dev/null
+        else
+            echo "batt|$_pt_dc" > "$REALC" 2>/dev/null
+        fi
+        rm -f /data/adb/iqoo_gt.rt 2>/dev/null
+        : > "$RUN/passthrough" 2>/dev/null
+        log "温度还原：挂载卸不掉，已切换为透传模式（$_pt_ok 个节点跟随真实 ${_pt_c}℃）"
+        return 0
+    fi
+    return 1
 }
 
 # 请求 daemon 在它自己的（全局）命名空间里执行一次还原。
@@ -736,6 +874,11 @@ restore_global() {
         if [ "$_rg" = "0" ]; then
             su -M -c "sh '$SELF' _restore_only" >/dev/null 2>&1 && _rg=1
         fi
+        # 某些 KernelSU/APatch 的 su 默认就在 init mount ns，但既不认
+        # --mount-master 也不认 -M。旧版漏了这条最普通的路径。
+        if [ "$_rg" = "0" ]; then
+            su -c "sh '$SELF' _restore_only" >/dev/null 2>&1 && _rg=1
+        fi
     fi
     if [ "$_rg" = "0" ] && command -v nsenter >/dev/null 2>&1; then
         # 不同 toybox/busybox 对 nsenter 参数顺序支持不一样，全部试一遍
@@ -763,8 +906,17 @@ restore_global() {
     _rg_left=$(mount_count_all 2>/dev/null || echo 1)
     [ "$_rg_left" = "0" ] && _rg=1
     log "温度还原：init_ns=$_rg，残留挂载=${_rg_left:-未知}"
-    [ "$_rg_left" = "0" ] || return 1
-    return 0
+    if [ "$_rg_left" = "0" ]; then
+        rm -f "$RUN/passthrough" 2>/dev/null
+        set_active 0
+        return 0
+    fi
+    # 卸载确实没成功：退一步，把伪装源改成真实温度，至少让主页/第三方读到真值。
+    if passthrough_real_temp; then
+        set_active 0
+        return 0
+    fi
+    return 1
 }
 
 # ---------------- 运行控制 ----------------
@@ -801,7 +953,7 @@ do_start() {
     any_on && sync_master
     restore_global >/dev/null 2>&1
     discover_nodes
-    rm -f "$ST" "$NODEF" "$REALC" "$MOUNTED" 2>/dev/null
+    rm -f "$ST" "$NODEF" "$REALC" "$MOUNTED" "$RUN/passthrough" 2>/dev/null
 
     # =========================================================
     # v2.3 修复「只有自己读到伪装值」
@@ -1089,7 +1241,12 @@ case "$1" in
         restore_all
         _ro_rc=$?
         restore_all_force >/dev/null 2>&1
+        # 卸载失败但能把伪装值改成真实温度时，也算“用户看到的温度已还原”。
+        if [ "$_ro_rc" != "0" ] && passthrough_real_temp; then _ro_rc=0; fi
         exit "$_ro_rc"
+        ;;
+    passthrough)
+        passthrough_real_temp
         ;;
     _loop)  _loop ;;
     watch)
@@ -1127,6 +1284,9 @@ case "$1" in
         # v2.6：do_stop 已经调过 restore_all，这里再用备份兜底一次，
         #   确保「关掉伪装」一定把值还回去，不留残留。
         restore_all_force >/dev/null 2>&1
+        # restore_all_force 会往伪装源里写回“原值”；如果当前是透传模式，
+        # 必须再刷一次真实温度，否则系统又读回旧的 25℃。
+        [ -f "$RUN/passthrough" ] && passthrough_real_temp >/dev/null 2>&1
         sync_master
         if [ "$_ao_rc" = "0" ]; then
             echo "已全部关闭，温度已还原"

@@ -414,6 +414,12 @@ while :; do
         fi
     fi
 
+    # v3.8.8：某些设备 unmount 永远失败，tpspoof 会把伪装源改成真实温度
+    # 并留下 passthrough 标记。这里在全局 ns 定期刷新，避免温度变化后又变旧值。
+    if [ -f "$MODDIR/ext/run/passthrough" ] && [ "$(conf_get BATT_ON 0)" != "1" ]; then
+        [ $(( TICK % 5 )) -eq 0 ] && ( TP_IN_DAEMON=1 sh "$MODDIR/ext/tpspoof.sh" passthrough >/dev/null 2>&1 & )
+    fi
+
     _need_watch=0
     [ $(( TICK % 2 )) -eq 0 ] && _need_watch=1
     [ -f "$MODDIR/ext/../run/pending" ] && _need_watch=1
