@@ -150,7 +150,7 @@ do_update() {
 daemon_pid() {
     [ -f "$PIDF" ] || { echo ""; return; }
     p=$(cat "$PIDF" 2>/dev/null)
-    if [ -n "$p" ] && kill -0 "$p" 2>/dev/null; then echo "$p"; else echo ""; fi
+    if pid_matches "$p" "daemon.sh"; then echo "$p"; else echo ""; fi
 }
 
 do_start() {
@@ -197,6 +197,9 @@ do_release() {
     state_set SOC_HOLD 0
     # 一键交还 = 停止一切干预：温度伪装/风扇都要关掉并还原，而且要把开关本身清零，
     # 否则下次开机会被 service.sh 重新拉起来（旧版连停都没停，交还后仍是假温度）
+    if [ -f "$MODDIR/ext/timer.sh" ]; then
+        sh "$MODDIR/ext/timer.sh" cancel >/dev/null 2>&1
+    fi
     if [ -f "$MODDIR/ext/tpspoof.sh" ]; then
         sh "$MODDIR/ext/tpspoof.sh" alloff >/dev/null 2>&1
     fi
@@ -557,6 +560,7 @@ case "$1" in
         _pwr_touched=0
         _force_max_req=0; _force_max_val=0; _force_w_req=0; _force_w_val=0
         _boost_w_req=0; _boost_w_val=0
+        _tup_req=0; _tup_off_req=0; _tdn_req=0; _tdn_off_req=0; _cpw_req=0; _cpw_off_req=0
         for kv in "$@"; do
             k=${kv%%=*}; v=${kv#*=}
             case "$k" in
@@ -567,7 +571,14 @@ case "$1" in
                         CUS_FORCE_MAX) _force_max_req=1; _force_max_val=$v ;;
                         CUS_FORCE_W)   _force_w_req=1; _force_w_val=$v ;;
                         CUS_BOOST_W)   _boost_w_req=1; _boost_w_val=$v ;;
-                        MAX_FCC|CUS_PWR_W) _pwr_touched=1 ;;
+                        MAX_FCC)       _pwr_touched=1 ;;
+                        CUS_PWR_W)     _pwr_touched=1; _cpw_req=1 ;;
+                        CUS_T_UP)      _tup_req=1 ;;
+                        CUS_T_UP_OFF)  _tup_off_req=1 ;;
+                        CUS_T_DOWN)    _tdn_req=1 ;;
+                        CUS_T_DOWN_OFF) _tdn_off_req=1 ;;
+                        CUS_PWR_W)     _cpw_req=1 ;;
+                        CUS_PWR_W_OFF) _cpw_off_req=1 ;;
                     esac ;;
                 *) echo "未知配置项: $k" ;;
             esac
@@ -586,6 +597,12 @@ case "$1" in
         elif [ "$_force_w_req" = 1 ] && [ "$_force_w_val" -gt 0 ]; then
             conf_set CUS_FORCE_MAX 0
         fi
+        # WebUI 只提供亮屏这套自定义参数；熄屏充电才是常见场景。旧版主参数写了，
+        # 熄屏仍读旧的 *_OFF 值，表现就是“停充温度/功率设置不生效”。本次没单独提交
+        # 熄屏值时，把主参数同步到熄屏档，避免两套参数悄悄分叉。
+        [ "$_tup_req" = 1 ] && [ "$_tup_off_req" = 0 ] && conf_set CUS_T_UP_OFF "$(conf_get CUS_T_UP 400)"
+        [ "$_tdn_req" = 1 ] && [ "$_tdn_off_req" = 0 ] && conf_set CUS_T_DOWN_OFF "$(conf_get CUS_T_DOWN 380)"
+        [ "$_cpw_req" = 1 ] && [ "$_cpw_off_req" = 0 ] && conf_set CUS_PWR_W_OFF "$(conf_get CUS_PWR_W 45)"
         # 冲刺功率为 0 时，额外节点同步没有意义，顺手清掉，避免界面显示“开着但永远不写”。
         if { [ "$_boost_w_req" = 1 ] && [ "$_boost_w_val" = 0 ]; } || [ "$(conf_get CUS_BOOST_W 0)" = "0" ]; then
             conf_set CUS_BOOST_NODES 0

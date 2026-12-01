@@ -72,7 +72,7 @@ fi
 # ---- 单实例 ----
 if [ -f "$PIDF" ]; then
     OLD=$(cat "$PIDF" 2>/dev/null)
-    if [ -n "$OLD" ] && kill -0 "$OLD" 2>/dev/null; then
+    if pid_matches "$OLD" "daemon.sh"; then
         echo "already running (pid $OLD)"
         exit 0
     fi

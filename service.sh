@@ -199,7 +199,18 @@ fi
 # 充电定时：手机重启后如果还没到点，继续计时；已经到点的由 run 立刻执行停充
 if [ -f "$MODDIR/ext/timer.sh" ] && [ -f "$STATE" ]; then
     _tmr_on=$(sed -n 's/^TIMER_ON=//p' "$STATE" 2>/dev/null | head -n1)
-    if [ "$_tmr_on" = "1" ]; then
+    _tmr_pid=$(sed -n 's/^TIMER_PID=//p' "$STATE" 2>/dev/null | head -n1)
+    _tmr_alive=0
+    case "$_tmr_pid" in
+        ''|*[!0-9]*) ;;
+        *)
+            if [ -d "/proc/$_tmr_pid" ]; then
+                _tmr_cmd=$(tr '\0' ' ' < "/proc/$_tmr_pid/cmdline" 2>/dev/null)
+                case "$_tmr_cmd" in *timer.sh*) _tmr_alive=1 ;; esac
+            fi
+            ;;
+    esac
+    if [ "$_tmr_on" = "1" ] && [ "$_tmr_alive" = "0" ]; then
         setsid sh "$MODDIR/ext/timer.sh" resume >/dev/null 2>&1 &
         log "充电定时：已恢复未到点的计时"
     fi

@@ -41,6 +41,17 @@ for _p in /proc/[0-9]*; do
 done
 rm -f /data/adb/iqoo_gt.pid 2>/dev/null
 log "守护进程已停止"
+# 充电定时残留：取消计时并清状态，否则模块卸载后开机还会 resume 一个旧定时。
+if [ -f "$MODDIR/ext/timer.sh" ]; then
+    sh "$MODDIR/ext/timer.sh" cancel >/dev/null 2>&1
+fi
+for _p in /proc/[0-9]*; do
+    _pp=${_p#/proc/}
+    _cc=$(tr '\0' ' ' < "$_p/cmdline" 2>/dev/null)
+    case "$_cc" in
+        *"$MODDIR"*timer.sh*) kill "$_pp" 2>/dev/null ;;
+    esac
+done
 # ---------------- 2) 停止增强层（tpoff 会自行还原温度、fanctld 停转） ----------------
 if [ -f "$MODDIR/ext/enhance.sh" ]; then
     sh "$MODDIR/ext/enhance.sh" stop >/dev/null 2>&1
@@ -56,6 +67,10 @@ fi
 if [ -f "$MODDIR/ctl.sh" ]; then
     sh "$MODDIR/ctl.sh" stop >/dev/null 2>&1
     log "已放开停充、限流、协议接管，充电上限恢复原厂"
+fi
+# 通用电流探测通道若被真写过，卸载时把原值写回，避免残留限流。
+if [ -f "$MODDIR/ext/pwrprobe.sh" ]; then
+    sh "$MODDIR/ext/pwrprobe.sh" restore >/dev/null 2>&1
 fi
 # v3.9.0：卸载时也要退出 Android framework 的温度模拟，
 # 否则模块没了，主页/第三方仍可能显示上一次 dumpsys battery set 的假温度。
@@ -109,6 +124,9 @@ esac
 # 清理：快照、临时合并表、pid
 rm -f /data/adb/iqoo_gt.conf.snapshot 2>/dev/null
 rm -f /data/adb/.iqoogt_merged.* 2>/dev/null
+for _tk in TIMER_ON TIMER_DONE TIMER_FAIL TIMER_END TIMER_START TIMER_MODE TIMER_PID; do
+    sed -i "/^${_tk}=/d" /data/adb/iqoo_gt.state 2>/dev/null
+done
 
 log "你的设置已保留；要彻底清除请删除模块数据"
 log "卸载完成"

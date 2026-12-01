@@ -36,6 +36,22 @@ SNAP=${CC_SNAP:-/data/adb/iqoo_gt.snapshot.json}
 #  $NODES 每行 KEY=PATH；PATH 只允许 [A-Za-z0-9_/.-]，含其它字符的整行丢弃。
 #  键：VOT DCHG KEEPSOC BAT USB CMS VFCS PROTO（VOT 先算，其余默认值引用 $VOT）
 NODES=${CC_NODES:-/data/adb/iqoo_gt.nodes}
+
+# PID 必须同时满足“进程存在 + cmdline 属于本模块”。只看 kill -0 会在 PID
+# 被系统回收复用后误判成守护仍在跑，进而挡住新守护或误杀无关进程。
+proc_cmdline() {
+    case "$1" in ''|*[!0-9]*) return 1 ;; esac
+    tr '\0' ' ' < "/proc/$1/cmdline" 2>/dev/null
+}
+pid_matches() {
+    case "$1" in ''|*[!0-9]*) return 1 ;; esac
+    kill -0 "$1" 2>/dev/null || return 1
+    _pm_cmd=$(proc_cmdline "$1")
+    case "$_pm_cmd" in
+        *"$2"*) return 0 ;;
+        *) return 1 ;;
+    esac
+}
 # 安装/开机时算好的能力缓存。WebUI 只读这个文件，不再每次 status 都探测节点。
 CAPS=${CC_CAPS:-/data/adb/iqoo_gt.caps}
 POLICY_FILE=${CC_POLICY:-/data/adb/iqoo_gt.policies.json}

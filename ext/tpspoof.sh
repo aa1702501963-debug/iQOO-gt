@@ -1249,9 +1249,21 @@ restore_global() {
 }
 
 # ---------------- 运行控制 ----------------
+_pid_cmdline() {
+    case "$1" in ''|*[!0-9]*) return 1 ;; esac
+    tr '\0' ' ' < "/proc/$1/cmdline" 2>/dev/null
+}
+_pid_matches() {
+    kill -0 "$1" 2>/dev/null || return 1
+    case "$(_pid_cmdline "$1")" in *tpspoof.sh*) return 0 ;; *) return 1 ;; esac
+}
+pid_matches_cmd() {
+    kill -0 "$1" 2>/dev/null || return 1
+    case "$(_pid_cmdline "$1")" in *"$2"*) return 0 ;; *) return 1 ;; esac
+}
 pid_alive() {
     _p=$(cat "$PIDF" 2>/dev/null)
-    [ -n "$_p" ] && kill -0 "$_p" 2>/dev/null
+    _pid_matches "$_p"
 }
 
 # v2.5: daemon.sh 是否在跑（决定了「方案 A」能不能用）
@@ -1261,7 +1273,7 @@ daemon_running() {
     for _cand in "$MODDIR/../iqoo_gt.pid" "/data/adb/iqoo_gt.pid"; do
         [ -f "$_cand" ] || continue
         _dp=$(cat "$_cand" 2>/dev/null)
-        [ -n "$_dp" ] && kill -0 "$_dp" 2>/dev/null && return 0
+        [ -n "$_dp" ] && pid_matches_cmd "$_dp" daemon.sh && return 0
     done
     # pid 文件不可靠时兜底：直接找进程名
     ps 2>/dev/null | grep -q '[d]aemon\.sh' && return 0
@@ -1442,6 +1454,7 @@ _loop() {
     # dumpsys 串行两遍，用户看到的就是“关温度要等好几秒”。
     # 外部直接 kill 守护时，下一次开启/关闭/开机会再复位，不会永久留假值。
     trap 'restore_all; rm -f "$PIDF"; set_active 0; log "温度伪装已停止"; exit 0' TERM INT HUP
+    echo $$ > "$PIDF" 2>/dev/null
     _lc=0
     # ★ v3.9.0：旧版每 0.5 秒跑一次 apply_all（读配置、遍历节点、写状态、mount 检查），
     #   这是温度伪装开启后 CPU 飙高的主因。现在改成：

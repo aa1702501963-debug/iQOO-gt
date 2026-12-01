@@ -19,9 +19,17 @@ TMR_END=$(state_get TIMER_END)
 
 is_num() { case "$1" in ''|*[!0-9]*) return 1 ;; *) return 0 ;; esac; }
 
+_tmr_pid_matches() {
+    case "$1" in ''|*[!0-9]*) return 1 ;; esac
+    kill -0 "$1" 2>/dev/null || return 1
+    _tmr_cmd=$(tr '\0' ' ' < "/proc/$1/cmdline" 2>/dev/null)
+    case "$_tmr_cmd" in *timer.sh*) return 0 ;; *) return 1 ;; esac
+}
+
 kill_old() {
     case "$TMR_PID" in ''|*[!0-9]*) return 0 ;; esac
     [ "$TMR_PID" = "$$" ] && return 0
+    _tmr_pid_matches "$TMR_PID" || return 0
     kill "$TMR_PID" 2>/dev/null
     sleep 0.2 2>/dev/null || sleep 1
 }
@@ -57,6 +65,7 @@ do_start() {
 }
 
 do_run() {
+    state_set TIMER_PID "$$"
     while :; do
         [ "$(state_get TIMER_ON)" = "1" ] || exit 0
         _end=$(state_get TIMER_END)

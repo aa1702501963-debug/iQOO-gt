@@ -104,6 +104,7 @@
         <div class="pwlegend">
           <span><i class="lg-pw"></i>充电功率</span>
           <span><i class="lg-tp"></i>电池温度（真实）</span>
+          <span><i class="lg-soc"></i>剩余电量</span>
         </div>
         <div class="pwrecbar">
           <button id="pwRecBtn" class="btn btn-ghost btn-sm">开始记录</button>
@@ -114,6 +115,8 @@
           <div><span>当前</span><b data-pwm="pin">—</b></div>
           <div><span>峰值</span><b data-pwm="max">—</b></div>
           <div><span>平均</span><b data-pwm="avg">—</b></div>
+          <div><span>开始电量</span><b data-pwm="socStart">—</b></div>
+          <div><span>结束电量</span><b data-pwm="socEnd">—</b></div>
         </div>
       </section>
       <div id="chartEmpty" class="note" hidden>现在没有在充电，曲线会冻结。</div>
@@ -264,7 +267,7 @@
 
       <footer class="foot">
         <p>Vivo iQOO充电管理、温度伪装 · 星月夜主题</p>
-        <p class="tiny" id="footVer">v3.9.0 · 雪花</p>
+        <p class="tiny" id="footVer">v4.0.0 · 雪花</p>
       </footer>
     </section>
 

@@ -27,6 +27,7 @@ CONF=${EXT_CONF:-/data/adb/iqoo_gt.ext.conf}
 STATE=/data/adb/iqoo_gt.state
 LOG=/data/adb/iqoo_gt.log
 RUN=$EXT/run          # 运行态目录（pid 文件）
+COOLBAK=$RUN/thermal.cooling.bak
 
 mkdir -p "$RUN" 2>/dev/null
 [ -f "$CONF" ] || cp -f "$EXT/enhance.conf.default" "$CONF" 2>/dev/null
@@ -112,10 +113,16 @@ tpspoof_stop() {
 fanctld_pid() {
     [ -f "$RUN/fanctld.pid" ] && cat "$RUN/fanctld.pid" 2>/dev/null
 }
+_fan_pid_matches() {
+    case "$1" in ''|*[!0-9]*) return 1 ;; esac
+    kill -0 "$1" 2>/dev/null || return 1
+    _fc_cmd=$(tr '\0' ' ' < "/proc/$1/cmdline" 2>/dev/null)
+    case "$_fc_cmd" in *fanctld*) return 0 ;; *) return 1 ;; esac
+}
 
 fanctld_status() {
     _p=$(fanctld_pid)
-    if [ -n "$_p" ] && kill -0 "$_p" 2>/dev/null; then
+    if _fan_pid_matches "$_p"; then
         echo "running:$_p"
     else
         echo "stopped"
@@ -140,7 +147,7 @@ fanctld_start() {
     setsid "$EXT/fanctld" -c "$EXT/fan.conf" >/dev/null 2>&1 &
     echo $! > "$RUN/fanctld.pid" 2>/dev/null
     sleep 1
-    if kill -0 "$(cat "$RUN/fanctld.pid" 2>/dev/null)" 2>/dev/null; then
+    if _fan_pid_matches "$(cat "$RUN/fanctld.pid" 2>/dev/null)"; then
         _log "风扇控制已启动"
         return 0
     else
@@ -152,7 +159,7 @@ fanctld_start() {
 
 fanctld_stop() {
     _p=$(fanctld_pid)
-    if [ -n "$_p" ] && kill -0 "$_p" 2>/dev/null; then
+    if _fan_pid_matches "$_p"; then
         kill "$_p" 2>/dev/null
         sleep 1
         kill -0 "$_p" 2>/dev/null && kill -9 "$_p" 2>/dev/null
@@ -177,6 +184,29 @@ thermal_off_status() {
     fi
 }
 
+thermal_cooling_save() {
+    [ -f "$COOLBAK" ] && return 0
+    : > "$COOLBAK" 2>/dev/null
+    for cd in /sys/class/thermal/cooling_device*; do
+        [ -d "$cd" ] || continue
+        _t=$(cat "$cd/type" 2>/dev/null)
+        case "$_t" in
+            *cpu*|*gpu*|*batt*|*charger*|*thermal*)
+                _cur=$(cat "$cd/cur_state" 2>/dev/null)
+                case "$_cur" in ''|*[!0-9]*) ;; *) printf '%s|%s\n' "$cd" "$_cur" >> "$COOLBAK" 2>/dev/null ;; esac
+                ;;
+        esac
+    done
+}
+thermal_cooling_restore() {
+    [ -f "$COOLBAK" ] || return 0
+    while IFS='|' read -r _cb_path _cb_val; do
+        case "$_cb_path" in /sys/class/thermal/cooling_device*) ;; *) continue ;; esac
+        echo "$_cb_val" > "$_cb_path/cur_state" 2>/dev/null
+    done < "$COOLBAK"
+    rm -f "$COOLBAK" 2>/dev/null
+}
+
 thermal_off_start() {
     # 停止系统温控服务：仅当用户明确开启
     if [ "$(getprop init.svc.thermal_core 2>/dev/null)" = "running" ]; then
@@ -185,7 +215,8 @@ thermal_off_start() {
     if [ "$(getprop init.svc.thermald 2>/dev/null)" = "running" ]; then
         stop thermald 2>/dev/null && _log "已关闭系统温控服务（散热保护会减弱）"
     fi
-    # 冷却设备全部置 0 并锁权限（常见做法，可逆）
+    # 冷却设备全部置 0；先把原值记下来，关闭时还原，避免卸载/关闭后散热档位残留 0。
+    thermal_cooling_save
     _n=0
     for cd in /sys/class/thermal/cooling_device*; do
         [ -d "$cd" ] || continue
@@ -206,6 +237,7 @@ thermal_off_stop() {
     # 恢复：让 init 重新拉起服务，冷却设备交还内核
     start thermal_core 2>/dev/null
     start thermald 2>/dev/null
+    thermal_cooling_restore
     _log "已尝试重新开启系统温控服务；若没恢复请手动重启手机"
     return 0
 }

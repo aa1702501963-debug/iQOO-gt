@@ -10,7 +10,7 @@
   var $ = function (id) { return document.getElementById(id); };
   var APP_NAME = 'Vivo iQOO充电管理';
   var APP_FULL = 'Vivo iQOO充电管理、温度伪装';
-  var APP_VER = 'v3.9.0';
+  var APP_VER = 'v4.0.0';
 
   /* ---------------- KSU / APatch 桥接探测 ---------------- */
   var KSU = null;
@@ -46,16 +46,14 @@
   var chartRaf = null;
   var pwHist = [];
   var PW_MAX = 120;
-  /* ★ v3.8.3：手动记录不受 2 分钟窗口限制；recHist 单独存，直播窗口仍只留 120 点 */
+  /* v4.0.0：手动记录不再限定时长；recHist 单独保存完整一段，直播窗口仍只留 120 点 */
   var recHist = [];
-  var REC_MAX = 86400;      /* 最多 24 小时，防止极端情况吃内存 */
   var recActive = false;
   var recView = false;
   var recStart = 0;
   var recEnd = 0;
   var recLastCharge = 0;
   var recAutoStopped = false;
-  var REC_WINDOW = 600000;   /* 记录中固定 10 分钟窗口，避免横轴每秒拉伸导致“赛跑” */
   var chargingNow = false;
   var tempFixTried = false;
   var pollBusy = false;
@@ -617,12 +615,12 @@
     }
     chargingNow = true;
     recLastCharge = Date.now();
-    var smp = { t: Date.now(), pw: pw, temp: realTempNum(o) };
+    var soc = num(o.soc, null);
+    var smp = { t: Date.now(), pw: pw, temp: realTempNum(o), soc: soc };
     pwHist.push(smp);
     while (pwHist.length > PW_MAX) { pwHist.shift(); }
     if (recActive) {
       recHist.push(smp);
-      while (recHist.length > REC_MAX) { recHist.shift(); }
     }
   }
 
@@ -1947,18 +1945,21 @@
       '<canvas id="pwChartSheet" style="width:100%;height:220px;display:block"></canvas>' +
       '<div style="display:flex;gap:14px;align-items:center;justify-content:center;margin:6px 0 2px;font-size:10.5px;color:var(--fg3)">' +
       '<span style="display:inline-flex;align-items:center;gap:5px"><i style="width:16px;height:3px;border-radius:2px;background:#7fd4e8;display:inline-block"></i>充电功率</span>' +
+      '<span style="display:inline-flex;align-items:center;gap:5px"><i style="width:16px;height:3px;border-radius:2px;background:#ff9f58;display:inline-block"></i>电池温度</span>' +
+      '<span style="display:inline-flex;align-items:center;gap:5px"><i style="width:16px;height:3px;border-radius:2px;background:#55d98a;display:inline-block"></i>剩余电量</span>' +
       '</div></div>' +
-      '<div class="sec" style="margin-top:12px"><div class="sec-title">这 2 分钟</div><div class="detail-grid" id="pwMetaSheet">' +
+      '<div class="sec" style="margin-top:12px"><div class="sec-title">本次记录</div><div class="detail-grid" id="pwMetaSheet">' +
       '<div class="detail-item"><span class="k">当前充电功率</span><span class="v" data-pwm="pin">—</span></div>' +
       '<div class="detail-item"><span class="k">峰值</span><span class="v" data-pwm="max">—</span></div>' +
       '<div class="detail-item"><span class="k">平均</span><span class="v" data-pwm="avg">—</span></div>' +
-      '<div class="detail-item"><span class="k">采样</span><span class="v">0.5<small>秒</small></span></div>' +
+      '<div class="detail-item"><span class="k">开始电量</span><span class="v" data-pwm="socStart">—</span></div>' +
+      '<div class="detail-item"><span class="k">结束电量</span><span class="v" data-pwm="socEnd">—</span></div>' +
       '</div></div>' +
-      '<div class="note">只统计真正充进电池的功率（充电口电压×电流）。没有充电时曲线会冻结，不会往左推空数据。</div>';
+      '<div class="note">功率按充电口电压×电流统计；绿色电量线显示开始到结束的剩余电量，没有充电时曲线冻结，不会补空数据。</div>';
   }
 
   function openChartPanel() {
-    openSheet('chart', '功率曲线', '最近 2 分钟 · 1 秒一采样', chartPanelHTML(), '<button id="chartClose" class="btn btn-primary">完成</button>', function (el) {
+    openSheet('chart', '充电曲线', '不限时长 · 0.5 秒一采样', chartPanelHTML(), '<button id="chartClose" class="btn btn-primary">完成</button>', function (el) {
       var b = el.querySelector('#chartClose'); if (b) { b.onclick = closeAll; }
       setTimeout(function () { drawPwChart(); updateChartMeta(); }, 30);
     });
@@ -1983,6 +1984,7 @@
     var d = chartData();
     var max = 0, sum = 0, n = 0;
     var tSum = 0, tN = 0, tMin = null, tMax = null;
+    var sStart = null, sEnd = null;
     for (var i = 0; i < d.length; i++) {
       var p = Number(d[i].pw);
       if (isFinite(p)) { if (p > max) { max = p; } sum += p; n++; }
@@ -1992,6 +1994,12 @@
         if (tMin === null || t < tMin) { tMin = t; }
         if (tMax === null || t > tMax) { tMax = t; }
       }
+      var s = d[i].soc;
+      if (s !== null && s !== undefined && isFinite(s)) {
+        s = Math.max(0, Math.min(100, s));
+        if (sStart === null) { sStart = s; }
+        sEnd = s;
+      }
     }
     return {
       len: d.length,
@@ -2000,7 +2008,10 @@
       avg: n ? sum / n : 0,
       tAvg: tN ? tSum / tN : null,
       tMin: tMin,
-      tMax: tMax
+      tMax: tMax,
+      sStart: sStart,
+      sEnd: sEnd,
+      sDelta: (sStart === null || sEnd === null) ? null : sEnd - sStart
     };
   }
 
@@ -2016,8 +2027,8 @@
     if (live) { live.hidden = !(recView && !recActive); }
     var st = $('pwChartState');
     if (st) {
-      st.textContent = recActive ? '记录中 · 10 分钟窗口'
-        : (recView ? '本次记录 · ' + fmtLen(recEnd - recStart) : '最近 2 分钟 · 1 秒一采样');
+      st.textContent = recActive ? '记录中 · 不限时长'
+        : (recView ? '本次记录 · ' + fmtLen(recEnd - recStart) : '最近 2 分钟 · 0.5 秒一采样');
     }
     var note = $('pwRecNote');
     if (note) {
@@ -2025,11 +2036,15 @@
         note.textContent = '记录中 ' + fmtLen(Date.now() - recStart) + ' · 拔线/停充 5 秒后自动结束';
       } else if (recView && recHist.length) {
         var s = chartStats();
+        var socTxt = (s.sStart !== null && s.sEnd !== null)
+          ? ' · 电量 ' + Math.round(s.sStart) + '% → ' + Math.round(s.sEnd) + '%' +
+            (s.sDelta !== null ? '（+' + Math.round(s.sDelta) + '%）' : '')
+          : '';
         note.textContent = (recAutoStopped ? '充电结束，已自动停止 · ' : '已记录 ') +
           fmtLen(recEnd - recStart) + ' · 平均 ' + f1(s.avg) + 'W' +
-          (s.tAvg !== null ? ' · 温度 ' + f1(s.tAvg) + '℃' : '');
+          (s.tAvg !== null ? ' · 温度 ' + f1(s.tAvg) + '℃' : '') + socTxt;
       } else {
-        note.textContent = '点「开始记录」，充电结束会自动停止';
+        note.textContent = '点「开始记录」，充电结束会自动停止；电量曲线不限时长。';
       }
     }
   }
@@ -2048,7 +2063,10 @@
     recActive = true;
     recView = true;
     var s = pwHist[pwHist.length - 1];
-    recHist.push({ t: recStart, pw: s.pw, temp: s.temp });
+    var startSoc = (s.soc !== null && s.soc !== undefined && isFinite(s.soc))
+      ? Math.max(0, Math.min(100, s.soc))
+      : num(last && last.soc, null);
+    recHist.push({ t: recStart, pw: s.pw, temp: s.temp, soc: startSoc });
     updateRecUI();
     drawPwChart();
     updateChartMeta();
@@ -2060,6 +2078,13 @@
     recActive = false;
     recAutoStopped = !!auto;
     recEnd = auto && recLastCharge ? recLastCharge : Date.now();
+    if (recHist.length) {
+      var endSample = recHist[recHist.length - 1];
+      var endSoc = num(last && last.soc, endSample.soc);
+      if (endSoc !== null && endSoc !== undefined && isFinite(endSoc)) {
+        endSample.soc = Math.max(0, Math.min(100, endSoc));
+      }
+    }
     if (!recHist.length) { recView = false; }
     updateRecUI();
     drawPwChart();
@@ -2113,24 +2138,26 @@
     var empty = $('chartEmpty');
     if (card) { card.hidden = off; }
     if (empty) { empty.hidden = !off; }
-    var meta = $('pwMeta');
-    if (!meta) { return; }
     var s = chartStats();
-    var a = meta.querySelector('[data-pwm="pin"]');
-    var c = meta.querySelector('[data-pwm="max"]');
-    var g = meta.querySelector('[data-pwm="avg"]');
-    if (a) {
-      var srcTxt = (chgPowerSrc(last || {}) === 'bat') ? '<small style="color:var(--warn)">≈</small>' : '';
-      var ah = s.last ? f1(s.last.pw) + '<small>W</small>' + srcTxt : '—';
-      if (a.innerHTML !== ah) { a.innerHTML = ah; }
-    }
-    if (c) {
-      var ch = s.max > 0 ? f1(s.max) + '<small>W</small>' : '—';
-      if (c.innerHTML !== ch) { c.innerHTML = ch; }
-    }
-    if (g) {
-      var gh = s.avg > 0 ? f1(s.avg) + '<small>W</small>' : '—';
-      if (g.innerHTML !== gh) { g.innerHTML = gh; }
+    var srcTxt = (chgPowerSrc(last || {}) === 'bat') ? '<small style="color:var(--warn)">≈</small>' : '';
+    var pinTxt = s.last ? f1(s.last.pw) + '<small>W</small>' + srcTxt : '—';
+    var maxTxt = s.max > 0 ? f1(s.max) + '<small>W</small>' : '—';
+    var avgTxt = s.avg > 0 ? f1(s.avg) + '<small>W</small>' : '—';
+    var socStartTxt = s.sStart !== null ? Math.round(s.sStart) + '<small>%</small>' : '—';
+    var socEndTxt = s.sEnd !== null ? Math.round(s.sEnd) + '<small>%</small>' : '—';
+    var metas = document.querySelectorAll('#pwMeta,#pwMetaSheet');
+    for (var mi = 0; mi < metas.length; mi++) {
+      var meta = metas[mi];
+      var a = meta.querySelector('[data-pwm="pin"]');
+      var c = meta.querySelector('[data-pwm="max"]');
+      var g = meta.querySelector('[data-pwm="avg"]');
+      var ss = meta.querySelector('[data-pwm="socStart"]');
+      var se = meta.querySelector('[data-pwm="socEnd"]');
+      if (a && a.innerHTML !== pinTxt) { a.innerHTML = pinTxt; }
+      if (c && c.innerHTML !== maxTxt) { c.innerHTML = maxTxt; }
+      if (g && g.innerHTML !== avgTxt) { g.innerHTML = avgTxt; }
+      if (ss && ss.innerHTML !== socStartTxt) { ss.innerHTML = socStartTxt; }
+      if (se && se.innerHTML !== socEndTxt) { se.innerHTML = socEndTxt; }
     }
     updateRecUI();
   }
@@ -2159,10 +2186,9 @@
     var t0, t1;
     if (recMode) {
       if (recActive) {
-        /* 固定 10 分钟窗口：开始时横轴不跟着 1 秒采样拉伸，线不会“赛跑”；
-           超过 10 分钟就整体向左滚。结束后再按 recStart..recEnd 完整压缩展示。 */
-        t0 = Math.max(recStart, now - REC_WINDOW);
-        t1 = t0 + REC_WINDOW;
+        /* v4.0.0：手动记录不限时长；横轴按整段记录时间压缩，不再固定 10 分钟窗口。 */
+        t0 = recStart || (raw.length ? raw[0].t : now);
+        t1 = now;
       } else {
         t0 = recStart || (raw.length ? raw[0].t : now);
         t1 = recEnd || (raw.length ? raw[raw.length - 1].t : now);
@@ -2183,6 +2209,7 @@
     }
 
     var hasTemp = false;
+    var hasSoc = false;
     var tempMin = 999, tempMax = -999;
     for (var ti = 0; ti < raw.length; ti++) {
       var tv = raw[ti].temp;
@@ -2191,11 +2218,21 @@
         if (tv < tempMin) { tempMin = tv; }
         if (tv > tempMax) { tempMax = tv; }
       }
+      var sv = raw[ti].soc;
+      if (sv !== null && sv !== undefined && isFinite(sv)) { hasSoc = true; }
     }
     if (hasTemp) {
-      tempMin = Math.min(20, Math.floor(tempMin / 5) * 5);
-      tempMax = Math.max(60, Math.ceil(tempMax / 5) * 5);
-      if (tempMax - tempMin < 20) { tempMax = tempMin + 20; }
+      /* 温度轴跟随本次记录的实际温度区间展开，避免 20–60℃ 大刻度把小幅波动压平；
+         不放大读数，只调整可视比例。 */
+      var tMid = (tempMin + tempMax) / 2;
+      tempMin -= 1.5;
+      tempMax += 1.5;
+      if (tempMax - tempMin < 6) {
+        tempMin = tMid - 3;
+        tempMax = tMid + 3;
+      }
+      tempMin = Math.floor(tempMin * 10) / 10;
+      tempMax = Math.ceil(tempMax * 10) / 10;
     }
 
     var padL = 34, padR = hasTemp ? 32 : 10, padT = 12, padB = 22;
@@ -2245,6 +2282,10 @@
     function yTemp(v) {
       return padT + ih * (1 - Math.max(0, Math.min(1, (v - tempMin) / (tempMax - tempMin))));
     }
+    function ySoc(v) {
+      var s = Math.max(0, Math.min(100, Number(v) || 0));
+      return padT + ih * (1 - s / 100);
+    }
 
     function pathOf(key, from, to) {
       ctx.beginPath();
@@ -2285,8 +2326,11 @@
     ctx.stroke();
     ctx.globalAlpha = 1;
 
-    /* 电池真实温度：橙色线，右轴刻度 */
+    /* 电池真实温度：橙色线，右轴刻度；轴区间随数据展开，小波动也更明显 */
     if (hasTemp) {
+      ctx.save();
+      ctx.shadowColor = 'rgba(255,159,88,0.35)';
+      ctx.shadowBlur = 6;
       ctx.beginPath();
       var started = false;
       for (var k = 0; k < draw.length; k++) {
@@ -2295,9 +2339,70 @@
         var x = xAt(k), y = yTemp(t);
         if (!started) { ctx.moveTo(x, y); started = true; } else { ctx.lineTo(x, y); }
       }
-      ctx.lineWidth = 1.8;
-      ctx.strokeStyle = 'rgba(255,159,88,0.92)';
+      ctx.lineWidth = 2.1;
+      ctx.lineJoin = 'round';
+      ctx.lineCap = 'round';
+      ctx.strokeStyle = 'rgba(255,159,88,0.95)';
       ctx.stroke();
+      ctx.restore();
+    }
+
+    /* 剩余电量：绿色线，0–100% 全高映射；浅色面积让上升趋势更直观 */
+    if (hasSoc) {
+      var socPath = [];
+      ctx.beginPath();
+      var socStarted = false;
+      var socFirstX = 0, socLastX = 0;
+      for (var sk = 0; sk < draw.length; sk++) {
+        var sv = draw[sk].soc;
+        if (sv === null || sv === undefined || !isFinite(sv)) { continue; }
+        var sx = xAt(sk), sy = ySoc(sv);
+        socPath.push({ x: sx, y: sy });
+        if (!socStarted) {
+          ctx.moveTo(sx, padT + ih);
+          ctx.lineTo(sx, sy);
+          socFirstX = sx;
+          socStarted = true;
+        } else {
+          ctx.lineTo(sx, sy);
+        }
+        socLastX = sx;
+      }
+      if (socStarted) {
+        ctx.lineTo(socLastX, padT + ih);
+        ctx.lineTo(socFirstX, padT + ih);
+        ctx.closePath();
+        var sg = ctx.createLinearGradient(0, padT, 0, padT + ih);
+        sg.addColorStop(0, 'rgba(85,217,138,0.22)');
+        sg.addColorStop(1, 'rgba(85,217,138,0.02)');
+        ctx.fillStyle = sg;
+        ctx.fill();
+
+        ctx.save();
+        ctx.shadowColor = 'rgba(85,217,138,0.35)';
+        ctx.shadowBlur = 6;
+        ctx.beginPath();
+        for (var pi = 0; pi < socPath.length; pi++) {
+          if (pi === 0) { ctx.moveTo(socPath[pi].x, socPath[pi].y); } else { ctx.lineTo(socPath[pi].x, socPath[pi].y); }
+        }
+        ctx.lineWidth = 2.2;
+        ctx.lineJoin = 'round';
+        ctx.lineCap = 'round';
+        ctx.strokeStyle = 'rgba(85,217,138,0.96)';
+        ctx.stroke();
+        ctx.restore();
+
+        var firstPt = socPath[0], lastPt = socPath[socPath.length - 1];
+        [[firstPt, '#55d98a'], [lastPt, '#55d98a']].forEach(function (pt) {
+          ctx.beginPath();
+          ctx.arc(pt[0].x, pt[0].y, 3.2, 0, Math.PI * 2);
+          ctx.fillStyle = pt[1];
+          ctx.fill();
+          ctx.lineWidth = 1.5;
+          ctx.strokeStyle = 'rgba(255,255,255,0.85)';
+          ctx.stroke();
+        });
+      }
     }
 
     var lastIdx = draw.length - 1;
@@ -2330,7 +2435,7 @@
     ctx.fillStyle = '#93a6cf';
     ctx.font = '10px -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif';
     ctx.textAlign = 'left';
-    ctx.fillText(recActive ? (t0 > recStart + 1000 ? '−10min' : '开始') : (recMode ? '开始' : '−2min'), padL, h - 8);
+    ctx.fillText(recActive ? '开始' : (recMode ? '开始' : '−2min'), padL, h - 8);
     ctx.textAlign = 'right';
     ctx.fillText(recActive ? '记录中' : (recMode ? '结束' : '现在'), padL + iw, h - 8);
   }
