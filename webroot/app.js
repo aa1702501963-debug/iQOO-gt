@@ -10,7 +10,19 @@
   var $ = function (id) { return document.getElementById(id); };
   var APP_NAME = 'Vivo iQOO充电管理';
   var APP_FULL = 'Vivo iQOO充电管理、温度伪装';
-  var APP_VER = 'v4.0.1';
+  var APP_VER = '';
+
+  /* 版本号只在后端 meta 读回真实 module.prop 版本后才显示；
+     读不到（接口异常 / 老版本）就不显示版本，避免拿前端写死的旧版本冒充。 */
+  function renderVer() {
+    var sv = $('setVer');
+    if (sv) {
+      if (APP_VER) { sv.textContent = APP_VER; sv.hidden = false; }
+      else { sv.textContent = ''; sv.hidden = true; }
+    }
+    var fv = $('footVer');
+    if (fv) { fv.textContent = APP_VER ? APP_VER + ' · 雪花' : '雪花'; }
+  }
 
   /* ---------------- KSU / APatch 桥接探测 ---------------- */
   var KSU = null;
@@ -1657,7 +1669,7 @@
       if (r && r.ok === 1) { toast('已顺手切到「自己调」档，策略才会执行'); }
     })['catch'](function () {});
   }
-  /* ---------------- 温度面板（停充 / 起充 / 温度伪装） ---------------- */
+  /* ---------------- 温度面板（停充 / 起充） ---------------- */
   function openTempPanel() {
     var o = last || {};
     var body = '<div class="sec"><div class="sec-title">温度保护线</div><div class="form">' +
@@ -1665,32 +1677,55 @@
       frow('pCusUp', '停充温度', '「自己调」档用到的停充线', '℃', tempC(o.cusTUp) === '—' ? '40' : tempC(o.cusTUp)) +
       frow('pCusDown', '起充温度', '降回这条线以下才恢复充电', '℃', tempC(o.cusTDown) === '—' ? '37' : tempC(o.cusTDown)) +
       '</div></div>' +
-      tpSectionHTML() +
-      '<div class="note" style="margin-top:10px">温度线是全局兜底参数；停充 / 起充只对「自己调」档生效，其它档位用各自的固定温度。改完点保存，几秒内生效，不会切换当前档位。</div>';
-    var foot = '<button id="btnTpAllOff" class="btn btn-danger">全部关闭伪装</button>' +
-      '<button id="btnTpSafe" class="btn btn-ghost">强制还原</button>' +
-      '<button id="btnResetT" class="btn btn-ghost">恢复当前值</button>' +
+      '<div class="note" style="margin-top:10px">温度线是全局兜底参数；停充 / 起充只对「自己调」档生效，其它档位用各自的固定温度。改完点保存，几秒内生效，不会切换当前档位。温度伪装在外面「温度伪装」入口单独设置。</div>';
+    var foot = '<button id="btnResetT" class="btn btn-ghost">恢复当前值</button>' +
       '<button id="btnSaveT" class="btn btn-primary">保存温度</button>';
-    openSheet('tp', '温度', '停充线 · 起充线 · 温度伪装', body, foot, function (el) {
+    openSheet('params', '温度', '停充线 · 起充线', body, foot, function (el) {
       var r = el.querySelector('#btnResetT');
       if (r) { r.onclick = function () { closeTop(); openTempPanel(); }; }
       var s = el.querySelector('#btnSaveT');
       if (s) { s.onclick = function () { saveTempParams(el, s); }; }
-      bindTpPanel(el);
     });
   }
 
   /* ---------------- 自己调 · 功率参数面板 ---------------- */
   function openCustomPwrPanel() {
     var o = last || {};
+    var fmOn = num(o.cusForceMax, 0) === 1;
+    var forceW = num(o.cusForceW, 0);
+    var boostW = num(o.cusBoostW, 0);
+    var boostSoc = num(o.cusBoostSoc, 80);
+    if (boostSoc < 1) { boostSoc = 80; }
+    var boostNodes = num(o.cusBoostNodes, 0) === 1;
     var body = '<div class="sec"><div class="sec-title">功率与电流（自己调档）</div><div class="form">' +
       frow('pCusPwr', '自定义功率上限', '填 0 表示不锁功率', 'W', num(o.cusPwr, 45)) +
       '<div class="swline"><span class="swtxt"><b>强制最大电流</b><small>打开后忽略上面的功率上限，直接按「最大充电电流」跑</small></span>' +
-      '<label class="switch"><input type="checkbox" id="pForceMax"' + (num(o.cusForceMax, 0) === 1 ? ' checked' : '') + '><i></i></label></div>' +
+      '<label class="switch"><input type="checkbox" id="parForceMax"' + (fmOn ? ' checked' : '') + '><i></i></label></div>' +
       frow('pMaxFcc', '最大充电电流', '0 表示不改；太小会充得很慢', 'mA', num(o.maxFcc, 0)) +
       frow('pRamp', '电流爬升步长', '每次调整的幅度，越小越稳', 'mA', num(o.rampStep, 0)) +
       frow('pSched', '熄屏后延迟', '熄屏多久开始接管', '秒', num(o.schedOffDelay, 60)) +
       '</div></div>' +
+      '<div class="sec" style="margin-top:12px"><div class="sec-title">实验：强制功率 / 温度冲刺</div>' +
+      '<div class="note" id="nodeInfo">正在检测本机可写节点…</div>' +
+      '<div class="note ok" style="margin-top:8px">平时建议关闭；只有想一直满电流充时才打开。</div>' +
+      '<div class="form" style="margin-top:6px">' +
+      '<div class="frow"><div class="flabel"><b>强制功率（实验）</b><small>按瓦数直接设电流；0=关闭。温度保护仍然有效。</small></div>' +
+      '<div class="finput"><input id="parForceW" type="number" inputmode="numeric" min="0" max="300" step="5" value="' + forceW + '"><span>W</span></div></div>' +
+      '</div>' +
+      '<button id="parForceWSave" class="btn btn-primary btn-sm" style="margin-top:8px">保存功率</button>' +
+      '<div id="parForceHint" class="note warn" style="margin-top:8px" hidden></div>' +
+      '<div class="form" style="margin-top:12px">' +
+      '<div class="frow"><div class="flabel"><b>温度余量冲刺（实验）</b><small>电量低于截止值、温度还凉时临时提高功率；0=关闭。</small></div>' +
+      '<div class="finput"><input id="parBoostW" type="number" inputmode="numeric" min="0" max="300" step="5" value="' + boostW + '"><span>W</span></div></div>' +
+      '<div class="frow"><div class="flabel"><b>冲刺截止电量</b><small>电量超过这个值就不再冲刺。</small></div>' +
+      '<div class="finput"><input id="parBoostSoc" type="number" inputmode="numeric" min="1" max="100" step="5" value="' + boostSoc + '"><span>%</span></div></div>' +
+      '</div>' +
+      '<div class="swline" style="margin-top:4px">' +
+      '<span class="swtxt"><b>同步额外快充节点</b><small>主电流节点被限制时再开；只写本机存在的额外节点。</small></span>' +
+      '<label class="switch"><input type="checkbox" id="parBoostNodes"' + (boostNodes ? ' checked' : '') + '><i></i></label></div>' +
+      '<button id="parBoostSave" class="btn btn-primary btn-sm" style="margin-top:8px">保存冲刺</button>' +
+      '<div id="parBoostHint" class="note warn" style="margin-top:8px" hidden></div>' +
+      '</div>' +
       '<div class="sec" style="margin-top:12px"><div class="sec-title">其它电流工具</div>' +
       '<button class="row" data-cp="pwr"><span class="row-main"><span class="row-title">电流上限 / 机型建议</span><span class="row-sub">按机型给建议值，直接写充电电流节点</span></span><span class="row-right">›</span></button>' +
       '<button class="row" data-cp="fccc"><span class="row-main"><span class="row-title">电流策略 FCCC</span><span class="row-sub">按温度分档自动降电流</span></span><span class="row-right">›</span></button>' +
@@ -1703,6 +1738,7 @@
       if (r) { r.onclick = function () { closeTop(); openCustomPwrPanel(); }; }
       var s = el.querySelector('#btnSaveP');
       if (s) { s.onclick = function () { saveCustomPwrParams(el, s); }; }
+      bindCustomPwrExtras(el);
       el.querySelectorAll('[data-cp]').forEach(function (row) {
         row.addEventListener('click', function () {
           var t = row.getAttribute('data-cp');
@@ -1710,6 +1746,27 @@
           else if (t === 'fccc') { openFcccPanel(); }
         });
       });
+    });
+  }
+
+  /* 实验控件的事件绑定：元素在二级面板里动态生成，打开面板时再挂。 */
+  function bindCustomPwrExtras(el) {
+    var fm = el.querySelector('#parForceMax');
+    if (fm) { fm.onchange = function () { setForceMax(fm.checked); }; }
+    var fwbtn = el.querySelector('#parForceWSave');
+    if (fwbtn) { fwbtn.onclick = setForceW; }
+    var bbtn = el.querySelector('#parBoostSave');
+    if (bbtn) { bbtn.onclick = setBoost; }
+    ['parForceW', 'parBoostW', 'parBoostSoc'].forEach(function (id) {
+      var ex = el.querySelector('#' + id);
+      if (!ex) { return; }
+      ex.addEventListener('input', function () { holdParamEdit(3000); });
+      ex.addEventListener('change', function () { holdParamEdit(3000); });
+    });
+    ['parForceMax', 'parBoostNodes'].forEach(function (id) {
+      var ex = el.querySelector('#' + id);
+      if (!ex) { return; }
+      ex.addEventListener('change', function () { holdParamEdit(3000); });
     });
   }
 
@@ -1841,8 +1898,6 @@
     if (p.MAX_FCC !== undefined && (p.MAX_FCC < 0 || p.MAX_FCC > 30000)) { toast('最大电流请填 0–30000mA', true); return; }
     if (p.RAMP_STEP_MA !== undefined && (p.RAMP_STEP_MA < 0 || p.RAMP_STEP_MA > 3000)) { toast('爬升步长请填 0–3000mA', true); return; }
     if (p.SCHED_OFF_DELAY !== undefined && (p.SCHED_OFF_DELAY < 0 || p.SCHED_OFF_DELAY > 3600)) { toast('延迟请填 0–3600 秒', true); return; }
-    var fm = el.querySelector('#pForceMax');
-    p.CUS_FORCE_MAX = (fm && fm.checked) ? 1 : 0;
     holdParamEdit(6000);
     var curMode = num((last || {}).mode, 0);
     btn.disabled = true;
@@ -2733,7 +2788,7 @@
     } else if (name === 'timer') {
       loadTimer();
     } else if (name === 'settings') {
-      var v = $('setVer'); if (v) { v.textContent = APP_VER; }
+      renderVer();
     }
   }
 
@@ -3020,32 +3075,11 @@
 
   /* ---------------- 第 4 页：设置 ---------------- */
   function initSettingsPage() {
-    var v = $('setVer'); if (v) { v.textContent = APP_VER; }
-    var fv = $('footVer'); if (fv) { fv.textContent = APP_VER + ' · 雪花'; }
+    renderVer();
     var ab = $('setAboutSub'); if (ab) { ab.textContent = '雪花 ›'; }
     function on(id, fn) { var el = $(id); if (el) { el.onclick = fn; } }
     on('setUpdate', function () { openUpdatePanel(); });
     on('setTools', function () { openToolsPanel(); });
-    var fm = $('parForceMax');
-    if (fm) { fm.onchange = function () { setForceMax(fm.checked); }; }
-    var fwbtn = $('parForceWSave');
-    if (fwbtn) { fwbtn.onclick = setForceW; }
-    var bbtn = $('parBoostSave');
-    if (bbtn) { bbtn.onclick = setBoost; }
-    /* v3.8.7：用户一碰这几个参数就进入保护期，轮询不会在保存请求返回前
-       把旧值写回来。之前点保存后按钮拿到焦点、输入框失焦，下一拍就被覆盖，
-       表现就是数字闪回、开关自己跳。 */
-    ['parForceW', 'parBoostW', 'parBoostSoc'].forEach(function (id) {
-      var el = $(id);
-      if (!el) { return; }
-      el.addEventListener('input', function () { holdParamEdit(3000); });
-      el.addEventListener('change', function () { holdParamEdit(3000); });
-    });
-    ['parForceMax', 'parBoostNodes'].forEach(function (id) {
-      var el = $(id);
-      if (!el) { return; }
-      el.addEventListener('change', function () { holdParamEdit(3000); });
-    });
     on('setTp', function () { openTpPanel(); });
     on('setAbout', function () { openAbout(); });
     var qr = $('quickRelease');
@@ -3109,7 +3143,7 @@
     if (usub) {
       usub.textContent = (updInfo && num(updInfo.hasUpdate, 0) === 1)
         ? '发现 ' + txt(updInfo.latest, '') + '，点此查看'
-        : '对接 GitHub 仓库 · 当前 ' + APP_VER;
+        : (APP_VER ? '对接 GitHub 仓库 · 当前 ' + APP_VER : '对接 GitHub 仓库');
     }
     var fsub = el.querySelector('[data-tool-sub="fccc"]');
     if (fsub) {
@@ -3292,7 +3326,7 @@
 
   function openUpdatePanel(pre) {
     var body = '<div class="sec">' +
-      '<div class="bigval" style="padding-top:0"><b style="font-size:26px" id="updCur">' + APP_VER + '</b>' +
+      '<div class="bigval" style="padding-top:0"><b style="font-size:26px" id="updCur">' + (APP_VER || '—') + '</b>' +
       '<span>当前安装的版本</span></div>' +
       '<div id="updBox" class="note" style="margin-top:10px">正在检查更新…</div>' +
       '<div class="note" style="margin-top:8px">每次打开 WebUI 都会自动检查更新；仓库：github.com/aa1702501963-debug/iQOO-gt</div></div>';
@@ -3339,12 +3373,12 @@
   }
 
   function openAbout() {
-    var body = '<div class="sec"><div class="devhead"><div><h2>' + APP_FULL + '</h2><p>' + APP_VER + ' · 作者 雪花</p></div><span class="badge">KernelSU</span></div>' +
+    var verLine = APP_VER ? APP_VER + ' · 作者 雪花' : '作者 雪花';
+    var body = '<div class="sec"><div class="devhead"><div><h2>' + APP_FULL + '</h2><p>' + verLine + '</p></div><span class="badge">KernelSU</span></div>' +
       '<div class="note">这是一个运行在 KernelSU / APatch 里的充电管理模块：按温度限制功率、到线停充、可选的温度伪装，以及一个不用装 App 的 WebUI。</div>' +
       '<div class="note" style="margin-top:8px">温度伪装只改「系统读到的值」，真实温度仍用于保护；不要把目标温度设得比真实温度低太多。</div>' +
       '<div class="note" style="margin-top:8px">项目地址：github.com/aa1702501963-debug/iQOO-gt，有新版本可以直接在仓库下载覆盖安装。</div></div>';
-    openSheet('about', '关于', APP_VER, body,
-      '<button id="aboutUpd" class="btn btn-ghost">检查更新</button>' +
+    openSheet('about', '关于', APP_VER, body,      '<button id="aboutUpd" class="btn btn-ghost">检查更新</button>' +
       '<button id="aboutDone" class="btn btn-primary">完成</button>', function (el) {
         var b = el.querySelector('#aboutDone'); if (b) { b.onclick = closeAll; }
         var u = el.querySelector('#aboutUpd'); if (u) { u.onclick = openUpdatePanel; }
@@ -3636,12 +3670,12 @@
       }
     });
 
-    /* ★ v2.9：版本号从 module.prop 读，避免以后改版本还要动前端 */
+    /* 版本号从 module.prop 读；读不到或返回“未知”就不显示，不拿前端旧版本冒充。 */
     call({ act: 'meta' }).then(function (o) {
-      if (!o || o.ok !== 1 || !o.version) { return; }
-      APP_VER = String(o.version);
-      var ft = $('footVer'); if (ft) { ft.textContent = APP_VER + ' · 雪花'; }
-      var sv = $('setVer'); if (sv) { sv.textContent = APP_VER; }
+      var vv = (o && o.version) ? String(o.version) : '';
+      if (!vv || vv === '未知') { APP_VER = ''; renderVer(); return; }
+      APP_VER = vv;
+      renderVer();
     })['catch'](function () {});
 
     /* 更新提示条：点条打开面板；× 只忽略当前这个版本 */
