@@ -71,6 +71,10 @@ SOC_FAST_F=/data/adb/iqoo_gt.socfast   # 接近上限时的提前唤醒标记
 APPLIED=""
 RAMP_CUR=""
 FORCE_PWR=0          # v3.8.5：本拍是否走「强制功率」策略
+BOOST_ACTIVE=0       # v3.8.6：本拍是否走「温度余量冲刺」
+BOOST_W=0
+state_set BOOST_ACTIVE 0
+state_set BOOST_W 0
 LOW_STOP_N=0          # 低温档连续“没在充电”的拍数
 LOW_GUARD_UNTIL=0     # 放开限流、等手机重新握手的截止时间
 SCR_RAW_LAST=""
@@ -474,6 +478,52 @@ while :; do
             fi ;;
     esac
 
+    # ★ v3.8.6：温度余量冲刺。
+    #   v3.8.5 的「强制功率」是常开；这个策略只在电池电量还低、温度离停充线
+    #   还有余量时临时把目标抬到 CUS_BOOST_W，接近温度线自动回落到普通功率。
+    #   硬停线、HARD_T、充电上限都不变；不是永久绕过温度保护。
+    BOOST_ACTIVE=0
+    BOOST_W=0
+    _prev_boost=$(state_get BOOST_ACTIVE)
+    [ "$_prev_boost" = "1" ] || _prev_boost=0
+    if [ "$MODE" = "3" ] && [ "$FMAX" != "1" ] && [ "$FORCE_PWR" != "1" ] && [ "$TEMP_VALID" = "1" ]; then
+        _bw=$(conf_get CUS_BOOST_W 0)
+        case "$_bw" in ''|*[!0-9]*) _bw=0 ;; esac
+        [ "$_bw" -gt 300 ] && _bw=300
+        _bs=$(conf_get CUS_BOOST_SOC 80)
+        case "$_bs" in ''|*[!0-9]*) _bs=80 ;; esac
+        [ "$_bs" -lt 1 ] && _bs=80
+        [ "$_bs" -gt 100 ] && _bs=100
+        _bm=$(conf_get CUS_BOOST_MARGIN 20)
+        case "$_bm" in ''|*[!0-9]*) _bm=20 ;; esac
+        [ "$_bm" -gt 50 ] && _bm=50
+        if [ "$_bw" -gt 0 ] && [ "${SOC:-0}" -lt "$_bs" ] && [ "${T_UP:-0}" -gt 0 ]; then
+            _b_on=$(( T_UP - _bm ))
+            [ "$_b_on" -lt 0 ] && _b_on=0
+            # 退出线固定在进入线上方 0.5℃，形成迟滞；余量很小时也不会低过进入线。
+            _b_off=$(( _b_on + 5 ))
+            [ "$_b_off" -gt "$T_UP" ] && _b_off=$T_UP
+            _b_thr=$_b_on
+            [ "$_prev_boost" = "1" ] && _b_thr=$_b_off
+            if [ "${TB:-0}" -le "$_b_thr" ]; then
+                PWR=$_bw
+                FORCE_PWR=1
+                BOOST_ACTIVE=1
+                BOOST_W=$_bw
+            fi
+        fi
+    fi
+    if [ "$BOOST_ACTIVE" = "1" ] && [ "$_prev_boost" != "1" ]; then
+        log "温度余量冲刺：${TB} 低于 ${T_UP}，本拍临时抬到 ${BOOST_W}W"
+    elif [ "$BOOST_ACTIVE" != "1" ] && [ "$_prev_boost" = "1" ]; then
+        log "温度余量冲刺：温度或电量接近边界，回到普通功率"
+    fi
+    # 冲刺进入/退出时不要沿用上一拍的慢 ramp：进入要立刻抬，退出要立刻降，
+    # 否则退出后还会用 22A 继续跑几十秒，温度会顶到墙。
+    [ "$BOOST_ACTIVE" != "$_prev_boost" ] && RAMP_CUR=""
+    state_set BOOST_ACTIVE "$BOOST_ACTIVE"
+    state_set BOOST_W "$BOOST_W"
+
     # ★ v3.8.2：上限被关闭/调高后，由守护自己释放停充。
     #   不能在 ctl 里直接 keep_off——守护内存里 DIRECT 仍是 1，下一拍会把它
     #   当成「温度停充被外部放开」，在 40~47℃ 又 keep_on，出现「关了上限还停充」。
@@ -844,6 +894,13 @@ while :; do
                     if [ "$SET" != "$APPLIED" ] || { [ -d "$DCHG" ] && [ "$(rd $DCHG/force_active)" != "1" ]; }; then
                         if force_on "$SET"; then
                             APPLIED="$SET"
+                            # v3.8.6：只有强制/冲刺时才同步额外的 CMS/VFCS 快充节点；
+                            # 普通功率控制不碰，避免改到驱动内部状态。
+                            if [ "$FORCE_PWR" = "1" ] || [ "$BOOST_ACTIVE" = "1" ]; then
+                                boost_nodes_on "$SET"
+                            else
+                                boost_nodes_off
+                            fi
                             # ★ v2.9.1：只在真的写进节点之后，才把「实发」报给网页。
                             #   旧版先写状态再写节点，驱动拒写时界面照样显示 12000mA。
                             if [ "$FC_APPLY" = "1" ]; then

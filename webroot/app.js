@@ -10,7 +10,7 @@
   var $ = function (id) { return document.getElementById(id); };
   var APP_NAME = 'Vivo iQOO充电管理';
   var APP_FULL = 'Vivo iQOO充电管理、温度伪装';
-  var APP_VER = 'v3.8.5';
+  var APP_VER = 'v3.8.6';
 
   /* ---------------- KSU / APatch 桥接探测 ---------------- */
   var KSU = null;
@@ -482,13 +482,17 @@
     var forceW = num(o.cusForceW, 0);
     var forceTxt = (m === 3 && forceW > 0 && num(o.cusForceMax, 0) !== 1)
       ? (' · <b>强制功率 ' + forceW + 'W</b>') : '';
+    var boostOn = num(o.boostActive, 0) === 1;
+    var boostW = num(o.boostW, 0) || num(o.cusBoostW, 0);
+    var boostTxt = (m === 3 && boostOn && boostW > 0)
+      ? (' · <b>温度冲刺 ' + boostW + 'W</b>') : '';
     /* ★ v2.9.4：原厂档模块完全不介入，写「不限 停充 · 不限 功率上限」会让人
        以为模块还在管但没设上限。直接说清楚是原厂策略。 */
     if (m === 4) {
       setHTML('effLine', '正在生效：<b>原厂策略</b>（模块不介入，电流与停充全由手机决定）');
     } else {
       setHTML('effLine', '正在生效：<b>' + (effT > 0 ? (effT / 10).toFixed(1) + '℃' : '不限') +
-        '</b> 停充 · <b>' + (effP > 0 ? effP + 'W' : '不限') + '</b> 功率上限' + forceTxt);
+        '</b> 停充 · <b>' + (effP > 0 ? effP + 'W' : '不限') + '</b> 功率上限' + forceTxt + boostTxt);
     }
 
     var mm = MODE_META[m] || MODE_META[4];
@@ -1672,6 +1676,31 @@
     });
   }
 
+  var boostBusy = false;
+  function setBoost() {
+    if (boostBusy) { return; }
+    var wel = $('parBoostW');
+    var sel = $('parBoostSoc');
+    var nel = $('parBoostNodes');
+    var w = wel ? num(wel.value, 0) : 0;
+    var soc = sel ? num(sel.value, 80) : 80;
+    if (w < 0 || w > 300) { toast('冲刺功率请填 0–300W', true); return; }
+    if (soc < 1 || soc > 100) { toast('冲刺截止电量请填 1–100%', true); return; }
+    boostBusy = true;
+    var btn = $('parBoostSave');
+    if (btn) { btn.disabled = true; }
+    call({ act: 'setall', CUS_BOOST_W: w, CUS_BOOST_SOC: Math.round(soc), CUS_BOOST_NODES: (nel && nel.checked) ? 1 : 0 }).then(function (o) {
+      if (!o || o.ok !== 1) { throw new Error((o && o.msg) || '保存失败'); }
+      toast(w > 0 ? ('温度冲刺已设为 ' + w + 'W，低于 ' + Math.round(soc) + '% 且温度有余量时生效') : '温度冲刺已关闭');
+      return refresh(true, true);
+    })['catch'](function (e) {
+      toast('保存失败：' + (e.message || e), true);
+    }).then(function () {
+      boostBusy = false;
+      if (btn) { btn.disabled = false; }
+    });
+  }
+
   function saveParams(el, btn) {
     var keys = [
       ['pHardT', 'HARD_T', 10], ['pCusUp', 'CUS_T_UP', 10], ['pCusDown', 'CUS_T_DOWN', 10],
@@ -2271,6 +2300,20 @@
     if (fw && document.activeElement !== fw) {
       fw.value = String(num(o.cusForceW, 0));
     }
+    var bw = $('parBoostW');
+    if (bw && document.activeElement !== bw) {
+      bw.value = String(num(o.cusBoostW, 0));
+    }
+    var bs = $('parBoostSoc');
+    if (bs && document.activeElement !== bs) {
+      var bsoc = num(o.cusBoostSoc, 80);
+      if (bsoc < 1) { bsoc = 80; }
+      bs.value = String(bsoc);
+    }
+    var bn = $('parBoostNodes');
+    if (bn && document.activeElement !== bn) {
+      bn.checked = num(o.cusBoostNodes, 0) === 1;
+    }
     setText('setTpSub', tpSummary() + ' ›');
     setText('setToolsSub', num(o.daemon, 0) === 1 ? '保护进程运行中 · 风扇 · 设备 ›' : '保护进程已停止 · 风扇 · 设备 ›');
   }
@@ -2661,6 +2704,8 @@
     if (fm) { fm.onchange = function () { setForceMax(fm.checked); }; }
     var fwbtn = $('parForceWSave');
     if (fwbtn) { fwbtn.onclick = setForceW; }
+    var bbtn = $('parBoostSave');
+    if (bbtn) { bbtn.onclick = setBoost; }
     on('setTp', function () { openTpPanel(); });
     on('setAbout', function () { openAbout(); });
     var qr = $('quickRelease');

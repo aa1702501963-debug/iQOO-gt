@@ -160,6 +160,13 @@ CUS_T_DOWN=380
 CUS_FORCE_MAX=0
 # v3.8.5：0=关闭；>0 = 强制目标功率（W），按电压换算电流并越过 MAX_FCC 封顶
 CUS_FORCE_W=0
+# v3.8.6：温度余量冲刺。0=关闭；>0 = 低电量且温度低于停充线 margin 时，
+# 临时按这个功率冲高，接近温度线自动回落，不改变硬停线。
+CUS_BOOST_W=0
+CUS_BOOST_SOC=80
+CUS_BOOST_MARGIN=20
+# 1 = 冲刺时顺便尝试写 CMS/VFCS/BAT 等额外快充电流节点（写不进自动跳过）
+CUS_BOOST_NODES=0
 # 全局硬上限：任何档位下超过此温度（0.1C）立刻转直驱
 #  ★ 2026-10-16：从 450 提到 470 —— 因为极致档的转直驱线已抬到 450，
 #    硬上限必须更高（否则极致档的 45℃ 永远达不到）。0 = 关闭此闸。
@@ -333,16 +340,91 @@ force_on() {
 }
 
 force_off() {
+    _fo_ok=1
     if [ -d "$DCHG" ]; then
-        echo 0 > "$DCHG/force_val" 2>/dev/null || return 1
-        echo 0 > "$DCHG/force_active" 2>/dev/null || return 1
-        [ "$(rd "$DCHG/force_active")" = "0" ] || return 1
+        echo 0 > "$DCHG/force_val" 2>/dev/null || _fo_ok=0
+        echo 0 > "$DCHG/force_active" 2>/dev/null || _fo_ok=0
+        [ "$(rd "$DCHG/force_active")" = "0" ] || _fo_ok=0
     fi
-    gen_pwr_restore
-    return 0
+    gen_pwr_restore || _fo_ok=0
+    # v3.8.6：冲刺时可能还写了 CMS/VFCS/BAT 的额外电流节点，一起还原
+    boost_nodes_off
+    [ "$_fo_ok" = "1" ]
 }
 
 force_state() { echo "$(rd $DCHG/force_active)/$(rd $DCHG/force_val)"; }
+
+# ---------------- v3.8.6：额外快充电流节点（实验）----------------
+# 有些 iQOO 机型 DCHG_FCC 只控制其中一层，CMS/VFCS 还有 fchg_fcc_ma
+# 之类的快充目标节点；只在「强制功率/温度余量冲刺」时同步写，正常充电不碰。
+# 写之前保存原值，释放/退出时还原；节点不存在或驱动拒写就跳过，不影响主策略。
+boost_node_file() { echo "${CC_BOOST_NODE_FILE:-${STATE}.boostnodes}"; }
+
+boost_nodes_count() {
+    _bnc_f=$(boost_node_file)
+    [ -s "$_bnc_f" ] && wc -l < "$_bnc_f" 2>/dev/null | tr -d ' ' || echo 0
+}
+
+_boost_write_raw() {
+    _bwr_p=$1; _bwr_v=$2
+    [ -w "$_bwr_p" ] || return 1
+    [ -n "$_bwr_v" ] || return 1
+    [ "$(rd "$_bwr_p")" = "$_bwr_v" ] && return 0
+    printf '%s\n' "$_bwr_v" > "$_bwr_p" 2>/dev/null || return 1
+    [ "$(rd "$_bwr_p")" = "$_bwr_v" ]
+}
+
+_boost_write_node() {
+    _bwn_p=$1; _bwn_ma=$2
+    [ -w "$_bwn_p" ] || return 1
+    _bwn_cur=$(rd "$_bwn_p")
+    case "$_bwn_cur" in ''|*[!0-9]*) return 1 ;; esac
+    _bwn_v=$_bwn_ma
+    [ "$_bwn_cur" -ge 100000 ] && _bwn_v=$(( _bwn_ma * 1000 ))
+    _boost_write_raw "$_bwn_p" "$_bwn_v"
+}
+
+boost_nodes_on() {
+    _bno_ma=$1
+    case "$_bno_ma" in ''|*[!0-9]*) return 1 ;; esac
+    [ "$_bno_ma" -le 0 ] && return 1
+    [ "$(conf_get CUS_BOOST_NODES 0)" = "1" ] || { boost_nodes_off; return 0; }
+    _bno_f=$(boost_node_file)
+    _bno_ok=0
+    for _bno_p in \
+        "$CMS/fchg_fcc_ma" \
+        "$CMS/fastchg_current_max" \
+        "$CMS/fchg_curr_max_ma" \
+        "$CMS/constant_charge_current_max" \
+        "$VFCS/fchg_fcc_ma" \
+        "$VFCS/constant_charge_current_max" \
+        "$BAT/constant_charge_current_max"; do
+        [ -w "$_bno_p" ] || continue
+        _bno_cur=$(rd "$_bno_p")
+        case "$_bno_cur" in ''|*[!0-9]*) continue ;; esac
+        [ "$_bno_cur" -le 0 ] && continue
+        # 只记录第一次看到的原值，后续目标变化不覆盖
+        grep -Fqx "$_bno_p|$_bno_cur" "$_bno_f" 2>/dev/null || \
+            printf '%s|%s\n' "$_bno_p" "$_bno_cur" >> "$_bno_f" 2>/dev/null
+        _boost_write_node "$_bno_p" "$_bno_ma" && _bno_ok=$(( _bno_ok + 1 ))
+    done
+    [ "$_bno_ok" -gt 0 ] && log "冲刺节点：已同步 ${_bno_ok} 个额外电流节点到 ${_bno_ma}mA"
+    return 0
+}
+
+boost_nodes_off() {
+    _bxf=$(boost_node_file)
+    [ -s "$_bxf" ] || return 0
+    _bx_ok=0
+    while IFS='|' read -r _bxp _bxv; do
+        [ -n "$_bxp" ] && [ -n "$_bxv" ] || continue
+        _boost_write_raw "$_bxp" "$_bxv" && _bx_ok=$(( _bx_ok + 1 ))
+    done < "$_bxf"
+    rm -f "$_bxf" 2>/dev/null
+    [ "$_bx_ok" -gt 0 ] && log "冲刺节点：已还原 ${_bx_ok} 个额外电流节点"
+    return 0
+}
+
 
 # ---------------- 「直驱」= 厂家 KEEP_CHG_SOC（保持电量）通道 ----------------
 #  ★★ 2026-10-16 改法：原来的「伪直驱」是把官方设置项 smart_charge_upper_value 设成当前电量，

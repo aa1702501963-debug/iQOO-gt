@@ -181,6 +181,21 @@
           </div>
         </div>
         <button id="parForceWSave" class="btn btn-primary btn-sm" style="margin-top:8px">保存强制功率</button>
+        <div class="form" style="margin-top:12px">
+          <div class="frow">
+            <div class="flabel"><b>温度余量冲刺（实验）</b><small>0=关；电量低于截止值、温度低于停充线 2℃ 时临时抬到该功率，接近温度线自动回落</small></div>
+            <div class="finput"><input id="parBoostW" type="number" inputmode="numeric" min="0" max="300" step="5" value="0"><span>W</span></div>
+          </div>
+          <div class="frow">
+            <div class="flabel"><b>冲刺截止电量</b><small>超过这个电量就不再冲刺，交回普通功率</small></div>
+            <div class="finput"><input id="parBoostSoc" type="number" inputmode="numeric" min="1" max="100" step="5" value="80"><span>%</span></div>
+          </div>
+        </div>
+        <div class="swline" style="margin-top:4px">
+          <span class="swtxt"><b>同步额外快充节点</b><small>DCHG_FCC 被驱动钳制时再开；会尝试写 CMS/VFCS/BAT，写不进自动跳过</small></span>
+          <label class="switch"><input type="checkbox" id="parBoostNodes"><i></i></label>
+        </div>
+        <button id="parBoostSave" class="btn btn-primary btn-sm" style="margin-top:8px">保存温度冲刺</button>
       </section>
 
       <section class="card home-card">
@@ -246,7 +261,7 @@
 
       <footer class="foot">
         <p>Vivo iQOO充电管理、温度伪装 · 星月夜主题</p>
-        <p class="tiny" id="footVer">v3.8.5 · 雪花</p>
+        <p class="tiny" id="footVer">v3.8.6 · 雪花</p>
       </footer>
     </section>
 

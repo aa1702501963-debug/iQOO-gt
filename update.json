@@ -1,6 +1,6 @@
 {
-  "version": "3.8.5",
-  "versionCode": 38005,
-  "zipUrl": "https://github.com/aa1702501963-debug/iQOO-gt/releases/download/module-v3.8.5/iqoo_gt_v3.8.5.zip",
-  "changelog": "v3.8.5：修复分项开关不写总开关、被巡检 6 秒后自动关闭；未开伪装时真实温度跟随电池温度，不再一个 25.0 一个 20.1；新增实验性「强制功率」，按目标瓦数越过 MAX_FCC 封顶，温度墙仍生效。"
+  "version": "3.8.6",
+  "versionCode": 38006,
+  "zipUrl": "https://github.com/aa1702501963-debug/iQOO-gt/releases/download/module-v3.8.6/iqoo_gt_v3.8.6.zip",
+  "changelog": "v3.8.6：新增实验性「温度余量冲刺」——电量低于截止值、温度离停充线还有余量时，临时把目标功率抬到更高值，接近温度线自动回落到普通功率；可选同步 CMS/VFCS/BAT 额外快充节点，写不进自动跳过并还原。默认关闭，温度墙、硬停、充电上限和 FCCC 约束不变。"
 }
