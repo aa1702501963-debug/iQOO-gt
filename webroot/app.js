@@ -1176,7 +1176,10 @@
       el.querySelectorAll('.modecard').forEach(function (card) {
         card.addEventListener('click', function () {
           var m = num(card.dataset.m, 4);
-          if (last && num(last.mode, 4) === m) { openModeDetail(m); return; }
+          if (last && num(last.mode, 4) === m) {
+            if (m === 3) { openCustomPwrPanel(); } else { openModeDetail(m); }
+            return;
+          }
           setMode(m);
         });
       });
@@ -1204,7 +1207,7 @@
       toast('已切到「' + (MODE_META[m] || MODE_META[4]).name + '」' + (o.msg ? ' · ' + o.msg : ''));
       return refresh(true, true);
     }).then(function () {
-      openModeDetail(m);
+      if (m === 3) { openCustomPwrPanel(); } else { openModeDetail(m); }
     }).catch(function (e) {
       toast(e.message || String(e), true);
     });
@@ -2831,7 +2834,10 @@
         var card = e.target.closest ? e.target.closest('.modecard') : null;
         if (!card) { return; }
         var m = num(card.getAttribute('data-m'), 4);
-        if (last && num(last.mode, 4) === m) { toast('已经是「' + MODE_META[m].name + '」'); return; }
+        if (last && num(last.mode, 4) === m) {
+          if (m === 3) { openCustomPwrPanel(); } else { toast('已经是「' + MODE_META[m].name + '」'); }
+          return;
+        }
         applyModeQuick(m);
       });
     }
@@ -2943,6 +2949,8 @@
       updatePowerPage();
       toast('已切到「' + (MODE_META[m] || MODE_META[4]).name + '」' + (o.msg ? ' · ' + o.msg : ''));
       return refresh(true, true);
+    }).then(function () {
+      if (m === 3) { openCustomPwrPanel(); }
     })['catch'](function (e) { toast(e.message || String(e), true); });
   }
 

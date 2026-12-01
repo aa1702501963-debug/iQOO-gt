@@ -1,6 +1,6 @@
 {
-  "version": "4.2.1",
-  "versionCode": 40201,
-  "zipUrl": "https://github.com/aa1702501963-debug/iQOO-gt/releases/download/module-v4.2.1/iqoo_gt_v4.2.1.zip",
-  "changelog": "v4.2.1：温度保护线面板只留温度线，温度伪装改由外部入口单独进入；强制功率/温度冲刺/额外节点同步迁入「自己调」档功率参数二级面板；版本号读不到真实 module.prop 版本就不显示，不再用前端旧版本号冒充。未改动充电策略、温度阈值、FCCC 降流规则和后台保护逻辑。"
+  "version": "4.2.2",
+  "versionCode": 40202,
+  "zipUrl": "https://github.com/aa1702501963-debug/iQOO-gt/releases/download/module-v4.2.2/iqoo_gt_v4.2.2.zip",
+  "changelog": "v4.2.2：点选「自己调」档位后直接打开功率参数二级面板，当前已在自己调档时点卡片也直接进面板；其它档位仍进详情看生效值。未改动充电策略、温度阈值、FCCC 降流规则和后台保护逻辑。"
 }
