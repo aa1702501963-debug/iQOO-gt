@@ -2218,8 +2218,8 @@
         if (tv < tempMin) { tempMin = tv; }
         if (tv > tempMax) { tempMax = tv; }
       }
-      var sv = raw[ti].soc;
-      if (sv !== null && sv !== undefined && isFinite(sv)) { hasSoc = true; }
+      var sv0 = raw[ti].soc;
+      if (sv0 !== null && sv0 !== undefined && isFinite(sv0)) { hasSoc = true; }
     }
     if (hasTemp) {
       /* 温度轴跟随本次记录的实际温度区间展开，避免 20–60℃ 大刻度把小幅波动压平；
@@ -2235,7 +2235,8 @@
       tempMax = Math.ceil(tempMax * 10) / 10;
     }
 
-    var padL = 34, padR = hasTemp ? 32 : 10, padT = 12, padB = 22;
+    /* 顶部只留一行刻度位：左侧 W、右侧 ℃（有温度时才占位） */
+    var padL = 36, padR = hasTemp ? 36 : 12, padT = 20, padB = 18;
     var iw = Math.max(10, w - padL - padR);
     var ih = Math.max(10, h - padT - padB);
 
@@ -2246,24 +2247,41 @@
     maxV = Math.ceil(maxV / 20) * 20;
     if (maxV < 40) { maxV = 40; }
 
-    ctx.font = '10px -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif';
+    var FONT = '9.5px -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif';
+    ctx.font = FONT;
     ctx.textBaseline = 'middle';
+
+    /* 横向网格：细虚线，只保留 5 条，最后一条做基线 */
     for (var g = 0; g <= 4; g++) {
-      var y = padT + ih * g / 4;
-      ctx.strokeStyle = 'rgba(242,193,78,' + (g === 0 ? 0.26 : 0.12) + ')';
-      ctx.lineWidth = 1;
+      var gy = padT + ih * g / 4;
       ctx.beginPath();
-      ctx.moveTo(padL, y);
-      ctx.lineTo(padL + iw, y);
+      ctx.setLineDash([3, 5]);
+      ctx.lineWidth = 1;
+      ctx.strokeStyle = g === 4 ? 'rgba(255,255,255,0.15)' : 'rgba(255,255,255,0.055)';
+      if (g === 4) { ctx.setLineDash([]); }
+      ctx.moveTo(padL, gy);
+      ctx.lineTo(padL + iw, gy);
       ctx.stroke();
-      ctx.fillStyle = '#93a6cf';
+      ctx.setLineDash([]);
+
+      ctx.fillStyle = 'rgba(147,166,207,0.85)';
       ctx.textAlign = 'right';
-      ctx.fillText(String(Math.round(maxV * (1 - g / 4))), padL - 6, y);
+      ctx.fillText(String(Math.round(maxV * (1 - g / 4))), padL - 7, gy);
       if (hasTemp) {
-        ctx.fillStyle = '#d99a63';
+        ctx.fillStyle = 'rgba(217,154,99,0.85)';
         ctx.textAlign = 'left';
-        ctx.fillText(String(Math.round(tempMin + (tempMax - tempMin) * (1 - g / 4))), padL + iw + 6, y);
+        ctx.fillText(String(Math.round(tempMin + (tempMax - tempMin) * (1 - g / 4))), padL + iw + 7, gy);
       }
+    }
+
+    /* 轴单位：功率 W 在左上，温度 ℃ 在右上，避免纵轴数字看不出量纲 */
+    ctx.fillStyle = 'rgba(147,166,207,0.65)';
+    ctx.textAlign = 'right';
+    ctx.fillText('W', padL - 7, padT - 8);
+    if (hasTemp) {
+      ctx.textAlign = 'left';
+      ctx.fillStyle = 'rgba(217,154,99,0.75)';
+      ctx.fillText('℃', padL + iw + 7, padT - 8);
     }
 
     if (!raw.length) {
@@ -2287,157 +2305,156 @@
       return padT + ih * (1 - s / 100);
     }
 
-    function pathOf(key, from, to) {
-      ctx.beginPath();
-      for (var i = from; i <= to; i++) {
-        var x = xAt(i);
-        var y = yAt(draw[i][key]);
-        if (i === from) { ctx.moveTo(x, y); } else { ctx.lineTo(x, y); }
+    /* 把某条曲线的连续段拆出来（中间缺值就断开），再用二次贝塞尔平滑，
+       避免旧版折线在采样抖动时出现的锯齿感。 */
+    function runsOf(key, yFn) {
+      var out = [], cur = null;
+      for (var ri = 0; ri < draw.length; ri++) {
+        var rv = draw[ri][key];
+        if (rv === null || rv === undefined || !isFinite(rv)) { cur = null; continue; }
+        var rp = { x: xAt(ri), y: yFn(rv) };
+        if (!cur) { cur = [rp]; out.push(cur); } else { cur.push(rp); }
       }
+      return out;
     }
-    function areaOf(key) {
+    function pathSmooth(pts) {
       ctx.beginPath();
-      ctx.moveTo(xAt(0), yAt(draw[0][key]));
-      for (var i = 1; i < draw.length; i++) { ctx.lineTo(xAt(i), yAt(draw[i][key])); }
-      ctx.lineTo(xAt(draw.length - 1), padT + ih);
-      ctx.lineTo(xAt(0), padT + ih);
+      if (!pts.length) { return; }
+      if (pts.length < 3) {
+        ctx.moveTo(pts[0].x, pts[0].y);
+        if (pts.length === 2) { ctx.lineTo(pts[1].x, pts[1].y); }
+        return;
+      }
+      ctx.moveTo(pts[0].x, pts[0].y);
+      for (var si = 1; si < pts.length - 1; si++) {
+        var mx = (pts[si].x + pts[si + 1].x) / 2;
+        var my = (pts[si].y + pts[si + 1].y) / 2;
+        ctx.quadraticCurveTo(pts[si].x, pts[si].y, mx, my);
+      }
+      ctx.lineTo(pts[pts.length - 1].x, pts[pts.length - 1].y);
+    }
+    function areaSmooth(pts) {
+      if (!pts.length) { return; }
+      pathSmooth(pts);
+      ctx.lineTo(pts[pts.length - 1].x, padT + ih);
+      ctx.lineTo(pts[0].x, padT + ih);
       ctx.closePath();
     }
 
-    var tt = (now % 600000) / 1000;
-    var ph = (Math.sin(tt * 0.6) + 1) / 2;
+    /* ① 电量垫底：绿色渐变面积 + 平滑线，0–100% 全高映射 */
+    if (hasSoc) {
+      var socRuns = runsOf('soc', ySoc);
+      for (var sr = 0; sr < socRuns.length; sr++) {
+        var sRun = socRuns[sr];
+        if (sRun.length < 2) { continue; }
+        areaSmooth(sRun);
+        var sg = ctx.createLinearGradient(0, padT, 0, padT + ih);
+        sg.addColorStop(0, 'rgba(85,217,138,0.15)');
+        sg.addColorStop(0.6, 'rgba(85,217,138,0.05)');
+        sg.addColorStop(1, 'rgba(85,217,138,0.01)');
+        ctx.fillStyle = sg;
+        ctx.fill();
 
-    areaOf('pw');
-    var gx = ctx.createLinearGradient(padL, 0, padL + iw, 0);
-    gx.addColorStop(0, 'rgba(127,212,232,0.05)');
-    gx.addColorStop(0.25 + ph * 0.25, 'rgba(127,212,232,0.22)');
-    gx.addColorStop(0.75 + ph * 0.12, 'rgba(242,193,78,0.10)');
-    gx.addColorStop(1, 'rgba(157,140,240,0.04)');
-    ctx.fillStyle = gx;
-    ctx.fill();
-
-    ctx.globalAlpha = 0.60 + 0.30 * ph;
-    pathOf('pw', 0, draw.length - 1);
-    ctx.setLineDash([]);
-    ctx.lineWidth = 2.4;
-    ctx.lineJoin = 'round';
-    ctx.lineCap = 'round';
-    ctx.strokeStyle = 'rgba(127,212,232,0.95)';
-    ctx.stroke();
-    ctx.globalAlpha = 1;
-
-    /* 电池真实温度：橙色线，右轴刻度；轴区间随数据展开，小波动也更明显 */
-    if (hasTemp) {
-      ctx.save();
-      ctx.shadowColor = 'rgba(255,159,88,0.35)';
-      ctx.shadowBlur = 6;
-      ctx.beginPath();
-      var started = false;
-      for (var k = 0; k < draw.length; k++) {
-        var t = draw[k].temp;
-        if (t === null || t === undefined || !isFinite(t)) { started = false; continue; }
-        var x = xAt(k), y = yTemp(t);
-        if (!started) { ctx.moveTo(x, y); started = true; } else { ctx.lineTo(x, y); }
+        pathSmooth(sRun);
+        ctx.lineWidth = 1.7;
+        ctx.lineJoin = 'round';
+        ctx.lineCap = 'round';
+        ctx.strokeStyle = 'rgba(85,217,138,0.80)';
+        ctx.stroke();
       }
-      ctx.lineWidth = 2.1;
+      /* 只标起止点，点内收一点，避免贴边 */
+      var sFirst = socRuns.length ? socRuns[0][0] : null;
+      var sLastRun = socRuns.length ? socRuns[socRuns.length - 1] : null;
+      var sLast = sLastRun ? sLastRun[sLastRun.length - 1] : null;
+      [sFirst, sLast].forEach(function (pt) {
+        if (!pt) { return; }
+        ctx.beginPath();
+        ctx.arc(pt.x, pt.y, 3, 0, Math.PI * 2);
+        ctx.fillStyle = '#55d98a';
+        ctx.fill();
+        ctx.lineWidth = 1.4;
+        ctx.strokeStyle = 'rgba(10,16,32,0.85)';
+        ctx.stroke();
+      });
+    }
+
+    /* ② 温度：橙色短线 + 很淡的面积，右轴刻度；轴区间随本次记录展开 */
+    if (hasTemp) {
+      var tempRuns = runsOf('temp', yTemp);
+      for (var tr = 0; tr < tempRuns.length; tr++) {
+        pathSmooth(tempRuns[tr]);
+        ctx.save();
+        ctx.shadowColor = 'rgba(255,159,88,0.28)';
+        ctx.shadowBlur = 4;
+        ctx.lineWidth = 1.6;
+        ctx.lineJoin = 'round';
+        ctx.lineCap = 'round';
+        ctx.strokeStyle = 'rgba(255,159,88,0.85)';
+        ctx.stroke();
+        ctx.restore();
+      }
+    }
+
+    /* ③ 功率放最上层：竖向渐变面积 + 亮青色主线 */
+    var pwRuns = runsOf('pw', yAt);
+    for (var pr = 0; pr < pwRuns.length; pr++) {
+      var pRun = pwRuns[pr];
+      if (pRun.length < 2) { continue; }
+      areaSmooth(pRun);
+      var pg = ctx.createLinearGradient(0, padT, 0, padT + ih);
+      pg.addColorStop(0, 'rgba(127,212,232,0.30)');
+      pg.addColorStop(0.55, 'rgba(127,212,232,0.09)');
+      pg.addColorStop(1, 'rgba(127,212,232,0.01)');
+      ctx.fillStyle = pg;
+      ctx.fill();
+
+      ctx.save();
+      pathSmooth(pRun);
+      ctx.shadowColor = 'rgba(127,212,232,0.45)';
+      ctx.shadowBlur = 6;
+      ctx.lineWidth = 2.3;
       ctx.lineJoin = 'round';
       ctx.lineCap = 'round';
-      ctx.strokeStyle = 'rgba(255,159,88,0.95)';
+      ctx.strokeStyle = '#7fd4e8';
       ctx.stroke();
       ctx.restore();
     }
 
-    /* 剩余电量：绿色线，0–100% 全高映射；浅色面积让上升趋势更直观 */
-    if (hasSoc) {
-      var socPath = [];
-      ctx.beginPath();
-      var socStarted = false;
-      var socFirstX = 0, socLastX = 0;
-      for (var sk = 0; sk < draw.length; sk++) {
-        var sv = draw[sk].soc;
-        if (sv === null || sv === undefined || !isFinite(sv)) { continue; }
-        var sx = xAt(sk), sy = ySoc(sv);
-        socPath.push({ x: sx, y: sy });
-        if (!socStarted) {
-          ctx.moveTo(sx, padT + ih);
-          ctx.lineTo(sx, sy);
-          socFirstX = sx;
-          socStarted = true;
-        } else {
-          ctx.lineTo(sx, sy);
-        }
-        socLastX = sx;
-      }
-      if (socStarted) {
-        ctx.lineTo(socLastX, padT + ih);
-        ctx.lineTo(socFirstX, padT + ih);
-        ctx.closePath();
-        var sg = ctx.createLinearGradient(0, padT, 0, padT + ih);
-        sg.addColorStop(0, 'rgba(85,217,138,0.22)');
-        sg.addColorStop(1, 'rgba(85,217,138,0.02)');
-        ctx.fillStyle = sg;
-        ctx.fill();
-
-        ctx.save();
-        ctx.shadowColor = 'rgba(85,217,138,0.35)';
-        ctx.shadowBlur = 6;
-        ctx.beginPath();
-        for (var pi = 0; pi < socPath.length; pi++) {
-          if (pi === 0) { ctx.moveTo(socPath[pi].x, socPath[pi].y); } else { ctx.lineTo(socPath[pi].x, socPath[pi].y); }
-        }
-        ctx.lineWidth = 2.2;
-        ctx.lineJoin = 'round';
-        ctx.lineCap = 'round';
-        ctx.strokeStyle = 'rgba(85,217,138,0.96)';
-        ctx.stroke();
-        ctx.restore();
-
-        var firstPt = socPath[0], lastPt = socPath[socPath.length - 1];
-        [[firstPt, '#55d98a'], [lastPt, '#55d98a']].forEach(function (pt) {
-          ctx.beginPath();
-          ctx.arc(pt[0].x, pt[0].y, 3.2, 0, Math.PI * 2);
-          ctx.fillStyle = pt[1];
-          ctx.fill();
-          ctx.lineWidth = 1.5;
-          ctx.strokeStyle = 'rgba(255,255,255,0.85)';
-          ctx.stroke();
-        });
-      }
-    }
-
+    /* ④ 当前点：静态高亮（旧版用正弦脉冲，疑成闪烁） */
     var lastIdx = draw.length - 1;
     var px = xAt(lastIdx);
     var py = yAt(draw[lastIdx].pw);
-    var pulse = 1 + 0.35 * Math.sin(tt * 3.2);
     ctx.beginPath();
-    ctx.arc(px, py, 6.5 * pulse, 0, Math.PI * 2);
-    ctx.fillStyle = 'rgba(247,240,218,0.10)';
+    ctx.arc(px, py, 7, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(127,212,232,0.16)';
     ctx.fill();
     ctx.beginPath();
     ctx.arc(px, py, 3, 0, Math.PI * 2);
-    ctx.fillStyle = '#fff6dd';
+    ctx.fillStyle = '#eafcff';
     ctx.fill();
-    ctx.lineWidth = 2;
+    ctx.lineWidth = 1.8;
     ctx.strokeStyle = '#7fd4e8';
     ctx.stroke();
 
+    /* 实时模式：最右侧一条淡竖线，表示「现在」 */
     if (!recMode) {
-      ctx.globalAlpha = 0.25;
-      ctx.strokeStyle = '#f2c14e';
+      var nl = ctx.createLinearGradient(padL + iw - 1, padT, padL + iw, padT + ih);
+      nl.addColorStop(0, 'rgba(127,212,232,0.28)');
+      nl.addColorStop(1, 'rgba(127,212,232,0.02)');
+      ctx.strokeStyle = nl;
       ctx.lineWidth = 1;
       ctx.beginPath();
       ctx.moveTo(padL + iw, padT);
       ctx.lineTo(padL + iw, padT + ih);
       ctx.stroke();
-      ctx.globalAlpha = 1;
     }
 
-    ctx.fillStyle = '#93a6cf';
-    ctx.font = '10px -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif';
+    ctx.fillStyle = 'rgba(147,166,207,0.85)';
+    ctx.font = FONT;
     ctx.textAlign = 'left';
-    ctx.fillText(recActive ? '开始' : (recMode ? '开始' : '−2min'), padL, h - 8);
+    ctx.fillText(recActive ? '开始' : (recMode ? '开始' : '−2min'), padL, h - 7);
     ctx.textAlign = 'right';
-    ctx.fillText(recActive ? '记录中' : (recMode ? '结束' : '现在'), padL + iw, h - 8);
+    ctx.fillText(recActive ? '记录中' : (recMode ? '结束' : '现在'), padL + iw, h - 7);
   }
 
   /* =============================================================
@@ -3109,6 +3126,7 @@
       '<div class="devitem"><span class="k">型号</span><span class="v">' + escapeHtml(txt(o.model)) + '</span></div>' +
       '<div class="devitem"><span class="k">设备代号</span><span class="v">' + escapeHtml(txt(o.device)) + '</span></div>' +
       '<div class="devitem"><span class="k">芯片平台</span><span class="v">' + escapeHtml(plat) + '</span></div>' +
+      '<div class="devitem"><span class="k">适配档</span><span class="v">' + escapeHtml(txt(o.vendorName, '通用')) + '</span></div>' +
       '<div class="devitem"><span class="k">SoC 型号</span><span class="v">' + escapeHtml(txt(o.socModel)) + '</span></div>' +
       '<div class="devitem"><span class="k">温控档</span><span class="v">' + escapeHtml(txt(o.profile)) + '</span></div>' +
       '<div class="devitem"><span class="k">当前档位</span><span class="v">' + (MODE_META[num(o.mode, 4)] || MODE_META[4]).name + '</span></div>' +
@@ -3262,15 +3280,64 @@
       });
   }
 
+  /* v4.1.0：交还改成「后台执行 + 轮询状态」。
+     旧版同步等 ctl.sh release，停守护 + 还原温度挂载一旦超过 15 秒，
+     前端就报「请求超时」，而实际后台还在跑 —— 用户看到的就是「交还失败」。 */
+  var relStageShown = '';
+  function relStageText(s) {
+    switch (s) {
+      case 'starting': return '准备中';
+      case 'set_mode': return '切换原厂策略';
+      case 'stop_daemon': return '停止保护进程';
+      case 'cancel_timer': return '取消充电定时';
+      case 'stop_enhance': return '还原温度伪装';
+      case 'done': return '收尾';
+      case 'timeout': return '后台超时';
+      default: return '交还中';
+    }
+  }
+  function pollRelease(n) {
+    n = n || 0;
+    return call({ act: 'releasestatus' }).then(function (o) {
+      var st = (o && o.state) ? String(o.state) : 'idle';
+      var stage = (o && o.stage) ? String(o.stage) : '';
+      if (st === 'done') {
+        var rc = (o && o.rc !== undefined && o.rc !== '') ? String(o.rc) : '0';
+        closeAll();
+        if (rc === '0') {
+          toast('已交还手机，全部干预已停止');
+        } else {
+          toast('交还没跑完（' + relStageText(stage) + '），请再点一次', true);
+        }
+        return refresh(true, true);
+      }
+      if (n >= 45) {
+        closeAll();
+        toast('交还仍在后台执行，稍后自动刷新', true);
+        return refresh(true, true);
+      }
+      if (stage !== relStageShown) {
+        relStageShown = stage;
+        toast('交还中：' + relStageText(stage));
+      }
+      return new Promise(function (res) { setTimeout(res, 1000); }).then(function () { return pollRelease(n + 1); });
+    });
+  }
+
   function doRelease() {
     if (!window.confirm('确定交还手机？会停止保护进程、关掉温度伪装、还原充电限制。')) { return; }
+    relStageShown = '';
     toast('正在交还…');
     call({ act: 'release' }).then(function (o) {
       if (!o || o.ok !== 1) { throw new Error((o && o.msg) || '交还失败'); }
-      toast('已交还手机，全部干预已停止');
-      closeAll();
-      return refresh(true, true);
-    }).catch(function (e) {
+      if (num(o.async, 0) !== 1) {
+        /* 老后端：同步返回，直接刷新 */
+        toast('已交还手机，全部干预已停止');
+        closeAll();
+        return refresh(true, true);
+      }
+      return pollRelease(0);
+    })['catch'](function (e) {
       var msg = (e && e.message) || String(e);
       if (/超时|Timeout/i.test(msg)) {
         toast('交还响应超时：后台可能仍在交还，稍后自动刷新', true);

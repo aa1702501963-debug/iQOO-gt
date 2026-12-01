@@ -1,6 +1,6 @@
 {
-  "version": "4.0.1",
-  "versionCode": 40001,
-  "zipUrl": "https://github.com/aa1702501963-debug/iQOO-gt/releases/download/module-v4.0.1/iqoo_gt_v4.0.1.zip",
-  "changelog": "v4.0.1：优化一键交还流程，减少重复温度还原；给 su/nsenter/settings/温控服务等阻塞命令加短超时；交还接口不再同步跑完整状态刷新；配置改为临时文件写入后替换，降低掉电或强杀导致配置半截丢失的概率；开机对齐温度伪装总开关。未改动充电策略、温度阈值和后台保护逻辑。"
+  "version": "4.1.0",
+  "versionCode": 40010,
+  "zipUrl": "https://github.com/aa1702501963-debug/iQOO-gt/releases/download/module-v4.1.0/iqoo_gt_v4.1.0.zip",
+  "changelog": "v4.1.0：一键交还改为后台执行+前端轮询，不会再被 15 秒超时打断；新增小米/Redmi/POCO 厂商档（停充走 input_suspend、限流走 constant_charge_current，CHARGER_FCC 只读时自动不启用真直驱）；刷写日志打印厂商档与最终控制通道，设备信息新增适配档；功率曲线重绘（平滑曲线+渐变面积+双轴单位+静态高亮，去掉闪烁动画）。未改动充电策略、温度阈值和后台保护逻辑。"
 }

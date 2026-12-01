@@ -207,8 +207,24 @@ caps_init_nodes() {
         [ -d /sys/class/cms_class ] && echo "CMS=/sys/class/cms_class"
         [ -d /sys/class/vfcs_class ] && echo "VFCS=/sys/class/vfcs_class"
         [ -d /sys/kernel/debug/pmic-votable ] && echo "VOT=/sys/kernel/debug/pmic-votable"
-        [ -d /sys/kernel/debug/pmic-votable/DCHG_FCC ] && echo "DCHG=/sys/kernel/debug/pmic-votable/DCHG_FCC"
+        # DCHG 只在 force_val 与 force_active 同时可写时才算「真直驱」。
+        # 小米（MTK）的 CHARGER_FCC 只有 force_val/effective_val 可写，
+        # force_active/status 是只读的 —— 写 force_val 不会生效，
+        # 记进 nodes 只会让界面误报「直驱可用」，所以这里直接跳过。
+        if [ -w /sys/kernel/debug/pmic-votable/DCHG_FCC/force_val ] && \
+           [ -w /sys/kernel/debug/pmic-votable/DCHG_FCC/force_active ]; then
+            echo "DCHG=/sys/kernel/debug/pmic-votable/DCHG_FCC"
+        fi
         [ -d /sys/kernel/debug/pmic-votable/KEEP_CHG_SOC ] && echo "KEEPSOC=/sys/kernel/debug/pmic-votable/KEEP_CHG_SOC"
+        # 停充通道：小米/MTK 没有 charging_enable，但 input_suspend 可写（1 停 0 恢复）。
+        # 没有它时直驱档只能靠限流，不能真正停充。
+        for _cin_off in "$_cin_bat/input_suspend" /sys/class/power_supply/usb/input_suspend; do
+            [ -w "$_cin_off" ] || continue
+            echo "CHG_OFF=$_cin_off"
+            echo "CHG_OFF_VAL=1"
+            echo "CHG_ON_VAL=0"
+            break
+        done
         # 有 vivo DCHG 通道时不要再自动挂一个通用 PWR：
         # 守护会优先用 DCHG，但 GEN_PWR_ORIG 仍会被记录/还原，可能把用户
         # 后来改过的电流上限写回旧值。通用 PWR 只在没有 DCHG 的机型上补。
@@ -231,7 +247,9 @@ caps_init_nodes() {
             fi
             [ "$_cin_pw_done" = "1" ] || for _cin_p in \
                 "$_cin_bat/constant_charge_current_max" \
-                /sys/class/power_supply/battery/charge_control_limit \
+                "$_cin_bat/constant_charge_current" \
+                /sys/class/power_supply/primary_chg/constant_charge_current \
+                "$_cin_bat/charge_control_limit" \
                 /sys/class/cms_class/fchg_fcc_ma; do
                 [ -w "$_cin_p" ] || continue
                 echo "PWR=$_cin_p"

@@ -166,10 +166,11 @@ do_stop() {
     p=$(daemon_pid)
     if [ -n "$p" ]; then
         kill -TERM "$p" 2>/dev/null
-        # 守护的 trap 要等当前 sleep 3 结束才执行 ⇒ 最多等 5 秒再强杀
+        # 守护的 trap 要等当前 sleep 3 结束才执行 ⇒ 最多等 2 秒就强杀，
+        # 否则「一键交还」光等守护退出就可能吃掉前端 15 秒预算的一大半。
         i=0
-        while [ "$i" -lt 5 ] && kill -0 "$p" 2>/dev/null; do
-            sleep 1
+        while [ "$i" -lt 4 ] && kill -0 "$p" 2>/dev/null; do
+            sleep 0.5
             i=$((i + 1))
         done
         kill -0 "$p" 2>/dev/null && kill -9 "$p" 2>/dev/null
@@ -190,26 +191,34 @@ do_stop() {
 
 # 释放 = 切到原厂档 + 停守护 + 还原节点。
 # （旧版只写节点、不改 MODE、不停守护 ⇒ 守护 3 秒内又把直驱抢回去）
+rel_stage() { [ -n "$CC_REL_ST" ] && printf 'stage=%s\nts=%s\n' "$1" "$(date +%s 2>/dev/null || echo 0)" >> "$CC_REL_ST" 2>/dev/null; return 0; }
+
 do_release() {
+    rel_stage set_mode
     conf_set MODE 4
+    rel_stage stop_daemon
     do_stop >/dev/null
     # 交还官方 = 连「充电上限」的停充保持一起放开
     state_set SOC_HOLD 0
     # 一键交还 = 停止一切干预：温度伪装/风扇都要关掉并还原，而且要把开关本身清零，
     # 否则下次开机会被 service.sh 重新拉起来（旧版连停都没停，交还后仍是假温度）
+    rel_stage cancel_timer
     if [ -f "$MODDIR/ext/timer.sh" ]; then
         sh "$MODDIR/ext/timer.sh" cancel >/dev/null 2>&1
     fi
-    if [ -f "$MODDIR/ext/tpspoof.sh" ]; then
-        sh "$MODDIR/ext/tpspoof.sh" alloff >/dev/null 2>&1
-    fi
+    # 增强层在的时候交给它一次停干净（它内部会调 tpspoof.sh stop）；
+    # 只在没有增强层时才单独 alloff，避免同一轮跑两遍全局还原（交还超时的主要来源）。
+    rel_stage stop_enhance
     if [ -f "$MODDIR/ext/enhance.sh" ]; then
         # 先只写持久化配置，再统一停止一次；避免旧流程里 TPOFF/FAN/THERMAL 各自重复 alloff/stop。
         sh "$MODDIR/ext/enhance.sh" setconf EXT_TPOFF 0 >/dev/null 2>&1
         sh "$MODDIR/ext/enhance.sh" setconf EXT_FAN 0 >/dev/null 2>&1
         sh "$MODDIR/ext/enhance.sh" setconf EXT_THERMAL_OFF 0 >/dev/null 2>&1
         sh "$MODDIR/ext/enhance.sh" stop >/dev/null 2>&1
+    elif [ -f "$MODDIR/ext/tpspoof.sh" ]; then
+        sh "$MODDIR/ext/tpspoof.sh" alloff >/dev/null 2>&1
     fi
+    rel_stage done
     echo "已交还手机：充电限制和温度伪装都关了，完全交给系统"
     log "已交还手机：所有限制放开"
 }
@@ -468,7 +477,7 @@ case "$1" in
             _EXTRA_NODES=$(boost_nodes_probe 2>/dev/null || echo 0)
         fi
         case "$_EXTRA_NODES" in ''|*[!0-9]*) _EXTRA_NODES=0 ;; esac
-        printf '{"ok":1,"mode":%s,"modeName":"%s","temp":%s,"tempC":%s,"soc":%s,"vbat":%s,"ibat":%s,"pw":%s,"pwin":%s,"direct":%s,"directReal":%s,"keepSoc":"%s/%s","daemon":%s,"pid":"%s","forceActive":%s,"forceVal":%s,"upper":"%s","origUpper":"%s","tUp":%s,"tDown":%s,"pwrCap":%s,"forceMax":%s,"cusTUp":%s,"cusTDown":%s,"cusPwr":%s,"cusForceMax":%s,"cusForceW":%s,"cusBoostW":%s,"cusBoostSoc":%s,"cusBoostMargin":%s,"cusBoostNodes":%s,"boostActive":%s,"boostW":%s,"boostNodes":%s,"forceNodeOk":%s,"extraNodeCount":%s,"hardT":%s,"protoMask":%s,"protoLive":"%s","protoOnline":"%s","stale":%s,"status":"%s","screen":"%s","effTUp":%s,"effTDown":%s,"effPwrCap":%s,"lowPwrOff":%s,"extTUpOn":%s,"extTDownOn":%s,"boostMaxSoc":%s,"maxFcc":%s,"sched":"%s","schedRemain":%s,"schedOffDelay":%s,"schedOnDelay":%s,"rampStep":%s,"fairSched":%s,"pwrOn":%s,"pwrOff":%s,"tUpOn":%s,"tUpOff":%s,"tDownOn":%s,"tDownOff":%s,"tpoffActive":%s,"realTemp":%s,"fanOk":%s,"fanCap":%s,"plat":"%s","platName":"%s","socModel":"%s","brand":"%s","model":"%s","device":"%s","profile":"%s","profileAdded":%s,"profileUpdated":%s,"profileKept":%s,"fcccCfg":%s,"fcccOn":%s,"fcccPaused":%s,"fcccErr":%s,"fcccMode":%s,"fcccTarget":%s,"fcccTempUp":%s,"fcccTempDown":%s,"fcccDeadzone":%s,"fcccClamp":%s,"fcccEff":%s,"fcccStage":%s,"socLimit":%s,"socHold":%s,"tempMount":%s,"tempPass":%s}'\
+        printf '{"ok":1,"mode":%s,"modeName":"%s","temp":%s,"tempC":%s,"soc":%s,"vbat":%s,"ibat":%s,"pw":%s,"pwin":%s,"direct":%s,"directReal":%s,"keepSoc":"%s/%s","daemon":%s,"pid":"%s","forceActive":%s,"forceVal":%s,"upper":"%s","origUpper":"%s","tUp":%s,"tDown":%s,"pwrCap":%s,"forceMax":%s,"cusTUp":%s,"cusTDown":%s,"cusPwr":%s,"cusForceMax":%s,"cusForceW":%s,"cusBoostW":%s,"cusBoostSoc":%s,"cusBoostMargin":%s,"cusBoostNodes":%s,"boostActive":%s,"boostW":%s,"boostNodes":%s,"forceNodeOk":%s,"extraNodeCount":%s,"hardT":%s,"protoMask":%s,"protoLive":"%s","protoOnline":"%s","stale":%s,"status":"%s","screen":"%s","effTUp":%s,"effTDown":%s,"effPwrCap":%s,"lowPwrOff":%s,"extTUpOn":%s,"extTDownOn":%s,"boostMaxSoc":%s,"maxFcc":%s,"sched":"%s","schedRemain":%s,"schedOffDelay":%s,"schedOnDelay":%s,"rampStep":%s,"fairSched":%s,"pwrOn":%s,"pwrOff":%s,"tUpOn":%s,"tUpOff":%s,"tDownOn":%s,"tDownOff":%s,"tpoffActive":%s,"realTemp":%s,"fanOk":%s,"fanCap":%s,"plat":"%s","platName":"%s","socModel":"%s","brand":"%s","model":"%s","device":"%s","vendor":"%s","vendorName":"%s","profile":"%s","profileAdded":%s,"profileUpdated":%s,"profileKept":%s,"fcccCfg":%s,"fcccOn":%s,"fcccPaused":%s,"fcccErr":%s,"fcccMode":%s,"fcccTarget":%s,"fcccTempUp":%s,"fcccTempDown":%s,"fcccDeadzone":%s,"fcccClamp":%s,"fcccEff":%s,"fcccStage":%s,"socLimit":%s,"socHold":%s,"tempMount":%s,"tempPass":%s}'\
             "$MODE" "$(mode_name $MODE)" \
             "${TB:-0}" "$TEMPC" \
             "${SOC:-0}" "${VM:-0}" "${IM:-0}" "${PW:-0}" "${PWI:-0}" \
@@ -488,6 +497,7 @@ case "$1" in
             "$(jesc "$(state_get PLAT)")" "$(jesc "$(state_get PLAT_NAME)")" \
             "$(jesc "$(state_get SOC_MODEL)")" "$(jesc "$(state_get BRAND)")" \
             "$(jesc "$(state_get MODEL)")" "$(jesc "$(state_get DEVICE)")" \
+            "$(jesc "$(state_get VENDOR)")" "$(jesc "$(state_get VENDOR_NAME)")" \
             "$(jesc "$(state_get PROFILE)")" \
             "${_PA:-0}" "${_PU:-0}" "${_PK:-0}" \
             "$_FCCC_CFG" "$_FCCC_ON" "$_FCCC_PAUSED" "$_FCCC_ERR" "${C_FCCC_MD:-3}" "${C_FCCC_TGT:-12000}" \

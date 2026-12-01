@@ -279,14 +279,18 @@ DO_FAN=$(_cfg EXT_FAN 0)
 DO_THERMAL=$(_cfg EXT_THERMAL_OFF 0)
 DO_WATCH=$(_cfg EXT_WATCH 1)     # 巡检：组件意外退出时自动重启（1=开）
 
-# 开机对齐一次：旧版本可能分项配置还开着、总开关被清掉。只在启动时读一次，不进后台循环。
-if tpspoof_any_on; then
-    DO_TPOFF=1
-    ecfg_set EXT_TPOFF 1
-fi
+# 开机/巡检对齐一次：旧版本可能分项配置还开着、总开关被清掉。只在 start/watch 里查，
+# 不能放在脚本顶层 —— ctl.sh 交还时会连续调 setconf，每次都扫一遍 status 会明显拖慢交还。
+align_tpoff() {
+    if tpspoof_any_on; then
+        DO_TPOFF=1
+        ecfg_set EXT_TPOFF 1
+    fi
+}
 
 case "$1" in
     start)
+        align_tpoff
         # ★ v3.8.4：总开关关着就一律清理，不再看 BATT_ON 等分项。
         #   升级后旧配置里 BATT_ON=1、EXT_TPOFF=0 很常见，旧逻辑会把它当成
         #   “还有伪装要保活”，开机又把 25℃ 挂回去，界面却显示未开启。
@@ -316,6 +320,7 @@ case "$1" in
     watch)
         # 单次巡检（由 daemon.sh 每 N 拍调用一次，不常驻）
         [ "$DO_WATCH" = "1" ] || exit 0
+        align_tpoff
         # 温度伪装：总开关开着才保活；关着就清掉旧配置里残留的分项，
         # 避免「界面未开启、watch 每 30 秒又挂回去」。
         if [ "$DO_TPOFF" = "1" ]; then

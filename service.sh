@@ -70,11 +70,15 @@ fi
 # ★ 不在 service 阶段跑 apply_profile：那会改用户配置。
 #   只在缺 PLAT 时补写一次平台信息，供 UI / ctl 显示。
 _have_plat=$(sed -n 's/^PLAT=//p' "$STATE" 2>/dev/null | head -n1)
-if [ -z "$_have_plat" ] && [ -f "$MODDIR/profiles/detect.sh" ]; then
+_have_vendor=$(sed -n 's/^VENDOR=//p' "$STATE" 2>/dev/null | head -n1)
+if { [ -z "$_have_plat" ] || [ -z "$_have_vendor" ]; } && [ -f "$MODDIR/profiles/detect.sh" ]; then
     (
         . "$MODDIR/profiles/detect.sh"
         export STATE
         detect_platform
+        for _vk in PLAT PLAT_NAME SOC_MODEL BRAND MODEL DEVICE VENDOR VENDOR_NAME PROFILE; do
+            sed -i "/^$_vk=/d" "$STATE" 2>/dev/null
+        done
         {
             echo "PLAT=$PLAT"
             echo "PLAT_NAME=$PLAT_NAME"
@@ -82,9 +86,11 @@ if [ -z "$_have_plat" ] && [ -f "$MODDIR/profiles/detect.sh" ]; then
             echo "BRAND=$BRAND"
             echo "MODEL=$MODEL"
             echo "DEVICE=$DEVICE"
+            echo "VENDOR=${VENDOR:-other}"
+            echo "VENDOR_NAME=${VENDOR_NAME:-通用}"
             echo "PROFILE=$PLAT"
         } >> "$STATE" 2>/dev/null
-        log "已识别手机：$PLAT_NAME / $SOC_MODEL"
+        log "已识别手机：$PLAT_NAME / $SOC_MODEL / ${VENDOR_NAME:-通用}"
     )
 fi
 

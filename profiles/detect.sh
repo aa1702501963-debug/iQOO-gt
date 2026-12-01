@@ -119,8 +119,37 @@ detect_platform() {
 
     # 统一小写品牌便于匹配
     BRAND_LC=$(echo "$BRAND" | tr 'A-Z' 'a-z')
+    VENDOR=$(detect_vendor "$BRAND_LC")
+    VENDOR_NAME=$(vendor_display_name "$VENDOR")
 
-    export PLAT PLAT_NAME SOC_MODEL BRAND BRAND_LC MODEL DEVICE
+    export PLAT PLAT_NAME SOC_MODEL BRAND BRAND_LC MODEL DEVICE VENDOR VENDOR_NAME
+}
+
+# ============================================================
+#  2.1) 厂商档（决定用哪套节点映射和品牌默认值）
+# ============================================================
+#  平台（SoC）和厂商是两件事：小米既有骁龙也有天玑，充电节点写法完全不同。
+#  这里只做归类，不改任何节点；具体节点在 lib.sh 里按「存在且可写」再确认。
+detect_vendor() {
+    case "$1" in
+        *xiaomi*|*redmi*|*poco*)        echo "xiaomi" ;;
+        *vivo*|*iqoo*)                  echo "vivo" ;;
+        *oppo*|*oneplus*|*realme*|*oplus*) echo "oplus" ;;
+        *huawei*|*honor*)               echo "huawei" ;;
+        *samsung*)                      echo "samsung" ;;
+        *)                              echo "other" ;;
+    esac
+}
+
+vendor_display_name() {
+    case "$1" in
+        xiaomi)  echo "小米 / Redmi / POCO" ;;
+        vivo)    echo "vivo / iQOO" ;;
+        oplus)   echo "OPPO / 一加 / realme" ;;
+        huawei)  echo "华为 / 荣耀" ;;
+        samsung) echo "三星" ;;
+        *)       echo "通用" ;;
+    esac
 }
 
 # ============================================================
@@ -181,6 +210,14 @@ probe_nodes() {
     for _c in /sys/class/thermal/cooling_device*; do [ -d "$_c" ] && { _cd=1; break; }; done
     echo "COOL=$_cd"
 
+    # 停充通道（小米/MTK 常用 input_suspend；没有时为空）
+    _cs=0
+    for _n in /sys/class/power_supply/battery/input_suspend \
+              /sys/class/power_supply/usb/input_suspend; do
+        [ -w "$_n" ] && { _cs=1; break; }
+    done
+    echo "CHGSTOP=$_cs"
+
     # thermal_zone 数量
     _tz=0
     for _z in /sys/class/thermal/thermal_zone*; do [ -d "$_z" ] && _tz=$((_tz+1)); done
@@ -222,6 +259,9 @@ apply_profile() {
     _pdir="${MODDIR:-${0%/*}}/profiles"
     _common="$_pdir/common.conf"
     _platf="$_pdir/$PLAT.conf"
+    _brandf=""
+    # 厂商档：只有小米单独成档（节点写法和 vivo 完全不同），其余走平台档 + 通用档
+    [ -n "$VENDOR" ] && [ -f "$_pdir/brand-$VENDOR.conf" ] && _brandf="$_pdir/brand-$VENDOR.conf"
 
     # 未知平台 → 用 unisoc.conf（最保守的一套）
     case "$PLAT" in
@@ -254,7 +294,8 @@ apply_profile() {
         fi
     fi
     if [ -n "$_merged" ]; then
-        for _f in "$_platf" "$_common"; do
+        # 顺序：厂商档 → 平台档 → 通用档；先出现的优先（厂商档最贴近这台机器）
+        for _f in "$_brandf" "$_platf" "$_common"; do
             [ -f "$_f" ] || continue
             while IFS= read -r _line || [ -n "$_line" ]; do
                 case "$_line" in ''|'#'*) continue ;; esac
@@ -308,7 +349,7 @@ apply_profile() {
         _pbase=""
         [ -n "$_platf" ] && _pbase=$(basename "$_platf" .conf)
         [ -n "$_pbase" ] || _pbase="common"
-        for _pk in PLAT PLAT_NAME SOC_MODEL BRAND MODEL DEVICE PROFILE \
+        for _pk in PLAT PLAT_NAME SOC_MODEL BRAND MODEL DEVICE VENDOR VENDOR_NAME PROFILE \
                    PROFILE_ADDED PROFILE_UPDATED PROFILE_KEPT; do
             sed -i "/^$_pk=/d" "$STATE" 2>/dev/null
         done
@@ -319,6 +360,8 @@ apply_profile() {
             echo "BRAND=$BRAND"
             echo "MODEL=$MODEL"
             echo "DEVICE=$DEVICE"
+            echo "VENDOR=${VENDOR:-other}"
+            echo "VENDOR_NAME=${VENDOR_NAME:-通用}"
             echo "PROFILE=$_pbase"
             echo "PROFILE_ADDED=$_added"
             echo "PROFILE_UPDATED=$_updated"
@@ -334,5 +377,6 @@ apply_profile() {
 platform_summary() {
     echo "平台: ${PLAT_NAME:-未知} (${SOC_MODEL:-N/A})"
     echo "机型: ${BRAND:-?} ${MODEL:-?} (${DEVICE:-?})"
+    echo "厂商档: ${VENDOR_NAME:-通用}"
     echo "配置档: ${PLAT:-unknown}"
 }

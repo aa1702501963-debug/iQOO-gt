@@ -69,8 +69,22 @@ if [ -f "$MODPATH/profiles/detect.sh" ]; then
     ui_print "  |- 平台   : ${PLAT_NAME}（${PLAT}）"
     ui_print "  |- SoC    : ${SOC_MODEL:-未识别}"
     ui_print "  |- 机型   : ${BRAND} ${MODEL} / ${DEVICE}"
+    ui_print "  |- 厂商档 : ${VENDOR_NAME:-通用}（${VENDOR:-other}）"
+    case "${VENDOR:-other}" in
+        xiaomi)
+            ui_print "  |- 小米适配 : 停充走 input_suspend，限流走 constant_charge_current"
+            ui_print "  |            （CHARGER_FCC 的 force_active 只读，不启用真直驱）"
+            ;;
+        vivo)
+            ui_print "  |- vivo 适配 : 具备 pmic-votable 通道，可用真直驱"
+            ;;
+        *)
+            ui_print "  |- 通用适配 : 按标准 power_supply 节点工作，探测到哪个用哪个"
+            ;;
+    esac
 else
     PLAT=unknown; PLAT_NAME="未知平台"; SOC_MODEL=""; BRAND="unknown"; MODEL="unknown"; DEVICE="unknown"
+    VENDOR=other; VENDOR_NAME="通用"
     ui_print "  |- 缺少 profiles/detect.sh，按通用模式安装"
 fi
 
@@ -107,7 +121,8 @@ if command -v apply_profile >/dev/null 2>&1; then
     _pa=$(sed -n 's/^PROFILE_ADDED=//p' "$STATE" 2>/dev/null | head -n1)
     _pu=$(sed -n 's/^PROFILE_UPDATED=//p' "$STATE" 2>/dev/null | head -n1)
     _pk=$(sed -n 's/^PROFILE_KEPT=//p' "$STATE" 2>/dev/null | head -n1)
-    ui_print "- 已套用配置档：${PLAT}（新增 ${_pa:-0} / 更新 ${_pu:-0} / 保留自改 ${_pk:-0}）"
+    _pp=$(sed -n 's/^PROFILE=//p' "$STATE" 2>/dev/null | head -n1)
+    ui_print "- 已套用配置档：${VENDOR:-other}/${_pp:-$PLAT}（新增 ${_pa:-0} / 更新 ${_pu:-0} / 保留自改 ${_pk:-0}）"
     if [ -n "$_pk" ] && [ "$_pk" != "0" ]; then
         ui_print "  你手动改过的 $_pk 项参数已保留，未被平台默认值覆盖。"
     fi
@@ -153,7 +168,7 @@ if command -v probe_nodes >/dev/null 2>&1; then
         [ -n "$_l" ] && ui_print "  |- $_l"
     done
     # 先删旧探测键再写入，避免 state 里堆积重复项
-    for _k in BAT VOT DCHG KEEPSOC CMS VFCS CCL CUT ICL COOL TZ; do
+    for _k in BAT VOT DCHG KEEPSOC CMS VFCS CCL CUT ICL COOL TZ CHGSTOP; do
         sed -i "/^$_k=/d" "$STATE" 2>/dev/null
     done
     echo "$_probe_out" >> "$STATE" 2>/dev/null
@@ -175,6 +190,14 @@ if [ -f /data/adb/iqoo_gt.caps ]; then
     ui_print "- 接口缓存完成：$(sed -n 's/^FORCE_NODE_OK=/强制电流可用=/p;s/^EXTRA_NODES=/额外节点=/p' /data/adb/iqoo_gt.caps 2>/dev/null | tr '\n' ' ')"
 else
     ui_print "- 接口缓存将在首次开机时自动补全"
+fi
+# 把最终选中的三个控制节点直接打出来：以后换机型/换内核，一眼能看出用的是哪条通道
+_nod=/data/adb/iqoo_gt.nodes
+if [ -f "$_nod" ]; then
+    _npw=$(sed -n 's|^PWR=||p' "$_nod" 2>/dev/null | head -n1)
+    _nchg=$(sed -n 's|^CHG_OFF=||p' "$_nod" 2>/dev/null | head -n1)
+    _nrel=$(sed -n 's|^DCHG=||p' "$_nod" 2>/dev/null | head -n1)
+    ui_print "- 控制通道：限流 ${_npw:-未找到} / 停充 ${_nchg:-未找到} / 直驱 ${_nrel:-无（仅限流）}"
 fi
 
 # ============================================================

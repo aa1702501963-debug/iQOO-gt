@@ -393,12 +393,53 @@ case "$ACT" in
         write_then_status "${_r:-（无返回）}"; exit 0
         ;;
     release)
-        _r=$(sh "$CTL" release 2>/dev/null); _rc=$?
-        # 交还流程不再同步跑一次完整 status：状态由前端下一轮轮询刷新，避免状态接口卡住被误判成交还失败。
-        if [ "$_rc" -ne 0 ]; then
-            out_err "${_r:-交还失败}"; exit 0
+        # v4.1.0：交还改成后台执行。ksu.exec 只有 15 秒，停守护 + 还原温度挂载
+        # 在个别机型上会超时；这里立刻返回，前端轮询 releasestatus 看结果。
+        _rst=${CC_REL_ST:-/data/adb/iqoo_gt.release.st}
+        rm -f "$_rst" 2>/dev/null
+        _rsz=0
+        if [ -f "$MODDIR/release-bg.sh" ]; then
+            if command -v setsid >/dev/null 2>&1; then
+                setsid sh "$MODDIR/release-bg.sh" >/dev/null 2>&1 &
+                _rsz=1
+            fi
+            if [ "$_rsz" = "0" ]; then
+                ( sh "$MODDIR/release-bg.sh" >/dev/null 2>&1 & ) 2>/dev/null
+                _rsz=1
+            fi
         fi
-        printf '{"ok":1,"msg":"%s"}' "$(jstr "${_r:-已交还手机}")"; exit 0
+        if [ "$_rsz" = "1" ]; then
+            printf '{"ok":1,"async":1,"msg":"已开始交还，请稍候"}'
+        else
+            _r=$(sh "$CTL" release 2>/dev/null); _rc=$?
+            if [ "$_rc" -ne 0 ]; then out_err "${_r:-交还失败}"; else printf '{"ok":1,"msg":"%s"}' "$(jstr "${_r:-已交还手机}")"; fi
+        fi
+        exit 0
+        ;;
+    releasestatus)
+        _rst=${CC_REL_ST:-/data/adb/iqoo_gt.release.st}
+        _state=""; _stage=""; _rc=""; _start=""; _end=""
+        if [ -f "$_rst" ]; then
+            while IFS='=' read -r _k _v; do
+                case "$_k" in
+                    state) _state=$_v ;;
+                    stage) _stage=$_v ;;
+                    rc)    _rc=$_v ;;
+                    start) _start=$_v ;;
+                    end)   _end=$_v ;;
+                esac
+            done < "$_rst"
+        fi
+        # 状态文件丢了 / 进程被系统杀掉：开始时间太久还停在 running 就当失败，允许用户重试。
+        _now=$(date +%s 2>/dev/null || echo 0)
+        case "$_start" in ''|*[!0-9]*) _start=0 ;; esac
+        if [ "$_state" = "running" ] && [ "$_start" -gt 0 ] && [ $(( _now - _start )) -gt 120 ]; then
+            _state="done"; _rc="124"; _stage="timeout"
+        fi
+        [ -n "$_state" ] || _state="idle"
+        printf '{"ok":1,"state":"%s","stage":"%s","rc":"%s","start":%s,"end":%s}' \
+            "$(jstr "$_state")" "$(jstr "$_stage")" "$(jstr "$_rc")" "${_start:-0}" "${_end:-0}"
+        exit 0
         ;;
     daemon)
         V=$(qget "$QS" "v")
