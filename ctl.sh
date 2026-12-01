@@ -8,7 +8,7 @@
 # ============================================================
 #  Vivo iQOO充电管理、温度伪装 控制入口
 #  ctl.sh status                 → 单行 JSON（网页端轮询用）
-#  ctl.sh mode 1|2|3|4           → 切换档位
+#  ctl.sh mode 1|2|3|4|5        → 切换档位
 #  ctl.sh conf KEY=VALUE [...]   → 改参数（自控档等）
 #  ctl.sh start|stop|restart     → 守护进程
 #  ctl.sh release                → 立即交还官方（等价于切到原厂档）
@@ -37,6 +37,7 @@ mode_name() {
         2) echo "极致" ;;
         3) echo "自控" ;;
         4) echo "原厂" ;;
+        5) echo "均衡" ;;
         *) echo "未知" ;;
     esac
 }
@@ -228,9 +229,9 @@ valid_val() {   # $1=KEY $2=VALUE
     case "$2" in ''|*[!0-9]*) return 1 ;; esac
     [ "${#2}" -le 9 ] || return 1
     case "$1" in
-        MODE)                   [ "$2" -ge 1 ] && [ "$2" -le 4 ] ;;
+        MODE)                   [ "$2" -ge 1 ] && [ "$2" -le 5 ] ;;
         HARD_T)                 [ "$2" -ge 300 ] && [ "$2" -le 600 ] ;;
-        LOW_T_*|EXT_T_*|CUS_T_*) [ "$2" -ge 200 ] && [ "$2" -le 1000 ] ;;
+        LOW_T_*|EXT_T_*|CUS_T_*|BAL_T_*) [ "$2" -ge 200 ] && [ "$2" -le 1000 ] ;;
         *PWR_W*)                [ "$2" -le 2000 ] ;;
         MAX_FCC)                [ "$2" -le 30000 ] ;;
         # ★ v2.8：FCCC 电流策略层参数（纯 shell 策略，说明见 lib.sh 配置区）
@@ -275,6 +276,8 @@ case "$1" in
         C_SCHED_OFF=""; C_SCHED_ON=""; C_RAMP=""
         C_FAIR=""; C_LOW_T_UP_OFF=""; C_LOW_T_DOWN_OFF=""
         C_CUS_PWR_OFF=""; C_CUS_T_UP_OFF=""; C_CUS_T_DOWN_OFF=""
+        C_BAL_PWR_W=""; C_BAL_PWR_OFF=""; C_BAL_T_UP=""; C_BAL_T_DOWN=""
+        C_BAL_T_UP_OFF=""; C_BAL_T_DOWN_OFF=""
         # ★ v2.8：FCCC 电流策略层（7 个配置项）
         C_FCCC_EN=""; C_FCCC_TGT=""; C_FCCC_UP=""; C_FCCC_DN=""
         C_FCCC_DZ=""; C_FCCC_CLM=""; C_FCCC_MD=""
@@ -321,11 +324,17 @@ case "$1" in
                 CUS_PWR_W_OFF)   C_CUS_PWR_OFF=$_v ;;
                 CUS_T_UP_OFF)    C_CUS_T_UP_OFF=$_v ;;
                 CUS_T_DOWN_OFF)  C_CUS_T_DOWN_OFF=$_v ;;
+                BAL_PWR_W)       C_BAL_PWR_W=$_v ;;
+                BAL_PWR_W_OFF)   C_BAL_PWR_OFF=$_v ;;
+                BAL_T_UP)        C_BAL_T_UP=$_v ;;
+                BAL_T_DOWN)      C_BAL_T_DOWN=$_v ;;
+                BAL_T_UP_OFF)    C_BAL_T_UP_OFF=$_v ;;
+                BAL_T_DOWN_OFF)  C_BAL_T_DOWN_OFF=$_v ;;
             esac
         done < "$CONF"
 
         MODE=${C_MODE:-4}; [ -n "$MODE" ] || MODE=4
-        case "$MODE" in 1|2|3|4) ;; *) MODE=4 ;; esac
+        case "$MODE" in 1|2|3|4|5) ;; *) MODE=4 ;; esac
 
         read_all
         DIRECT=$(state_get DIRECT); [ -n "$DIRECT" ] || DIRECT=0
@@ -359,6 +368,7 @@ case "$1" in
             1) TU=${C_LOW_T_UP:-400};  TD=${C_LOW_T_DOWN:-370}; PCAP=${C_LOW_PWR_W:-15}; FM=0 ;;
             2) TU=${C_EXT_T_UP:-450};  TD=${C_EXT_T_DOWN:-420}; PCAP=0; FM=1 ;;
             3) TU=${C_CUS_T_UP:-400};  TD=${C_CUS_T_DOWN:-380}; PCAP=${C_CUS_PWR_W:-45}; FM=${C_CUS_FORCE_MAX:-0} ;;
+            5) TU=${C_BAL_T_UP:-420};  TD=${C_BAL_T_DOWN:-390}; PCAP=${C_BAL_PWR_W:-45}; FM=0 ;;
             *) TU=0; TD=0; PCAP=0; FM=0 ;;
         esac
         # 当前档位的“亮屏/熄屏”两套值（网页表单回填用）
@@ -376,6 +386,8 @@ case "$1" in
                P_ON=0; P_OFF=0 ;;
             3) P_OFF=${C_CUS_PWR_OFF:-50}
                TU_OFF=${C_CUS_T_UP_OFF:-400}; TD_OFF=${C_CUS_T_DOWN_OFF:-380} ;;
+            5) P_OFF=${C_BAL_PWR_OFF:-45}
+               TU_OFF=${C_BAL_T_UP_OFF:-420}; TD_OFF=${C_BAL_T_DOWN_OFF:-390} ;;
         esac
         # 当前生效值（温度墙按 raw 立即；功率按延迟后的 SCHED）
         if [ "$FAIR" = "1" ]; then
@@ -439,7 +451,7 @@ case "$1" in
         #   旧版只报配置，低温档、原厂档、守护停了都还显示「已开启 + 实发 X mA」。
         _FCCC_CFG=${C_FCCC_EN:-0}; case "$_FCCC_CFG" in 1) ;; *) _FCCC_CFG=0 ;; esac
         _FCCC_ON=0
-        case "$MODE" in 2|3) [ "$_FCCC_CFG" = "1" ] && _FCCC_ON=1 ;; esac
+        case "$MODE" in 2|3|5) [ "$_FCCC_CFG" = "1" ] && _FCCC_ON=1 ;; esac
         _FCCC_PAUSED=0
         [ "$_FCCC_CFG" = "1" ] && [ "$_FCCC_ON" = "0" ] && _FCCC_PAUSED=1
         if [ "$_FCCC_ON" != "1" ] || [ "$DM" != "1" ]; then _FCCC_EFF=0; _FCCC_STG=0; fi
@@ -508,8 +520,8 @@ case "$1" in
     mode)
         M="$2"
         case "$M" in
-            1|2|3|4) ;;
-            *) echo "用法: ctl.sh mode 1|2|3|4  (1=低温 2=极致 3=自控 4=原厂)"; exit 1 ;;
+            1|2|3|4|5) ;;
+            *) echo "用法: ctl.sh mode 1|2|3|4|5  (1=低温 5=均衡 2=极致 3=自控 4=原厂)"; exit 1 ;;
         esac
         conf_set MODE "$M"
         log "切换到档位：$(mode_name $M)"
@@ -575,7 +587,7 @@ case "$1" in
         for kv in "$@"; do
             k=${kv%%=*}; v=${kv#*=}
             case "$k" in
-                LOW_PWR_W|LOW_PWR_W_OFF|FAIR_SCHED|LOW_T_UP_OFF|LOW_T_DOWN_OFF|CUS_PWR_W_OFF|CUS_T_UP_OFF|CUS_T_DOWN_OFF|LOW_T_UP|LOW_T_DOWN|EXT_T_UP|EXT_T_DOWN|EXT_T_UP_ON|EXT_T_DOWN_ON|CUS_PWR_W|CUS_T_UP|CUS_T_DOWN|CUS_FORCE_MAX|CUS_FORCE_W|CUS_BOOST_W|CUS_BOOST_SOC|CUS_BOOST_MARGIN|CUS_BOOST_NODES|HARD_T|MAX_FCC|BOOST_MAX_SOC|SCHED_OFF_DELAY|SCHED_ON_DELAY|RAMP_STEP_MA|PROTO_MASK|FCCC_ENABLE|FCCC_MODE|FCCC_TARGET_MA|FCCC_TEMP_UP|FCCC_TEMP_DOWN|FCCC_DEADZONE|FCCC_MAX_CLAMP)
+                LOW_PWR_W|LOW_PWR_W_OFF|FAIR_SCHED|LOW_T_UP_OFF|LOW_T_DOWN_OFF|CUS_PWR_W_OFF|CUS_T_UP_OFF|CUS_T_DOWN_OFF|LOW_T_UP|LOW_T_DOWN|EXT_T_UP|EXT_T_DOWN|EXT_T_UP_ON|EXT_T_DOWN_ON|CUS_PWR_W|CUS_T_UP|CUS_T_DOWN|CUS_FORCE_MAX|CUS_FORCE_W|CUS_BOOST_W|CUS_BOOST_SOC|CUS_BOOST_MARGIN|CUS_BOOST_NODES|BAL_PWR_W|BAL_PWR_W_OFF|BAL_T_UP|BAL_T_DOWN|BAL_T_UP_OFF|BAL_T_DOWN_OFF|HARD_T|MAX_FCC|BOOST_MAX_SOC|SCHED_OFF_DELAY|SCHED_ON_DELAY|RAMP_STEP_MA|PROTO_MASK|FCCC_ENABLE|FCCC_MODE|FCCC_TARGET_MA|FCCC_TEMP_UP|FCCC_TEMP_DOWN|FCCC_DEADZONE|FCCC_MAX_CLAMP)
                     valid_val "$k" "$v" || { echo "跳过非法/越界值: $kv"; continue; }
                     conf_set "$k" "$v"
                     case "$k" in
@@ -634,7 +646,7 @@ case "$1" in
         for kv in "$@"; do
             k=${kv%%=*}; v=${kv#*=}
             case "$k" in
-                MODE|LOW_PWR_W|LOW_PWR_W_OFF|FAIR_SCHED|LOW_T_UP_OFF|LOW_T_DOWN_OFF|CUS_PWR_W_OFF|CUS_T_UP_OFF|CUS_T_DOWN_OFF|LOW_T_UP|LOW_T_DOWN|EXT_T_UP|EXT_T_DOWN|EXT_T_UP_ON|EXT_T_DOWN_ON|CUS_PWR_W|CUS_T_UP|CUS_T_DOWN|CUS_FORCE_MAX|CUS_FORCE_W|CUS_BOOST_W|CUS_BOOST_SOC|CUS_BOOST_MARGIN|CUS_BOOST_NODES|HARD_T|MAX_FCC|BOOST_MAX_SOC|SCHED_OFF_DELAY|SCHED_ON_DELAY|RAMP_STEP_MA|PROTO_MASK|FCCC_ENABLE|FCCC_MODE|FCCC_TARGET_MA|FCCC_TEMP_UP|FCCC_TEMP_DOWN|FCCC_DEADZONE|FCCC_MAX_CLAMP)
+                MODE|LOW_PWR_W|LOW_PWR_W_OFF|FAIR_SCHED|LOW_T_UP_OFF|LOW_T_DOWN_OFF|CUS_PWR_W_OFF|CUS_T_UP_OFF|CUS_T_DOWN_OFF|LOW_T_UP|LOW_T_DOWN|EXT_T_UP|EXT_T_DOWN|EXT_T_UP_ON|EXT_T_DOWN_ON|CUS_PWR_W|CUS_T_UP|CUS_T_DOWN|CUS_FORCE_MAX|CUS_FORCE_W|CUS_BOOST_W|CUS_BOOST_SOC|CUS_BOOST_MARGIN|CUS_BOOST_NODES|BAL_PWR_W|BAL_PWR_W_OFF|BAL_T_UP|BAL_T_DOWN|BAL_T_UP_OFF|BAL_T_DOWN_OFF|HARD_T|MAX_FCC|BOOST_MAX_SOC|SCHED_OFF_DELAY|SCHED_ON_DELAY|RAMP_STEP_MA|PROTO_MASK|FCCC_ENABLE|FCCC_MODE|FCCC_TARGET_MA|FCCC_TEMP_UP|FCCC_TEMP_DOWN|FCCC_DEADZONE|FCCC_MAX_CLAMP)
                     valid_val "$k" "$v" || { echo "跳过非法/越界值: $kv"; continue; }
                     conf_set "$k" "$v"; echo "$k=$v"
                     log "参数已保存" ;;
@@ -869,7 +881,7 @@ case "$1" in
         cat <<EOF
 Vivo iQOO充电管理、温度伪装 控制台
   ctl.sh status                单行 JSON 状态
-  ctl.sh mode 1|2|3|4          1=低温 2=极致 3=自控 4=原厂
+  ctl.sh mode 1|2|3|4|5          1=低温 5=均衡 2=极致 3=自控 4=原厂
   ctl.sh soclimit 0|50-100     单次充电上限（0=关闭）
   ctl.sh conf KEY=VALUE ...    例: ctl.sh conf CUS_PWR_W=50 CUS_T_UP=410
   ctl.sh start|stop|restart

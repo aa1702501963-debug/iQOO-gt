@@ -122,6 +122,7 @@ vcheck() {   # $1=键 $2=值；合法返回 0，非法打印原因并返回 1
         CUS_T_UP_OFF|CUS_T_DOWN_OFF|LOW_T_UP|LOW_T_DOWN|EXT_T_UP|EXT_T_DOWN|\
         EXT_T_UP_ON|EXT_T_DOWN_ON|CUS_PWR_W|CUS_T_UP|CUS_T_DOWN|CUS_FORCE_MAX|CUS_FORCE_W|HARD_T|\
         CUS_BOOST_W|CUS_BOOST_SOC|CUS_BOOST_MARGIN|CUS_BOOST_NODES|\
+        BAL_PWR_W|BAL_PWR_W_OFF|BAL_T_UP|BAL_T_DOWN|BAL_T_UP_OFF|BAL_T_DOWN_OFF|\
         MAX_FCC|BOOST_MAX_SOC|SCHED_OFF_DELAY|SCHED_ON_DELAY|RAMP_STEP_MA|PROTO_MASK|MODE|\
         FCCC_ENABLE|FCCC_MODE|FCCC_TARGET_MA|FCCC_TEMP_UP|FCCC_TEMP_DOWN|FCCC_DEADZONE|FCCC_MAX_CLAMP)
             ;;
@@ -158,8 +159,10 @@ vcheck() {   # $1=键 $2=值；合法返回 0，非法打印原因并返回 1
             [ "$2" -ge 0 ] && [ "$2" -le 63 ] || { echo "协议编号需在 0~63"; return 1; } ;;
         FAIR_SCHED|CUS_FORCE_MAX)
             in_list "$2" 0 1 || { echo "只能填 0 或 1"; return 1; } ;;
-        FCCC_TEMP_UP|FCCC_TEMP_DOWN)
+        FCCC_TEMP_UP|FCCC_TEMP_DOWN|BAL_T_UP|BAL_T_DOWN|BAL_T_UP_OFF|BAL_T_DOWN_OFF)
             [ "$2" -ge 200 ] && [ "$2" -le 1000 ] || { echo "温度需在 20.0~100.0℃"; return 1; } ;;
+        BAL_PWR_W|BAL_PWR_W_OFF)
+            [ "$2" -ge 0 ] && [ "$2" -le 300 ] || { echo "功率需在 0~300W"; return 1; } ;;
         FCCC_TARGET_MA|FCCC_MAX_CLAMP)
             [ "$2" -ge 0 ] && [ "$2" -le 30000 ] || { echo "电流需在 0~30000mA"; return 1; } ;;
         FCCC_DEADZONE)
@@ -169,7 +172,7 @@ vcheck() {   # $1=键 $2=值；合法返回 0，非法打印原因并返回 1
         FCCC_MODE)
             in_list "$2" 1 2 3 || { echo "策略模式需在 1~3"; return 1; } ;;
         MODE)
-            in_list "$2" 1 2 3 4 || { echo "档位需在 1~4"; return 1; } ;;
+            in_list "$2" 1 2 3 4 5 || { echo "档位需在 1~5"; return 1; } ;;
     esac
     return 0
 }
@@ -327,7 +330,7 @@ case "$ACT" in
     mode)
         V=$(qget "$QS" "v")
         [ -n "$V" ] || V=$(qget "$QS" "mode")
-        in_list "$V" 1 2 3 4 || { out_err "非法档位"; exit 0; }
+        in_list "$V" 1 2 3 4 5 || { out_err "非法档位"; exit 0; }
         _r=$(sh "$CTL" mode "$V" 2>/dev/null)
         write_then_status "${_r:-（无返回）}"; exit 0
         ;;

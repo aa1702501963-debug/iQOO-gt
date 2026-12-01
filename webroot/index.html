@@ -147,29 +147,6 @@
         <div id="pwrSug" class="note">建议值读取中…</div>
         <div id="pwrNodeBox" class="note" style="margin-top:8px">正在探测可写节点…</div>
       </section>
-
-      <section class="card home-card">
-        <div class="card-head"><h2>充电上限</h2><span id="socLimitNow">未开启</span></div>
-        <div class="slider-row"><input type="range" id="socLimitRange" min="50" max="100" step="1" value="80"><span class="rangeval"><b id="socLimitVal">80</b><small>%</small></span></div>
-        <div class="pwr-actions">
-          <button id="socLimitOn" class="btn btn-primary btn-sm">开启到点停充</button>
-          <button id="socLimitOff" class="btn btn-ghost btn-sm">关闭</button>
-        </div>
-        <div id="socLimitNote" class="note">充到设定电量自动停充。拔掉充电器再插上会重新判断：低于上限就继续充。</div>
-      </section>
-
-    </section>
-
-    <!-- ================= 第 3 页：参数 ================= -->
-    <section class="page" id="page-params">
-      <div class="page-head"><h2>参数</h2><p>高级参数、温度伪装和工具都收在这一页</p></div>
-
-      <section class="card home-card">
-        <div class="card-head"><h2>充电参数</h2><span>默认值最稳</span></div>
-        <button class="setrow" data-open="params"><span>高级参数</span><b>停充温度 · 功率 · 电流 ›</b></button>
-        <button class="setrow" data-open="fccc"><span>电流策略 FCCC</span><b id="parFcccSub">按温度分档降流 ›</b></button>
-      </section>
-
       <section class="card home-card">
         <div class="card-head"><h2>充电电流</h2><span>「自己调」档</span></div>
         <div class="note" id="nodeInfo">正在检测本机可写节点…</div>
@@ -205,7 +182,24 @@
       </section>
 
       <section class="card home-card">
-        <div class="card-head"><h2>温度</h2><span>让系统只读到你想给的温度</span></div>
+        <div class="card-head"><h2>充电上限</h2><span id="socLimitNow">未开启</span></div>
+        <div class="slider-row"><input type="range" id="socLimitRange" min="50" max="100" step="1" value="80"><span class="rangeval"><b id="socLimitVal">80</b><small>%</small></span></div>
+        <div class="pwr-actions">
+          <button id="socLimitOn" class="btn btn-primary btn-sm">开启到点停充</button>
+          <button id="socLimitOff" class="btn btn-ghost btn-sm">关闭</button>
+        </div>
+        <div id="socLimitNote" class="note">充到设定电量自动停充。拔掉充电器再插上会重新判断：低于上限就继续充。</div>
+      </section>
+
+    </section>
+
+    <!-- ================= 第 3 页：温度 ================= -->
+    <section class="page" id="page-params">
+      <div class="page-head"><h2>温度</h2><p>停充线、起充线和温度伪装都在这一页</p></div>
+
+      <section class="card home-card">
+        <div class="card-head"><h2>温度保护</h2><span>停充 · 起充 · 伪装</span></div>
+        <button class="setrow" data-open="params"><span>温度保护线</span><b>硬停 · 停充 · 起充 ›</b></button>
         <button class="setrow" id="setTp"><span>温度伪装</span><b id="setTpSub">未开启 ›</b></button>
       </section>
 
@@ -214,6 +208,7 @@
         <button class="setrow" id="setTools"><span>高级工具</span><b id="setToolsSub">保护进程 · 风扇增强 · 设备信息 ›</b></button>
       </section>
     </section>
+
 
     <!-- ================= 第 3 页：充电定时 ================= -->
     <section class="page" id="page-timer">

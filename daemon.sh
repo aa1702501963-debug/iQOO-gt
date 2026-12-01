@@ -304,7 +304,7 @@ while :; do
     rm -f "$SOC_FAST_F" 2>/dev/null
     ensure_conf
     MODE=$(conf_get MODE 4)
-    case "$MODE" in 1|2|3|4) ;; *) MODE=4 ;; esac
+    case "$MODE" in 1|2|3|4|5) ;; *) MODE=4 ;; esac
 
     # ---- 不公平调度开关 ----
     FAIR=$(conf_get FAIR_SCHED 1)
@@ -365,6 +365,13 @@ while :; do
                fi
                if [ "$SCR_EFF" = "off" ]; then PWR=$(conf_get CUS_PWR_W_OFF 50); else PWR=$(conf_get CUS_PWR_W 45); fi
                FMAX=$(conf_get CUS_FORCE_MAX 0) ;;
+            5) if [ "$SCR" = "off" ]; then
+                   T_UP=$(conf_get BAL_T_UP_OFF 420); T_DOWN=$(conf_get BAL_T_DOWN_OFF 390)
+               else
+                   T_UP=$(conf_get BAL_T_UP 420); T_DOWN=$(conf_get BAL_T_DOWN 390)
+               fi
+               if [ "$SCR_EFF" = "off" ]; then PWR=$(conf_get BAL_PWR_W_OFF 45); else PWR=$(conf_get BAL_PWR_W 45); fi
+               FMAX=0 ;;
             *) T_UP=0; T_DOWN=0; PWR=0; FMAX=0 ;;
         esac
     else
@@ -375,6 +382,8 @@ while :; do
                PWR=0; FMAX=1 ;;
             3) T_UP=$(conf_get CUS_T_UP 400); T_DOWN=$(conf_get CUS_T_DOWN 380)
                PWR=$(conf_get CUS_PWR_W 45); FMAX=$(conf_get CUS_FORCE_MAX 0) ;;
+            5) T_UP=$(conf_get BAL_T_UP 420); T_DOWN=$(conf_get BAL_T_DOWN 390)
+               PWR=$(conf_get BAL_PWR_W 45); FMAX=0 ;;
             *) T_UP=0; T_DOWN=0; PWR=0; FMAX=0 ;;
         esac
     fi
@@ -471,6 +480,7 @@ while :; do
     # ★ v2.4：维护快照需要的两个慢变字段（不 fork）
     case "$MODE" in
         1) MODE_NAME="低温慢充" ;;
+        5) MODE_NAME="均衡" ;;
         2) MODE_NAME="极速快充" ;;
         3) MODE_NAME="自己调" ;;
         *) MODE_NAME="交给手机" ;;
@@ -763,7 +773,7 @@ while :; do
             # 强制功率是「越顶」策略：这一拍先不让 FCCC 把目标压回 MAX_FCC
             [ "$FORCE_PWR" = "1" ] && FC_EN=0
             case "$FC_EN" in 1) ;; *) FC_EN=0 ;; esac
-            case "$MODE" in 2|3) ;; *) FC_EN=0 ;; esac
+            case "$MODE" in 2|3|5) ;; *) FC_EN=0 ;; esac
             FC_PCT=100; FC_TGT=0; FC_WANT=0; FC_STG_OUT=0; FC_MD=3; FC_LAST=0
             if [ "$FC_EN" = "1" ]; then
                 FC_TGT=$(conf_get FCCC_TARGET_MA 12000)

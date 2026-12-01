@@ -1,6 +1,6 @@
 {
-  "version": "4.1.0",
-  "versionCode": 40010,
-  "zipUrl": "https://github.com/aa1702501963-debug/iQOO-gt/releases/download/module-v4.1.0/iqoo_gt_v4.1.0.zip",
-  "changelog": "v4.1.0：一键交还改为后台执行+前端轮询，不会再被 15 秒超时打断；新增小米/Redmi/POCO 厂商档（停充走 input_suspend、限流走 constant_charge_current，CHARGER_FCC 只读时自动不启用真直驱）；刷写日志打印厂商档与最终控制通道，设备信息新增适配档；功率曲线重绘（平滑曲线+渐变面积+双轴单位+静态高亮，去掉闪烁动画）。未改动充电策略、温度阈值和后台保护逻辑。"
+  "version": "4.2.0",
+  "versionCode": 40200,
+  "zipUrl": "https://github.com/aa1702501963-debug/iQOO-gt/releases/download/module-v4.2.0/iqoo_gt_v4.2.0.zip",
+  "changelog": "v4.2.0：新增「均衡」档位，45W 封顶、42.0℃停/39.0℃起；参数页改为温度页，归集硬停/停充/起充温度与温度伪装；功率参数（功率上限、强制最大电流、最大电流、爬升步长、熄屏延迟）归入「自己调」档二级面板。未改动充电策略、温度阈值、FCCC 降流规则和后台保护逻辑。"
 }

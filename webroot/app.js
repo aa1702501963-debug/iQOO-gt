@@ -343,11 +343,13 @@
     snow: '<svg viewBox="0 0 24 24"><path d="M12 3v18"/><path d="M4.5 7.5 19.5 16.5"/><path d="M19.5 7.5 4.5 16.5"/></svg>',
     bolt: '<svg viewBox="0 0 24 24"><path d="M13 3 6.5 13H11l-.8 8L17.5 11H12.6L13 3Z"/></svg>',
     gear: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 3v2.2M12 18.8V21M21 12h-2.2M5.2 12H3M18.4 5.6l-1.6 1.6M7.2 16.8l-1.6 1.6M18.4 18.4l-1.6-1.6M7.2 7.2 5.6 5.6"/></svg>',
+    balance: '<svg viewBox="0 0 24 24"><path d="M12 3v18M5 7h14M7 7 4.5 12h5L7 7ZM17 7l-2.5 5h5L17 7Z"/></svg>',
     back: '<svg viewBox="0 0 24 24"><path d="M9 5v14"/><path d="M14 5v14" opacity=".45"/></svg>'
   };
 
   var MODE_META = {
     1: { name: '低温慢充', desc: '15W 以内，温度低、充得稳', ico: SVG.snow, tag: '稳' },
+    5: { name: '均衡', desc: '45W 封顶，速度和温度兼顾', ico: SVG.balance, tag: '均衡' },
     2: { name: '极速快充', desc: '不锁功率，温度到线才停', ico: SVG.bolt, tag: '快' },
     3: { name: '自己调', desc: '功率、停充温度都按你的来', ico: SVG.gear, tag: '自定义' },
     4: { name: '交给手机', desc: '完全不干预，原厂策略', ico: SVG.back, tag: '原厂' }
@@ -1124,8 +1126,10 @@
   /* ---------------- 充电模式 ---------------- */
   function modeCardsHTML() {
     var cur = last ? num(last.mode, 4) : 4;
+    var order = [1, 5, 2, 3, 4];
     var h = '';
-    for (var m = 1; m <= 4; m++) {
+    for (var oi = 0; oi < order.length; oi++) {
+      var m = order[oi];
       var meta = MODE_META[m];
       var on = m === cur;
       h += '<button class="modecard' + (on ? ' active' : '') + '" data-m="' + m + '">' +
@@ -1154,7 +1158,7 @@
     var body = '<div class="sec"><div class="sec-title">选一个充电档位</div>' +
       modeCardsHTML() +
       '<div class="note">点一下立刻切换，带「当前」标记的是正在用的档位。切完可以继续进详情看实际生效值。</div></div>';
-    var foot = '<button id="btnAdvParams" class="btn btn-ghost">高级参数</button>' +
+    var foot = '<button id="btnAdvParams" class="btn btn-ghost">温度参数</button>' +
       '<button id="btnModeClose" class="btn btn-primary">完成</button>';
     openSheet('mode', '充电模式', '点一下立刻切换', body, foot, function (el) {
       el.querySelectorAll('.modecard').forEach(function (card) {
@@ -1214,20 +1218,21 @@
       '<div class="detail-item"><span class="k">保护进程</span><span class="v">' + (num(o.daemon, 0) === 1 ? '运行中' : '已停止') + '</span></div>' +
       '</div>' +
       (m === 1 ? '<div class="note warn" style="margin-top:10px">低温慢充把功率压在 15W 以内，温度低、充得稳。功率很小时个别充电器会判成电流太小而停充，模块会自动放开限流 30 秒重新握手，再按设定功率接管。</div>' : '') +
+      (m === 5 ? '<div class="note" style="margin-top:10px">均衡档封顶 45W，42.0℃ 停充、39.0℃ 起充；日常想快一点又不想太热时用这一档。</div>' : '') +
       (m === 2 ? '<div class="note warn" style="margin-top:10px">极速快充不锁功率，靠温度线保护；电池会很热，不建议边充边玩大型游戏。</div>' : '') +
-      ((m === 2 || m === 3) && num(o.fcccOn, 0) === 1 ? '<div class="note ok" style="margin-top:10px">FCCC 已开启：到 '+ (fcccUp / 10).toFixed(1) +'℃ 先按档位降电流，只有硬停 '+ ((num(o.hardT, 470) > 0 ? num(o.hardT, 470) : 470) / 10).toFixed(0) +'℃ 才真正停充。</div>' : '') +
+      ((m === 2 || m === 3 || m === 5) && num(o.fcccOn, 0) === 1 ? '<div class="note ok" style="margin-top:10px">FCCC 已开启：到 '+ (fcccUp / 10).toFixed(1) +'℃ 先按档位降电流，只有硬停 '+ ((num(o.hardT, 470) > 0 ? num(o.hardT, 470) : 470) / 10).toFixed(0) +'℃ 才真正停充。</div>' : '') +
       ((m === 1 || m === 4) && (o.fcccCfg !== undefined ? num(o.fcccCfg, 0) === 1 : num(o.fcccOn, 0) === 1) ? '<div class="note warn" style="margin-top:10px">FCCC 现在是开着的，但这个档位不执行（低温档刻意压功率、原厂档完全不介入）。切到「自己调」或「极速快充」才会生效。</div>' : '') +
       (m === 4 ? '<div class="note" style="margin-top:10px">交给手机：模块完全不介入，连温度保护也不做——充电电流、停充、温度全都由手机原厂策略决定。</div>' : '') +
       '</div>';
     var foot = '';
     if (!cur) { foot += '<button id="mdSwitch" class="btn btn-primary">切到这个档位</button>'; }
-    if (m === 3) { foot += '<button id="mdParams" class="btn btn-ghost">调整参数</button>'; }
-    else if (cur) { foot += '<button id="mdParams" class="btn btn-ghost">高级参数</button>'; }
+    if (m === 3) { foot += '<button id="mdParams" class="btn btn-ghost">功率参数</button>'; }
+    else if (cur) { foot += '<button id="mdParams" class="btn btn-ghost">温度参数</button>'; }
     openSheet('modeDetail', meta.name, cur ? '当前正在使用' : '还没有启用', body, foot, function (el) {
       var sw = el.querySelector('#mdSwitch');
       if (sw) { sw.onclick = function () { setMode(m); }; }
       var pp = el.querySelector('#mdParams');
-      if (pp) { pp.onclick = openParams; }
+      if (pp) { pp.onclick = m === 3 ? openCustomPwrPanel : openTempPanel; }
     });
   }
 
@@ -1499,7 +1504,7 @@
       '<div class="sec" style="margin-top:12px"><div class="sec-title">策略模式</div>' +
       '<div class="seg3" id="fcccMode">' + chips + '</div>' +
       '<div class="note" id="fcccModeNote">' + fcccModeNote(mode) + '</div></div>' +
-      '<div class="note warn" style="margin-top:10px">只在「极致」「自己调」两个档位生效；低温档（刻意压功率）和原厂档不参与，免得互相打架。<br>' +
+      '<div class="note warn" style="margin-top:10px">只在「极致」「均衡」「自己调」档位生效；低温档（刻意压功率）和原厂档不参与，免得互相打架。<br>' +
       '开启后，本档原来的“到线停充”会改由这里的「降档温度」接管——先降电流，只有硬停温度才会真的停充。<br>' +
       '如果这里填的降档温度高于本档停充温度，会按停充温度先降档（不会为了降档把停充温度抬高）。<br>' +
       '目标电流如果超过「最大充电电流」或当前档位的功率上限，会被压到那个较小的值（封顶只会更小，不会更大）。</div>';
@@ -1561,7 +1566,7 @@
     var box = el.querySelector('#fcccLive');
     if (!box) { return; }
     if (cfgOn && !on) {
-      var s0 = '已开启，但当前档位（低温慢充 / 原厂）不执行 FCCC；切到「自己调」或「极速快充」才生效。';
+      var s0 = '已开启，但当前档位（低温慢充 / 原厂）不执行 FCCC；切到「极致」「均衡」或「自己调」才生效。';
       if (box.textContent !== s0) { box.textContent = s0; }
       return;
     }
@@ -1647,36 +1652,69 @@
      ★ v2.9 修复：旧版只处理了原厂档，在低温慢充档打开策略会「显示已开启但完全没反应」 */
   function fcccEnsureMode() {
     var m = num((last || {}).mode, 4);
-    if (m === 2 || m === 3) { return Promise.resolve(); }
+    if (m === 2 || m === 3 || m === 5) { return Promise.resolve(); }
     return call({ act: 'mode', v: '3' }).then(function (r) {
       if (r && r.ok === 1) { toast('已顺手切到「自己调」档，策略才会执行'); }
     })['catch'](function () {});
   }
-  function openParams() {
+  /* ---------------- 温度面板（停充 / 起充 / 温度伪装） ---------------- */
+  function openTempPanel() {
     var o = last || {};
-    var body = '<div class="sec"><div class="sec-title">保护线</div><div class="form">' +
+    var body = '<div class="sec"><div class="sec-title">温度保护线</div><div class="form">' +
       frow('pHardT', '硬停温度', '电池到这温度一定停充，最优先', '℃', tempC(o.hardT) === '—' ? '45' : tempC(o.hardT)) +
-      frow('pCusUp', '自定义停充温度', '「自己调」档用的停充线', '℃', tempC(o.cusTUp) === '—' ? '40' : tempC(o.cusTUp)) +
-      frow('pCusDown', '自定义恢复温度', '降回这条线以下才恢复充电', '℃', tempC(o.cusTDown) === '—' ? '37' : tempC(o.cusTDown)) +
-      frow('pCusPwr', '自定义功率上限', '填 0 表示不锁功率', 'W', num(o.cusPwr, 45)) +
-      '<div class="swline"><span class="swtxt"><b>强制最大电流</b><small>打开后「自己调」档忽略上面的功率上限，直接按「最大充电电流」跑</small></span>' +
-      '<label class="switch"><input type="checkbox" id="pForceMax"' + (num(o.cusForceMax, 0) === 1 ? ' checked' : '') + '><i></i></label></div>' +
+      frow('pCusUp', '停充温度', '「自己调」档用到的停充线', '℃', tempC(o.cusTUp) === '—' ? '40' : tempC(o.cusTUp)) +
+      frow('pCusDown', '起充温度', '降回这条线以下才恢复充电', '℃', tempC(o.cusTDown) === '—' ? '37' : tempC(o.cusTDown)) +
       '</div></div>' +
-      '<div class="sec"><div class="sec-title">充电细节</div><div class="form">' +
+      tpSectionHTML() +
+      '<div class="note" style="margin-top:10px">温度线是全局兜底参数；停充 / 起充只对「自己调」档生效，其它档位用各自的固定温度。改完点保存，几秒内生效，不会切换当前档位。</div>';
+    var foot = '<button id="btnTpAllOff" class="btn btn-danger">全部关闭伪装</button>' +
+      '<button id="btnTpSafe" class="btn btn-ghost">强制还原</button>' +
+      '<button id="btnResetT" class="btn btn-ghost">恢复当前值</button>' +
+      '<button id="btnSaveT" class="btn btn-primary">保存温度</button>';
+    openSheet('tp', '温度', '停充线 · 起充线 · 温度伪装', body, foot, function (el) {
+      var r = el.querySelector('#btnResetT');
+      if (r) { r.onclick = function () { closeTop(); openTempPanel(); }; }
+      var s = el.querySelector('#btnSaveT');
+      if (s) { s.onclick = function () { saveTempParams(el, s); }; }
+      bindTpPanel(el);
+    });
+  }
+
+  /* ---------------- 自己调 · 功率参数面板 ---------------- */
+  function openCustomPwrPanel() {
+    var o = last || {};
+    var body = '<div class="sec"><div class="sec-title">功率与电流（自己调档）</div><div class="form">' +
+      frow('pCusPwr', '自定义功率上限', '填 0 表示不锁功率', 'W', num(o.cusPwr, 45)) +
+      '<div class="swline"><span class="swtxt"><b>强制最大电流</b><small>打开后忽略上面的功率上限，直接按「最大充电电流」跑</small></span>' +
+      '<label class="switch"><input type="checkbox" id="pForceMax"' + (num(o.cusForceMax, 0) === 1 ? ' checked' : '') + '><i></i></label></div>' +
       frow('pMaxFcc', '最大充电电流', '0 表示不改；太小会充得很慢', 'mA', num(o.maxFcc, 0)) +
       frow('pRamp', '电流爬升步长', '每次调整的幅度，越小越稳', 'mA', num(o.rampStep, 0)) +
       frow('pSched', '熄屏后延迟', '熄屏多久开始接管', '秒', num(o.schedOffDelay, 60)) +
       '</div></div>' +
-      '<div class="note">这些是全局兜底参数；功率和温度线只对「自己调」档生效，其它档位用各自的固定参数。改完点保存，几秒内生效，<b>不会切换当前档位</b>；不确定就点「恢复当前值」。</div>';
+      '<div class="sec" style="margin-top:12px"><div class="sec-title">其它电流工具</div>' +
+      '<button class="row" data-cp="pwr"><span class="row-main"><span class="row-title">电流上限 / 机型建议</span><span class="row-sub">按机型给建议值，直接写充电电流节点</span></span><span class="row-right">›</span></button>' +
+      '<button class="row" data-cp="fccc"><span class="row-main"><span class="row-title">电流策略 FCCC</span><span class="row-sub">按温度分档自动降电流</span></span><span class="row-right">›</span></button>' +
+      '</div>' +
+      '<div class="note">这些参数只在「自己调」档生效；保存后档位不变。不确定就点「恢复当前值」。</div>';
     var foot = '<button id="btnResetP" class="btn btn-ghost">恢复当前值</button>' +
-      '<button id="btnSaveP" class="btn btn-primary">保存参数</button>';
-    openSheet('params', '高级参数', '不懂就别乱改，默认值最稳', body, foot, function (el) {
+      '<button id="btnSaveP" class="btn btn-primary">保存功率</button>';
+    openSheet('customPwr', '功率参数', '只在「自己调」档生效', body, foot, function (el) {
       var r = el.querySelector('#btnResetP');
-      if (r) { r.onclick = function () { closeTop(); openParams(); }; }
+      if (r) { r.onclick = function () { closeTop(); openCustomPwrPanel(); }; }
       var s = el.querySelector('#btnSaveP');
-      if (s) { s.onclick = function () { saveParams(el, s); }; };
+      if (s) { s.onclick = function () { saveCustomPwrParams(el, s); }; }
+      el.querySelectorAll('[data-cp]').forEach(function (row) {
+        row.addEventListener('click', function () {
+          var t = row.getAttribute('data-cp');
+          if (t === 'pwr') { openPwrPanel(); }
+          else if (t === 'fccc') { openFcccPanel(); }
+        });
+      });
     });
   }
+
+  /* 兼容旧入口名：高级参数 / params 现在都进温度面板 */
+  function openParams() { openTempPanel(); }
 
   var forceMaxBusy = false;
   function setForceMax(on) {
@@ -1756,35 +1794,34 @@
     });
   }
 
-  function saveParams(el, btn) {
-    var keys = [
-      ['pHardT', 'HARD_T', 10], ['pCusUp', 'CUS_T_UP', 10], ['pCusDown', 'CUS_T_DOWN', 10],
-      ['pCusPwr', 'CUS_PWR_W', 1], ['pMaxFcc', 'MAX_FCC', 1], ['pRamp', 'RAMP_STEP_MA', 1],
-      ['pSched', 'SCHED_OFF_DELAY', 1]
-    ];
-    var p = { act: 'setall' };
+  function _readForm(el, keys, p) {
     for (var i = 0; i < keys.length; i++) {
       var input = el.querySelector('#' + keys[i][0]);
       if (!input) { continue; }
       var raw = input.value.trim();
       if (raw === '') { continue; }
       var v = Number(raw);
-      if (!isFinite(v)) { toast('「' + keys[i][1] + '」不是有效数字', true); return; }
+      if (!isFinite(v)) { toast('「' + keys[i][1] + '」不是有效数字', true); return false; }
       p[keys[i][1]] = Math.round(v * (keys[i][2] === 10 ? 10 : 1));
     }
+    return true;
+  }
+
+  function saveTempParams(el, btn) {
+    var p = { act: 'setall' };
+    var keys = [
+      ['pHardT', 'HARD_T', 10], ['pCusUp', 'CUS_T_UP', 10], ['pCusDown', 'CUS_T_DOWN', 10]
+    ];
+    if (!_readForm(el, keys, p)) { return; }
     if (p.HARD_T !== undefined && (p.HARD_T < 350 || p.HARD_T > 600)) { toast('硬停温度请填 35–60℃', true); return; }
     if (p.CUS_T_UP !== undefined && (p.CUS_T_UP < 300 || p.CUS_T_UP > 550)) { toast('停充温度请填 30–55℃', true); return; }
-    if (p.CUS_T_DOWN !== undefined && p.CUS_T_UP !== undefined && p.CUS_T_DOWN >= p.CUS_T_UP) { toast('恢复温度要低于停充温度', true); return; }
-    if (p.CUS_PWR_W !== undefined && (p.CUS_PWR_W < 0 || p.CUS_PWR_W > 300)) { toast('功率上限请填 0–300W', true); return; }
-    var fm = el.querySelector('#pForceMax');
-    p.CUS_FORCE_MAX = (fm && fm.checked) ? 1 : 0;
+    if (p.CUS_T_DOWN !== undefined && p.CUS_T_UP !== undefined && p.CUS_T_DOWN >= p.CUS_T_UP) { toast('起充温度要低于停充温度', true); return; }
     holdParamEdit(6000);
-    var curMode = num((last || {}).mode, 0);
     btn.disabled = true;
     call(p).then(function (o) {
       btn.disabled = false;
       if (!o || o.ok !== 1) { throw new Error((o && o.msg) || '保存失败'); }
-      toast(curMode === 3 ? '参数已保存' : '参数已保存（在「自己调」档生效，档位没变）');
+      toast('温度参数已保存（在「自己调」档生效，档位没变）');
       guardFull();
       return refresh(true, true);
     }).catch(function (e) {
@@ -1793,59 +1830,93 @@
     });
   }
 
-  /* ---------------- 温度伪装面板 ---------------- */
-  function openTpPanel() {
-    var body = '<div class="sec"><div class="sec-title">电池温度 · 5 秒刷新</div>' +
+  function saveCustomPwrParams(el, btn) {
+    var p = { act: 'setall' };
+    var keys = [
+      ['pCusPwr', 'CUS_PWR_W', 1], ['pMaxFcc', 'MAX_FCC', 1], ['pRamp', 'RAMP_STEP_MA', 1],
+      ['pSched', 'SCHED_OFF_DELAY', 1]
+    ];
+    if (!_readForm(el, keys, p)) { return; }
+    if (p.CUS_PWR_W !== undefined && (p.CUS_PWR_W < 0 || p.CUS_PWR_W > 300)) { toast('功率上限请填 0–300W', true); return; }
+    if (p.MAX_FCC !== undefined && (p.MAX_FCC < 0 || p.MAX_FCC > 30000)) { toast('最大电流请填 0–30000mA', true); return; }
+    if (p.RAMP_STEP_MA !== undefined && (p.RAMP_STEP_MA < 0 || p.RAMP_STEP_MA > 3000)) { toast('爬升步长请填 0–3000mA', true); return; }
+    if (p.SCHED_OFF_DELAY !== undefined && (p.SCHED_OFF_DELAY < 0 || p.SCHED_OFF_DELAY > 3600)) { toast('延迟请填 0–3600 秒', true); return; }
+    var fm = el.querySelector('#pForceMax');
+    p.CUS_FORCE_MAX = (fm && fm.checked) ? 1 : 0;
+    holdParamEdit(6000);
+    var curMode = num((last || {}).mode, 0);
+    btn.disabled = true;
+    call(p).then(function (o) {
+      btn.disabled = false;
+      if (!o || o.ok !== 1) { throw new Error((o && o.msg) || '保存失败'); }
+      toast(curMode === 3 ? '功率参数已保存' : '功率参数已保存（在「自己调」档生效，档位没变）');
+      guardFull();
+      return refresh(true, true);
+    }).catch(function (e) {
+      btn.disabled = false;
+      toast('保存失败：' + (e.message || e), true);
+    });
+  }
+
+  /* ---------------- 温度伪装 ---------------- */
+  function tpSectionHTML() {
+    return '<div class="sec"><div class="sec-title">电池温度 · 5 秒刷新</div>' +
       '<div class="tp-top" id="tpTop">' + tpTopHTML() + '</div>' +
       '<div class="note" style="margin-top:9px">这里就是系统此刻读到的温度；开了伪装后，显示的是模块让系统看到的温度。</div>' +
       '<div id="tpNs" class="note" style="margin-top:9px">正在检测生效范围…</div></div>' +
-      '<div class="sec" style="margin-top:12px"><div class="sec-title">电池温度开关</div><div id="tpList">' + tpRowsHTML() + '</div>' +
+      '<div class="sec" style="margin-top:12px"><div class="sec-title">温度伪装开关</div><div id="tpList">' + tpRowsHTML() + '</div>' +
       '<div class="note">开关打开后，模块会让系统读到你设定的温度；真实温度仍用于保护，不会把手机烧了。点某一行可以单独调目标值和看接管方式。</div></div>';
+  }
+
+  function bindTpPanel(el) {
+    el.querySelectorAll('[data-tpsw]').forEach(function (cb) {
+      cb.addEventListener('click', function (e) { e.stopPropagation(); });
+      cb.addEventListener('change', function () {
+        var k = cb.getAttribute('data-tpsw');
+        var z = zoneOf(k);
+        /* v2.3：开启时直接用「配置里的目标温度」生效，不再依赖用户先拖滑块。 */
+        var t = z ? num(z.t, 38) : 38;
+        if (!z || !num(z.t, 0)) { t = 38; }
+        setTp(k, cb.checked ? 1 : 0, t);
+      });
+    });
+    el.querySelectorAll('.tp-card').forEach(function (card) {
+      card.addEventListener('click', function (e) {
+        if (e.target.closest('.switch')) { return; }
+        openTpZone(card.getAttribute('data-z'));
+      });
+    });
+    var all = el.querySelector('#btnTpAllOff');
+    if (all) {
+      all.onclick = function () {
+        call({ act: 'tpalloff' }).then(function (o) {
+          if (o && o.ok === 1) { toast('已全部关闭并还原真实温度'); guardFull(); loadTp(true); refresh(true, true).catch(function () {}); }
+          else { toast((o && (o.err || o.msg)) || '关闭失败', true); }
+        }).catch(function (e) { toast('关闭失败：' + (e.message || e), true); });
+      };
+    }
+    /* v2.6：强制还原 —— 从原值保险副本再写一遍，用于温度卡住时抢救 */
+    var safe = el.querySelector('#btnTpSafe');
+    if (safe) {
+      safe.onclick = function () {
+        if (!window.confirm('强制还原会用备份把温度写回真实值。\n如果之前没有开过伪装，这个操作不会改变任何东西。\n继续？')) { return; }
+        call({ act: 'tpsafe' }).then(function (o) {
+          if (o && o.ok === 1) { toast(o.msg || '已强制还原'); guardFull(); loadTp(true); refresh(true, true).catch(function () {}); }
+          else { toast((o && (o.err || o.msg)) || '强制还原失败', true); }
+        }).catch(function (e) { toast('强制还原失败：' + (e.message || e), true); });
+      };
+    }
+    loadTp(true);
+  }
+
+  function openTpPanel() {
+    var body = tpSectionHTML();
     var foot = '<button id="btnTpAllOff" class="btn btn-danger">全部关闭并还原</button>' +
       '<button id="btnTpSafe" class="btn btn-ghost">强制还原</button>' +
       '<button id="btnTpDone" class="btn btn-primary">完成</button>';
     openSheet('tp', '温度伪装', '让系统只读到你想给的温度', body, foot, function (el) {
-      el.querySelectorAll('[data-tpsw]').forEach(function (cb) {
-        cb.addEventListener('click', function (e) { e.stopPropagation(); });
-        cb.addEventListener('change', function () {
-          var k = cb.getAttribute('data-tpsw');
-          var z = zoneOf(k);
-          /* v2.3：开启时直接用「配置里的目标温度」生效，不再依赖用户先拖滑块。
-             旧代码这里传的是 z.t（当前值），第一次开时 z 可能还不存在，
-             于是回落到 38℃ 之外的值，看起来像「要先调一下才生效」。 */
-          var t = z ? num(z.t, 38) : 38;
-          if (!z || !num(z.t, 0)) { t = 38; }
-          setTp(k, cb.checked ? 1 : 0, t);
-        });
-      });
-      el.querySelectorAll('.tp-card').forEach(function (card) {
-        card.addEventListener('click', function (e) {
-          if (e.target.closest('.switch')) { return; }
-          openTpZone(card.getAttribute('data-z'));
-        });
-      });
-      var all = el.querySelector('#btnTpAllOff');
-      if (all) {
-        all.onclick = function () {
-          call({ act: 'tpalloff' }).then(function (o) {
-            if (o && o.ok === 1) { toast('已全部关闭并还原真实温度'); guardFull(); loadTp(true); refresh(true, true).catch(function () {}); }
-            else { toast((o && (o.err || o.msg)) || '关闭失败', true); }
-          }).catch(function (e) { toast('关闭失败：' + (e.message || e), true); });
-        };
-      }
+      bindTpPanel(el);
       var done = el.querySelector('#btnTpDone'); if (done) { done.onclick = closeAll; }
-      /* v2.6：强制还原 —— 从原值保险副本再写一遍，用于温度卡住时抢救 */
-      var safe = el.querySelector('#btnTpSafe');
-      if (safe) {
-        safe.onclick = function () {
-          if (!window.confirm('强制还原会用备份把温度写回真实值。\n如果之前没有开过伪装，这个操作不会改变任何东西。\n继续？')) { return; }
-          call({ act: 'tpsafe' }).then(function (o) {
-            if (o && o.ok === 1) { toast(o.msg || '已强制还原'); guardFull(); loadTp(true); refresh(true, true).catch(function () {}); }
-            else { toast((o && (o.err || o.msg)) || '强制还原失败', true); }
-          }).catch(function (e) { toast('强制还原失败：' + (e.message || e), true); });
-        };
-      }
-      loadTp(true);
     });
   }
 
