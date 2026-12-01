@@ -773,9 +773,11 @@ mount_count_all() {
 # 系统、第三方 App 读到的也是真实温度，只是模块内部仍保留一条挂载记录。
 passthrough_real_temp() {
     _pt_c=""; _pt_best=0
+    _pt_nodes="$NODEF"
+    [ -f "$_pt_nodes" ] || _pt_nodes="$NODES"
     # 优先找没被挂载的 batt 节点，读它当前的真实温度。
     # 取其中最高温：固定温度节点常是 25℃，热区才是电池真实热点。
-    for _pt_p in $(awk -F'|' '$1=="batt"{print $2}' "$NODEF" 2>/dev/null); do
+    for _pt_p in $(awk -F'|' '$1=="batt"{print $2}' "$_pt_nodes" 2>/dev/null); do
         [ -e "$_pt_p" ] || continue
         grep -q "^$_pt_p|" "$MOUNTED" 2>/dev/null && continue
         _pt_v=$(cat "$_pt_p" 2>/dev/null)
@@ -800,7 +802,7 @@ passthrough_real_temp() {
     while IFS='|' read -r _pt_t _pt_s; do
         [ -n "$_pt_t" ] || continue
         [ -n "$_pt_s" ] || continue
-        awk -F'|' -v p="$_pt_t" '$1=="batt" && $2==p {f=1} END{exit !f}' "$NODEF" 2>/dev/null || continue
+        awk -F'|' -v p="$_pt_t" '$1=="batt" && $2==p {f=1} END{exit !f}' "$_pt_nodes" 2>/dev/null || continue
         [ -e "$_pt_s" ] || continue
         _pt_cur=$(cat "$_pt_s" 2>/dev/null)
         [ -n "$_pt_cur" ] || continue

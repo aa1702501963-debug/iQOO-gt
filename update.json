@@ -1,6 +1,6 @@
 {
-  "version": "3.8.8",
-  "versionCode": 38008,
-  "zipUrl": "https://github.com/aa1702501963-debug/iQOO-gt/releases/download/module-v3.8.8/iqoo_gt_v3.8.8.zip",
-  "changelog": "v3.8.8：参数页改成更直白的说法；本机没有可写的充电电流节点时，强制最大电流/强制功率/冲刺/节点同步会自动锁定并提示。温度伪装关闭后改为扫描所有进程的 mount namespace 清理残留，补上普通 su 还原路径；实在卸不掉时自动切到“透传”——把伪装值改成真实温度，主页和第三方 App 也能读到真值，不用再重启。"
+  "version": "3.8.9",
+  "versionCode": 38009,
+  "zipUrl": "https://github.com/aa1702501963-debug/iQOO-gt/releases/download/module-v3.8.9/iqoo_gt_v3.8.9.zip",
+  "changelog": "v3.8.9：参数页改成更直白的说法；本机没有可写的充电电流节点时，强制最大电流/强制功率/冲刺/节点同步会自动锁定并提示。温度伪装关闭后改为扫描所有进程的 mount namespace 清理残留，补上普通 su 还原路径；实在卸不掉时自动切到“透传”——把伪装值改成真实温度，主页和第三方 App 也能读到真值，不用再重启。"
 }
