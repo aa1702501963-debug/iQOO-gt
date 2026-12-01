@@ -1,6 +1,6 @@
 {
-  "version": "3.8.9",
-  "versionCode": 38009,
-  "zipUrl": "https://github.com/aa1702501963-debug/iQOO-gt/releases/download/module-v3.8.9/iqoo_gt_v3.8.9.zip",
-  "changelog": "v3.8.9：参数页改成更直白的说法；本机没有可写的充电电流节点时，强制最大电流/强制功率/冲刺/节点同步会自动锁定并提示。温度伪装关闭后改为扫描所有进程的 mount namespace 清理残留，补上普通 su 还原路径；实在卸不掉时自动切到“透传”——把伪装值改成真实温度，主页和第三方 App 也能读到真值，不用再重启。"
+  "version": "3.9.0",
+  "versionCode": 39000,
+  "zipUrl": "https://github.com/aa1702501963-debug/iQOO-gt/releases/download/module-v3.9.0/iqoo_gt_v3.9.0.zip",
+  "changelog": "v3.9.0：温度伪装补上 Android framework 同步（dumpsys battery set/reset）和 battery/uevent，关闭时真正退出模拟，插枪留 15 秒快充握手；WebUI 在刷入/开机时缓存节点、机型、电流节点和能力，首屏不再重复扫描；温度守护从每 0.5 秒全量改成 5 秒轻量检查，配置/状态读取去掉大量 fork，状态/温度/日志轮询降频，CPU 明显下降。另修复守护开机误读主配置导致已开的温度伪装被静默关闭、真实温度被伪装值覆盖、开机后台 reset 竞态、关闭重复 dumpsys、强制电流标准节点误锁、温度开关后状态不刷新、原厂上限 8 秒缓存导致周期性卡顿、接口无超时卡死、卸载不 reset 等问题。"
 }

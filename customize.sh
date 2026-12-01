@@ -160,6 +160,24 @@ if command -v probe_nodes >/dev/null 2>&1; then
 fi
 
 # ============================================================
+#  ④.1 刷入时就把 WebUI 要用的接口缓存好（v3.9.0）
+# ------------------------------------------------------------
+#  旧版 WebUI 每次进入都要重新跑 status 里的节点探测 / 机型识别，
+#  首屏慢，CPU 也高。这里在刷入阶段算一次，之后 WebUI 直接读文件。
+# ============================================================
+ui_print ""
+ui_print "- 正在缓存本机节点与机型接口…"
+# 电流节点先真写原值探测一次；caps 再根据 pwr.cache 判断强制电流是否可用。
+sh "$MODPATH/ext/pwrprobe.sh" scan >/dev/null 2>&1
+sh "$MODPATH/ctl.sh" refreshcaps install >/dev/null 2>&1
+sh "$MODPATH/ext/modelgear.sh" refresh >/dev/null 2>&1
+if [ -f /data/adb/iqoo_gt.caps ]; then
+    ui_print "- 接口缓存完成：$(sed -n 's/^FORCE_NODE_OK=/强制电流可用=/p;s/^EXTRA_NODES=/额外节点=/p' /data/adb/iqoo_gt.caps 2>/dev/null | tr '\n' ' ')"
+else
+    ui_print "- 接口缓存将在首次开机时自动补全"
+fi
+
+# ============================================================
 #  ⑤ 策略引擎状态提示
 # ============================================================
 ui_print ""

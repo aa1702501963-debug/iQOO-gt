@@ -69,6 +69,9 @@ NONVIVO="A2SL A2S NEO11 NEO10S NEO9 Z9T"
 
 # 手动指定的落盘位置（和主配置放同一目录，卸载脚本会一并清掉）
 MGFILE=${MG_OVERRIDE:-/data/adb/iqoo_gt.model}
+# v3.9.0：刷入模块时把自动识别结果写进缓存，WebUI 不再每次开机/进页面都 getprop + 遍历 35 行。
+#  手动指定（MGFILE）仍然优先；缓存只是「自动识别」的答案。
+MGCACHE=${MG_CACHE:-/data/adb/iqoo_gt.modelcache}
 
 gp() {
     _v=$(getprop "$1" 2>/dev/null)
@@ -130,9 +133,17 @@ manual_code() {
 do_detect() {
     # ① 手动指定优先
     _man=$(manual_code)
-    if [ -n "$_man" ]; then
+    if [ -n "$_man" ] && [ "$MG_IGNORE_MANUAL" != "1" ]; then
         _row=$(row_of "$_man")
         [ -n "$_row" ] && { printf '%s\n' "$_row"; return 0; }
+    fi
+
+    # 自动识别缓存：安装时/首次检测时写入；没有缓存才现场 getprop。
+    if [ "$MG_NO_CACHE" != "1" ] && [ -s "$MGCACHE" ]; then
+        _row=$(head -n1 "$MGCACHE" 2>/dev/null)
+        case "$_row" in
+            *'|'*'|'*'|'*'|'*) printf '%s\n' "$_row"; return 0 ;;
+        esac
     fi
 
     _m1=$(norm "$(gp ro.product.vendor.model)")
@@ -188,6 +199,18 @@ EOF
         "$_src" "$_cur" "$_cnt" "$_c" "$_n" "$_w" "$_ma" "$_t" "$(printf '%s' "$_items" | cut -c2-)"
 }
 
+# 重新计算自动识别并写入缓存。安装器 / 开机时调用一次即可。
+do_refresh() {
+    # 手动指定不写进自动缓存，否则用户点「恢复自动」后仍会读到手动那一行。
+    _r=$(MG_NO_CACHE=1 MG_IGNORE_MANUAL=1 do_detect)
+    case "$_r" in
+        *'|'*'|'*'|'*'|'*) printf '%s\n' "$_r" > "$MGCACHE.tmp" 2>/dev/null && mv -f "$MGCACHE.tmp" "$MGCACHE" 2>/dev/null ;;
+        *) return 1 ;;
+    esac
+    chmod 644 "$MGCACHE" 2>/dev/null
+    printf '%s\n' "$_r"
+}
+
 case "$1" in
     detect)
         do_detect
@@ -200,6 +223,9 @@ case "$1" in
         ;;
     json)
         do_json
+        ;;
+    refresh)
+        do_refresh
         ;;
     has)
         [ -n "$(has_code "$(norm "$2")")" ] && echo 1 || echo 0
@@ -218,7 +244,7 @@ case "$1" in
         echo "已恢复自动识别"
         ;;
     *)
-        echo "用法: modelgear.sh {detect|list|json|has <代码>|set <代码>|clear}"
+        echo "用法: modelgear.sh {detect|list|json|refresh|has <代码>|set <代码>|clear}"
         ;;
 esac
 exit 0

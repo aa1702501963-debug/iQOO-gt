@@ -2,7 +2,7 @@
  * Vivo iQOO充电管理、温度伪装 —— WebUI 前端
  * 作者：雪花
  * 结构：首页 4 个大按钮 → 二级列表 → 三级详情 → 四级节点/高级
- * 刷新：状态 1 秒 / 温度面板与日志 0.5 秒
+ * 刷新：状态 2 秒 / 温度面板 5 秒 / 日志 10 秒
  * ============================================================= */
 (function () {
   'use strict';
@@ -10,7 +10,7 @@
   var $ = function (id) { return document.getElementById(id); };
   var APP_NAME = 'Vivo iQOO充电管理';
   var APP_FULL = 'Vivo iQOO充电管理、温度伪装';
-  var APP_VER = 'v3.8.9';
+  var APP_VER = 'v3.9.0';
 
   /* ---------------- KSU / APatch 桥接探测 ---------------- */
   var KSU = null;
@@ -40,6 +40,7 @@
   var tpTimer = null;
   var tpBusy = false;
   var logTimer = null;
+  var logEveryCur = 0;
   var logBusy = false;
   var tickTimer = null;
   var chartRaf = null;
@@ -179,10 +180,24 @@
     var q = qs(params || {});
     if (KSU && path === API) { return execKsu(q).then(parse); }
     var url = path + (path.indexOf('?') >= 0 ? '&' : '?') + q;
-    return fetch(url, { cache: 'no-store' }).then(function (r) {
+    /* v3.9.0：接口偶尔会卡在 shell/文件锁上，旧版 fetch 没有超时，
+       一次挂住就让 pollBusy 永远为真，整个首页再也不刷新。
+       12 秒超时后 abort，下一拍还能继续。 */
+    var _ctl = (typeof AbortController !== 'undefined') ? new AbortController() : null;
+    var _tid = _ctl ? setTimeout(function () { try { _ctl.abort(); } catch (e) {} }, 12000) : null;
+    var _opt = { cache: 'no-store' };
+    if (_ctl) { _opt.signal = _ctl.signal; }
+    function _done() { if (_tid) { clearTimeout(_tid); _tid = null; } }
+    return fetch(url, _opt).then(function (r) {
       if (!r.ok) { throw new Error('HTTP ' + r.status); }
       return r.text();
-    }).then(parse);
+    }).then(parse).then(function (v) {
+      _done(); return v;
+    })['catch'](function (e) {
+      _done();
+      if (e && e.name === 'AbortError') { throw new Error('请求超时'); }
+      throw e;
+    });
   }
 
   function call(params) { return get(API, params); }
@@ -563,8 +578,11 @@
     for (var i = 0; i < tpLast.zones.length; i++) {
       if (num(tpLast.zones[i].on, 0) === 1) { n++; }
     }
-    var base = n ? ('已开 ' + n + ' 项') : '未开启';
-    if (num((last || {}).tempMount, 0) > 0) {
+    // 现在只保留电池一路，不再显示“已开 1 项”。
+    var base = n ? '已开启' : '未开启';
+    /* v3.9.0：开启时现在会同时挂 battery/temp 和 battery/uevent，tempMount=2 是正常。
+       只有「开关已关但还有挂载」才算残留，否则首页会天天显示“有残留”。 */
+    if (num((last || {}).tempMount, 0) > 0 && n === 0) {
       base += num((last || {}).tempPass, 0) === 1 ? ' · 兼容模式' : ' · 有残留';
     }
     return base;
@@ -626,7 +644,7 @@
    * 这样界面拿到的永远是「一份完整的状态对象」，业务代码不用改。
    * ============================================================= */
   var SNAP_EVERY = 1;        /* 每 N 次轮询走快照 */
-  var FULL_EVERY = 10;       /* 每 N 次轮询走一次完整 status（10 × 1s = 10s） */
+  var FULL_EVERY = 15;       /* 每 N 次轮询走一次完整 status（15 × 2s = 30s） */
   var pollTick = 0;
   var snapFail = 0;          /* 连续快照失败次数，超阈值就退回全量 */
   /* v3.8.7：参数页输入保护。轮询每秒把后端旧值写回输入框，
@@ -698,6 +716,7 @@
   function loadTp(silent) {
     /* 同一时刻只允许一个 tpget 在飞：0.5 秒定时器 + 状态刷新会叠加，
        旧代码可能同时有 3~4 个 shell 在跑，越积越卡 */
+    if (silent && document.hidden) { return Promise.resolve(null); }
     if (tpBusy) { return Promise.resolve(null); }
     tpBusy = true;
     return call({ act: 'tpget' }).then(function (o) {
@@ -712,6 +731,7 @@
   }
 
   function loadLog() {
+    if (document.hidden) { return Promise.resolve(null); }
     if (logBusy) { return Promise.resolve(null); }
     logBusy = true;
     return call({ act: 'log', n: 200 }).then(function (o) {
@@ -845,7 +865,7 @@
 
   /* v2.3：只在文字真的变了才写 DOM。
      直接 el.textContent = x 即使值相同也会让浏览器标记为「可能变更」，
-     0.5 秒一次 × 十几个节点 × 五个温度区，累积起来就是可感知的卡顿。 */
+     高频刷新 × 十几个节点，累积起来就是可感知的卡顿。 */
   function setTxt(el, v) {
     var s = String(v);
     if (el.textContent !== s) { el.textContent = s; }
@@ -905,7 +925,7 @@
       document.querySelectorAll('[data-ztotal="' + k + '"]').forEach(function (el) { setTxt(el, z ? num(z.total, 0) : 0); });
       document.querySelectorAll('[data-zok="' + k + '"]').forEach(function (el) { setTxt(el, z ? num(z.ok, 0) : 0); });
       document.querySelectorAll('[data-zrange="' + k + '"]').forEach(function (el) {
-        /* 用户正在拖 / 正在聚焦输入时不要回写，否则一拖就被 0.5 秒刷新拉回去 */
+        /* 用户正在拖 / 正在聚焦输入时不要回写，否则一拖就被轮询刷新拉回去 */
         if (document.activeElement === el) { return; }
         if (el.getAttribute('data-drag') === '1') { return; }
         var tv = z ? num(z.t, 38) : 38;
@@ -936,6 +956,10 @@
     }).then(function (o) {
       if (o && o.ok === 1) {
         if (o.data && o.data.zones) { renderTp(o.data); } else { loadTp(true); }
+        /* v3.9.0：开关会改变 tpoffActive / tempMount，必须补一次完整 status，
+           否则下一次快照合并时首页还可能按旧状态把伪装值当成真实温度。 */
+        guardFull();
+        refresh(true, true).catch(function () {});
         toast(on ? (zoneName + '伪装已开启') : (zoneName + '伪装已关闭'));
       } else {
         toast((o && (o.err || o.msg)) || '设置失败', true);
@@ -1052,14 +1076,17 @@
        tpNodes（节点详情）主键是「重新检测」，不能被 0.5 秒轮询覆盖掉，
        否则刚跑完一次检测又被旧的 tpLast 刷回去，看起来像点了没反应。 */
     if (hasSheet('tp') || hasSheet('tpZone') || currentPage === 'home') {
-      if (!tpTimer) { tpTimer = setInterval(function () { loadTp(true); }, 1000); }
+      if (!tpTimer) { tpTimer = setInterval(function () { loadTp(true); }, 5000); }
     } else if (tpTimer) {
       clearInterval(tpTimer); tpTimer = null;
     }
-    if (hasSheet('log') || currentPage === 'home') {
-      if (!logTimer) { logTimer = setInterval(loadLog, 1500); }
-    } else if (logTimer) {
-      clearInterval(logTimer); logTimer = null;
+    /* v3.9.0：日志不再 1.5 秒拉一次。首页 10 秒，打开日志面板 3 秒；
+       日志本身是低频内容，拉这么勤只会白烧 CPU。 */
+    var logEvery = hasSheet('log') ? 3000 : (currentPage === 'home' ? 10000 : 0);
+    if (logEvery !== logEveryCur) {
+      if (logTimer) { clearInterval(logTimer); logTimer = null; }
+      logEveryCur = logEvery;
+      if (logEvery > 0) { logTimer = setInterval(loadLog, logEvery); }
     }
     /* 功率曲线：改成每帧重画，而不是只跟着 0.5 秒的状态刷新画，
        这样平移、呼吸、区域渐变都是连贯的，不会一卡一卡 */
@@ -1089,7 +1116,7 @@
     if (top.name === 'mode') { updateModeSheet(top.el); }
     else if (top.name === 'modeDetail') { updateModeDetail(top.el); }
     else if (top.name === 'tp' || top.name === 'tpZone') {
-      /* 温度面板自己有 0.5 秒的 tpTimer，这里不重复触发 */
+      /* 温度面板自己有 5 秒的 tpTimer，这里不重复触发 */
     }
     else if (top.name === 'chart') { drawPwChart(); updateChartMeta(); }
     else if (top.name === 'tools') { updateToolsSheet(top.el); }
@@ -1642,7 +1669,7 @@
       frow('pRamp', '电流爬升步长', '每次调整的幅度，越小越稳', 'mA', num(o.rampStep, 0)) +
       frow('pSched', '熄屏后延迟', '熄屏多久开始接管', '秒', num(o.schedOffDelay, 60)) +
       '</div></div>' +
-      '<div class="note">这些是全局兜底参数；功率和温度线只对「自己调」档生效，其它档位用各自的固定参数。改完点保存，0.5 秒内生效，<b>不会切换当前档位</b>；不确定就点「恢复当前值」。</div>';
+      '<div class="note">这些是全局兜底参数；功率和温度线只对「自己调」档生效，其它档位用各自的固定参数。改完点保存，几秒内生效，<b>不会切换当前档位</b>；不确定就点「恢复当前值」。</div>';
     var foot = '<button id="btnResetP" class="btn btn-ghost">恢复当前值</button>' +
       '<button id="btnSaveP" class="btn btn-primary">保存参数</button>';
     openSheet('params', '高级参数', '不懂就别乱改，默认值最稳', body, foot, function (el) {
@@ -1770,11 +1797,11 @@
 
   /* ---------------- 温度伪装面板 ---------------- */
   function openTpPanel() {
-    var body = '<div class="sec"><div class="sec-title">五路温度 · 0.5 秒刷新</div>' +
+    var body = '<div class="sec"><div class="sec-title">电池温度 · 5 秒刷新</div>' +
       '<div class="tp-top" id="tpTop">' + tpTopHTML() + '</div>' +
       '<div class="note" style="margin-top:9px">这里就是系统此刻读到的温度；开了伪装后，显示的是模块让系统看到的温度。</div>' +
       '<div id="tpNs" class="note" style="margin-top:9px">正在检测生效范围…</div></div>' +
-      '<div class="sec" style="margin-top:12px"><div class="sec-title">每一路单独设置</div><div id="tpList">' + tpRowsHTML() + '</div>' +
+      '<div class="sec" style="margin-top:12px"><div class="sec-title">电池温度开关</div><div id="tpList">' + tpRowsHTML() + '</div>' +
       '<div class="note">开关打开后，模块会让系统读到你设定的温度；真实温度仍用于保护，不会把手机烧了。点某一行可以单独调目标值和看接管方式。</div></div>';
     var foot = '<button id="btnTpAllOff" class="btn btn-danger">全部关闭并还原</button>' +
       '<button id="btnTpSafe" class="btn btn-ghost">强制还原</button>' +
@@ -1803,7 +1830,7 @@
       if (all) {
         all.onclick = function () {
           call({ act: 'tpalloff' }).then(function (o) {
-            if (o && o.ok === 1) { toast('已全部关闭并还原真实温度'); loadTp(true); }
+            if (o && o.ok === 1) { toast('已全部关闭并还原真实温度'); guardFull(); loadTp(true); refresh(true, true).catch(function () {}); }
             else { toast((o && (o.err || o.msg)) || '关闭失败', true); }
           }).catch(function (e) { toast('关闭失败：' + (e.message || e), true); });
         };
@@ -1815,7 +1842,7 @@
         safe.onclick = function () {
           if (!window.confirm('强制还原会用备份把温度写回真实值。\n如果之前没有开过伪装，这个操作不会改变任何东西。\n继续？')) { return; }
           call({ act: 'tpsafe' }).then(function (o) {
-            if (o && o.ok === 1) { toast(o.msg || '已强制还原'); loadTp(true); }
+            if (o && o.ok === 1) { toast(o.msg || '已强制还原'); guardFull(); loadTp(true); refresh(true, true).catch(function () {}); }
             else { toast((o && (o.err || o.msg)) || '强制还原失败', true); }
           }).catch(function (e) { toast('强制还原失败：' + (e.message || e), true); });
         };
@@ -2991,7 +3018,7 @@
   }
 
   function openLogPanel() {
-    var body = '<div class="sec"><div class="sec-title">运行日志 · 0.5 秒刷新</div>' +
+    var body = '<div class="sec"><div class="sec-title">运行日志 · 3 秒刷新</div>' +
       '<pre id="logBoxSheet" class="logbox">读取中…</pre>' +
       '<div class="note" style="margin-top:9px">日志里出现「充电被限流憋停了」是低温档的防停充保护在工作，不是报错。</div></div>';
     var foot = '<button id="logClear" class="btn btn-danger">清空日志</button>' +
@@ -3387,7 +3414,7 @@
     loadTp(true).catch(function () {});
     /* 首屏数据先出来，再在后台查更新；后端有 30 分钟缓存 */
     setTimeout(autoCheckUpdate, 1200);
-    statusTimer = setInterval(function () { refresh(true).catch(function () {}); }, 1000);
+    statusTimer = setInterval(function () { refresh(true).catch(function () {}); }, 2000);
     window.addEventListener('resize', function () { if (currentPage === 'home') { drawPwChart(); } });
   }
 

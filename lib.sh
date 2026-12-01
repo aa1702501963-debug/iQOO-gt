@@ -36,6 +36,8 @@ SNAP=${CC_SNAP:-/data/adb/iqoo_gt.snapshot.json}
 #  $NODES 每行 KEY=PATH；PATH 只允许 [A-Za-z0-9_/.-]，含其它字符的整行丢弃。
 #  键：VOT DCHG KEEPSOC BAT USB CMS VFCS PROTO（VOT 先算，其余默认值引用 $VOT）
 NODES=${CC_NODES:-/data/adb/iqoo_gt.nodes}
+# 安装/开机时算好的能力缓存。WebUI 只读这个文件，不再每次 status 都探测节点。
+CAPS=${CC_CAPS:-/data/adb/iqoo_gt.caps}
 POLICY_FILE=${CC_POLICY:-/data/adb/iqoo_gt.policies.json}
 AI_CONF=/data/adb/iqoo_gt.ai.conf
 AI_REQ=/data/adb/iqoo_gt.ai-req.json
@@ -114,6 +116,158 @@ load_nodes() {
     PROTO=${_n_proto:-$VFCS/debug_chg_protocol_support}     # 协议位图（0 = 不干预）
 }
 load_nodes
+
+# ============================================================
+#  安装期 / 开机期能力缓存（v3.9.0）
+# ------------------------------------------------------------
+#  以前 ctl.sh status 每次都要：
+#    · boost_nodes_probe 逐个节点 cat
+#    · 扫描 /proc/*/mountinfo 数温度挂载
+#  WebUI 每进一次、每轮询一次都重复这些探测，首屏慢、CPU 也高。
+#  现在刷入模块和每次开机时算一次，写到 /data/adb/iqoo_gt.caps；
+#  status 只读缓存，只有缓存缺失时才回退探测。
+# ============================================================
+caps_load() {
+    CAP_FORCE=""; CAP_EXTRA=""; CAP_DUMPSYS=""; CAP_UEVENT=""; CAP_BAT=""
+    [ -f "$CAPS" ] || return 1
+    while IFS='=' read -r _ck _cv; do
+        case "$_ck" in
+            FORCE_NODE_OK) case "$_cv" in 0|1) CAP_FORCE=$_cv ;; esac ;;
+            EXTRA_NODES)   case "$_cv" in ''|*[!0-9]*) ;; *) CAP_EXTRA=$_cv ;; esac ;;
+            DUMPSYS)       case "$_cv" in 0|1) CAP_DUMPSYS=$_cv ;; esac ;;
+            UEVENT)        case "$_cv" in 0|1) CAP_UEVENT=$_cv ;; esac ;;
+            BAT)           case "$_cv" in /sys/*) CAP_BAT=$_cv ;; esac ;;
+        esac
+    done < "$CAPS"
+    # nodes 文件缺失/被清掉时，至少让 status 的 BAT 路径和刷入时缓存一致，
+    # 不要在 bms 机型上退回不存在的 battery 目录。
+    if [ -n "$CAP_BAT" ] && [ ! -e "$BAT/capacity" ]; then
+        BAT=$CAP_BAT
+    fi
+    return 0
+}
+
+# nodes 不存在时生成；已存在时只在缺少 BAT 时补一行，绝不覆盖用户/AI 写过的键。
+caps_init_nodes() {
+    # 0 字节的 nodes 视为没有（旧版本可能留下一空文件，导致 BAT/USB 全走默认路径）。
+    # 非空文件不覆盖用户/AI 的设置，但旧版只写了温度 zone、没有 BAT=；
+    # 这里只在缺 BAT 时补一行，避免 bms/batt 机型升级后仍去读不存在的 battery。
+    if [ -s "$NODES" ]; then
+        grep -q '^BAT=..*' "$NODES" 2>/dev/null && return 0
+        _cin_bat=""
+        for _cin_b in battery bms batt; do
+            if [ -r "/sys/class/power_supply/$_cin_b/capacity" ]; then
+                _cin_bat="/sys/class/power_supply/$_cin_b"
+                break
+            fi
+        done
+        [ -n "$_cin_bat" ] && printf '\nBAT=%s\n' "$_cin_bat" >> "$NODES" 2>/dev/null
+        load_nodes
+        return 0
+    fi
+    _cin_bat=""
+    for _cin_b in battery bms batt; do
+        if [ -r "/sys/class/power_supply/$_cin_b/capacity" ]; then
+            _cin_bat="/sys/class/power_supply/$_cin_b"
+            break
+        fi
+    done
+    [ -n "$_cin_bat" ] || _cin_bat="/sys/class/power_supply/battery"
+    {
+        echo "# 刷入模块时自动识别的节点；想改可在这里改，CAPS 会在下次开机重算"
+        echo "BAT=$_cin_bat"
+        [ -d /sys/class/power_supply/usb ] && echo "USB=/sys/class/power_supply/usb"
+        [ -d /sys/class/cms_class ] && echo "CMS=/sys/class/cms_class"
+        [ -d /sys/class/vfcs_class ] && echo "VFCS=/sys/class/vfcs_class"
+        [ -d /sys/kernel/debug/pmic-votable ] && echo "VOT=/sys/kernel/debug/pmic-votable"
+        [ -d /sys/kernel/debug/pmic-votable/DCHG_FCC ] && echo "DCHG=/sys/kernel/debug/pmic-votable/DCHG_FCC"
+        [ -d /sys/kernel/debug/pmic-votable/KEEP_CHG_SOC ] && echo "KEEPSOC=/sys/kernel/debug/pmic-votable/KEEP_CHG_SOC"
+        # 有 vivo DCHG 通道时不要再自动挂一个通用 PWR：
+        # 守护会优先用 DCHG，但 GEN_PWR_ORIG 仍会被记录/还原，可能把用户
+        # 后来改过的电流上限写回旧值。通用 PWR 只在没有 DCHG 的机型上补。
+        if [ ! -d /sys/kernel/debug/pmic-votable/DCHG_FCC ]; then
+            _cin_pw_done=0
+            # 优先用刷入时 pwrprobe 真写验证过的节点和单位（cache 第一行）。
+            # 只按名字猜 _ma 会把 mA 节点当 µA，电流直接差 1000 倍。
+            if [ -s /data/adb/vfcs9run/pwr.cache ]; then
+                IFS='|' read -r _cin_pw _cin_pu _cin_pma _cin_porig < /data/adb/vfcs9run/pwr.cache
+                case "$_cin_pu" in
+                    uA|ua) _cin_unit=ua ;;
+                    mA|ma) _cin_unit=ma ;;
+                    *)     _cin_unit="" ;;
+                esac
+                if [ -n "$_cin_pw" ] && [ -n "$_cin_unit" ] && [ -w "$_cin_pw" ]; then
+                    echo "PWR=$_cin_pw"
+                    echo "PWR_UNIT=$_cin_unit"
+                    _cin_pw_done=1
+                fi
+            fi
+            [ "$_cin_pw_done" = "1" ] || for _cin_p in \
+                "$_cin_bat/constant_charge_current_max" \
+                /sys/class/power_supply/battery/charge_control_limit \
+                /sys/class/cms_class/fchg_fcc_ma; do
+                [ -w "$_cin_p" ] || continue
+                echo "PWR=$_cin_p"
+                # 名字带 _ma 的节点是 mA，其余按 µA；单位写错会把电流放大/缩小 1000 倍。
+                case "$_cin_p" in
+                    *_ma) echo "PWR_UNIT=ma" ;;
+                    *)    echo "PWR_UNIT=ua" ;;
+                esac
+                break
+            done
+        fi
+    } > "$NODES.tmp" 2>/dev/null && mv -f "$NODES.tmp" "$NODES" 2>/dev/null
+    chmod 644 "$NODES" 2>/dev/null
+    load_nodes
+}
+
+# 快速判断「强制电流 / 强制功率」到底有没有可写入口。
+# 不再只看 DCHG：很多新机型 / 非 vivo 机型走标准 current_max，
+# pwrprobe 已经验证过能写，但旧逻辑仍把开关锁死。
+force_node_ok_probe() {
+    if [ -w "$DCHG/force_val" ] && [ -w "$DCHG/force_active" ]; then echo 1; return 0; fi
+    if [ -n "$GEN_PWR" ] && [ -w "$GEN_PWR" ]; then echo 1; return 0; fi
+    if [ -s /data/adb/vfcs9run/pwr.cache ]; then
+        # 缓存可能来自旧版本/已失效节点，必须确认第一行节点现在仍然可写。
+        _fop_c=$(awk -F'|' 'NR==1{print $1}' /data/adb/vfcs9run/pwr.cache 2>/dev/null)
+        [ -n "$_fop_c" ] && [ -w "$_fop_c" ] && { echo 1; return 0; }
+    fi
+    for _fop in \
+        "$BAT/constant_charge_current_max" \
+        "$BAT/constant_charge_current" \
+        "$BAT/charge_control_limit" \
+        "$CMS/constant_charge_current_max" \
+        "$CMS/fchg_fcc_ma" \
+        "$VFCS/fchg_fcc_ma"; do
+        [ -w "$_fop" ] && { echo 1; return 0; }
+    done
+    echo 0
+}
+
+caps_refresh() {
+    _cr_src=${1:-boot}
+    caps_init_nodes
+    _cr_force=$(force_node_ok_probe 2>/dev/null || echo 0)
+    case "$_cr_force" in 0|1) ;; *) _cr_force=0 ;; esac
+    _cr_extra=$(boost_nodes_probe 2>/dev/null || echo 0)
+    case "$_cr_extra" in ''|*[!0-9]*) _cr_extra=0 ;; esac
+    _cr_dump=0
+    command -v dumpsys >/dev/null 2>&1 && _cr_dump=1
+    _cr_uev=0
+    [ -e "$BAT/uevent" ] && _cr_uev=1
+    {
+        echo "CAP_VER=1"
+        echo "CAP_TS=$(date +%s 2>/dev/null || echo 0)"
+        echo "CAP_SRC=$_cr_src"
+        echo "FORCE_NODE_OK=$_cr_force"
+        echo "EXTRA_NODES=$_cr_extra"
+        echo "DUMPSYS=$_cr_dump"
+        echo "UEVENT=$_cr_uev"
+        echo "BAT=$BAT"
+    } > "$CAPS.tmp" 2>/dev/null && mv -f "$CAPS.tmp" "$CAPS" 2>/dev/null
+    chmod 644 "$CAPS" 2>/dev/null
+    return 0
+}
 
 # jq 封装：jq 不再随模块分发（zip 里没有 bin/jq），首次用「创造模式」时由
 #   ctl.sh ensure-jq 从 CDN 下载到 $JQ_CACHE 并校验 SHA-256；缺失时策略功能自动跳过。
@@ -240,15 +394,31 @@ ensure_conf() { [ -f "$CONF" ] || conf_defaults; }
 # 独立于主 CONF：主模块不依赖增强层存在，增强层缺席时全部返回默认值。
 EXT_CONF=${EXT_CONF:-/data/adb/iqoo_gt.ext.conf}
 conf_get_ext() {
-    v=$(sed -n "s/^$1=//p" "$EXT_CONF" 2>/dev/null | head -n1)
-    [ -n "$v" ] && { echo "$v"; return; }
+    # v3.9.0：和 state_get 一样改成内建 read，避免每次 sed+head 两个进程。
+    # 守护每 3 秒要读几十个配置，旧实现光这一项就 100+ fork。
+    _cge_key=$1
+    if [ -f "$EXT_CONF" ]; then
+        while IFS='=' read -r _cge_k _cge_v; do
+            if [ "$_cge_k" = "$_cge_key" ]; then
+                [ -n "$_cge_v" ] && { printf '%s\n' "$_cge_v"; return 0; }
+                break
+            fi
+        done < "$EXT_CONF"
+    fi
     echo "${2:-}"
 }
 
 
 conf_get() {
-    v=$(sed -n "s/^$1=//p" "$CONF" 2>/dev/null | head -n1)
-    [ -n "$v" ] && { echo "$v"; return; }
+    _cg_key=$1
+    if [ -f "$CONF" ]; then
+        while IFS='=' read -r _cg_k _cg_v; do
+            if [ "$_cg_k" = "$_cg_key" ]; then
+                [ -n "$_cg_v" ] && { printf '%s\n' "$_cg_v"; return 0; }
+                break
+            fi
+        done < "$CONF"
+    fi
     echo "${2:-}"
 }
 
@@ -262,7 +432,20 @@ conf_set() {
 }
 
 # ---------------- 运行态 ----------------
-state_get() { sed -n "s/^$1=//p" "$STATE" 2>/dev/null | head -n1; }
+state_get() {
+    # ★ v3.9.0：status 一次要读 20 多个 state 键，旧实现每次 fork sed+head，
+    #   单次 status 光这里就 40+ 个进程，是 WebUI 首屏慢/CPU 高的隐形大头。
+    #   改成 shell 内建 read 遍历；state 文件很小，比 fork 快一个数量级。
+    [ -f "$STATE" ] || return 0
+    _sg_key=$1
+    while IFS='=' read -r _sg_k _sg_v; do
+        if [ "$_sg_k" = "$_sg_key" ]; then
+            printf '%s\n' "$_sg_v"
+            return 0
+        fi
+    done < "$STATE"
+    return 0
+}
 state_set() {
     touch "$STATE"
     if grep -q "^$1=" "$STATE" 2>/dev/null; then
@@ -326,15 +509,17 @@ ensure_votable() {
 force_on() {
     case "$1" in ''|*[!0-9]*) return 1 ;; esac
     if [ -d "$DCHG" ]; then
-        echo "$1" > "$DCHG/force_val" 2>/dev/null || return 1
-        echo 1 > "$DCHG/force_active" 2>/dev/null || return 1
+        echo "$1" > "$DCHG/force_val" 2>/dev/null
+        echo 1 > "$DCHG/force_active" 2>/dev/null
         _val=$(rd "$DCHG/force_val")
         _active=$(rd "$DCHG/force_active")
-        [ "$_active" = "1" ] && [ "$_val" = "$1" ] || {
-            echo 0 > "$DCHG/force_active" 2>/dev/null
-            return 1
-        }
-        return 0
+        if [ "$_active" = "1" ] && [ "$_val" = "$1" ]; then
+            return 0
+        fi
+        echo 0 > "$DCHG/force_active" 2>/dev/null
+        # DCHG 存在但驱动拒写时，别再直接失败；有通用 PWR 节点就回退。
+        gen_pwr_on "$1"
+        return $?
     fi
     gen_pwr_on "$1"
 }
@@ -604,7 +789,9 @@ screen_state() {
         read -r _ct _cv < "$SCREEN_CACHE" 2>/dev/null
         case "$_ct" in ''|*[!0-9]*) _ct=0 ;; esac
         _age=$(( _now - _ct ))
-        if [ "$_age" -ge 0 ] && [ "$_age" -lt 2 ] && [ -n "$_cv" ]; then
+        # v3.9.0：从 2 秒放宽到 10 秒。控制拍 3 秒，旧值等于每拍都拉一次
+        # dumpsys power（ART 进程，单次 0.2~0.5 秒），是常驻 CPU 的另一个大头。
+        if [ "$_age" -ge 0 ] && [ "$_age" -lt 10 ] && [ -n "$_cv" ]; then
             echo "$_cv"
             [ "$_cv" = "on" ] && return 0
             [ "$_cv" = "off" ] && return 1
@@ -640,14 +827,17 @@ natural_fcc() {
 # ---------------- 官方「充电上限」= 伪直驱开关 ----------------
 #  ★ 性能：网页端每秒调 status，`settings get` 每次都要拉一个 ART 进程（0.2~0.4s）。
 #    这里做 8 秒 mtime 缓存（文件内容 = "时间戳 值"），自己写的时候同步刷新。
-UPPER_CACHE=/data/adb/iqoo_gt.upper
+UPPER_CACHE=${CC_UPPER:-/data/adb/iqoo_gt.upper}
 upper_cur() {
     if [ -f "$UPPER_CACHE" ]; then
         _t=""; _v=""
         read -r _t _v < "$UPPER_CACHE" 2>/dev/null
         case "$_t" in ''|*[!0-9]*) _t=0 ;; esac
         _age=$(( $(date +%s) - _t ))
-        if [ "$_age" -ge 0 ] && [ "$_age" -lt 8 ] && [ -n "$_v" ]; then
+        # v3.9.0：原来只有 8 秒缓存，网页每 8 秒就要 `settings get` 拉起一次
+        # app_process（实测 0.2~0.4 秒），首屏/轮询都会周期性卡一下。
+        # 原厂上限是用户很少改的设置，缓存 5 分钟；模块自己改会立即刷新缓存。
+        if [ "$_age" -ge 0 ] && [ "$_age" -lt 300 ] && [ -n "$_v" ]; then
             echo "$_v"; return 0
         fi
     fi
@@ -932,22 +1122,36 @@ real_temp() {
 # 只认挂载源在 /data/adb/iqoo_gt.tpfs 下的条目；旧版/异常退出留下的也能数出来。
 spoof_mount_count() {
     _smfs=${TP_FS:-/data/adb/iqoo_gt.tpfs}
-    # v3.8.8：不能只看 self + PID 1。部分 Root 方案把挂载留在子进程的
-    # mount namespace，系统服务读得到、模块却以为干净。这里扫所有进程，
-    # 有重复挂载点会 sort -u，不会重复计数。
-    _smc=$(
-        for _smf in /proc/[0-9]*/mountinfo; do
-            [ -r "$_smf" ] || continue
-            awk -v p="$_smfs/" 'index($0,p){print $5}' "$_smf" 2>/dev/null
-        done | sort -u | wc -l | tr -d ' '
-    )
-    case "$_smc" in ''|*[!0-9]*) _smc=0 ;; esac
-    # 老内核/受限环境没有 mountinfo 时退回 /proc/mounts
-    if [ "$_smc" = "0" ] && [ -r /proc/mounts ]; then
+    # ★ v3.9.0：WebUI 的 status 不再扫 /proc/*/mountinfo（几百个进程时单次
+    #   0.2~0.5 秒，是首屏慢的主要来源之一）。这里只数「当前进程 + PID 1」
+    #   两个必然能看到的 namespace，再补上模块自己的挂载记录。
+    #   真正卸载时的全进程扫描仍在 tpspoof.sh 的 restore_all 里，关伪装不受影响。
+    _smc=0
+    _smseen=""
+    for _smf in /proc/self/mounts /proc/1/mounts; do
+        [ -r "$_smf" ] || continue
         while read -r _sms _smt _smrest; do
-            case "$_sms" in "$_smfs"/*) _smc=$((_smc + 1)) ;; esac
-        done < /proc/mounts
+            case "$_sms" in
+                "$_smfs"/*)
+                    # 同一个挂载会同时出现在 /proc/self 和 /proc/1；不去重会把
+                    # 1 处残留报成 2 处，首页提示跟着错。
+                    case " $_smseen " in
+                        *" $_smt "*) ;;
+                        *) _smseen="$_smseen $_smt" ;;
+                    esac ;;
+            esac
+        done < "$_smf"
+    done
+    for _smt in $_smseen; do _smc=$((_smc + 1)); done
+    # 有记录但当前命名空间看不到，也算残留（可能挂在 init/子进程 ns）
+    if [ -f "${MODDIR:-/data/adb/modules/iqoo_gt}/ext/run/mounted" ]; then
+        while IFS='|' read -r _smp _smsrc; do
+            [ -n "$_smp" ] || continue
+            case " $_smseen " in *" $_smp "*) continue ;; esac
+            _smc=$((_smc + 1))
+        done < "${MODDIR:-/data/adb/modules/iqoo_gt}/ext/run/mounted"
     fi
+    case "$_smc" in ''|*[!0-9]*) _smc=0 ;; esac
     echo "$_smc"
 }
 
@@ -989,10 +1193,10 @@ real_temp_cached() {
 #     依赖全局：MODE MODE_NAME DIRECT DM（daemon 主循环维护）
 #     不调用任何会 fork 的函数（$(cmd) 也会 fork 子 shell）。
 #
-#  ★ 只写「每 0.5 秒会变」的读数。
+#  ★ 只写「每 1 秒会变」的读数。
 #    像 effTUp / effPwrCap / upper / fanOk 这类慢变元数据不放进快照，
-#    它们继续由 ctl.sh status 提供，但前端把那种调用的频率从 0.5 秒
-#    降到 3 秒（降 6 倍），面板需要时再立即查一次。
+#    它们继续由 ctl.sh status 提供，但前端把那种调用的频率从
+#    0.5 秒降到 30 秒（降 60 倍），面板需要时再立即查一次。
 #    这样既保住了正确性，又把最重的开销压下去。
 # ============================================================
 snapshot_write() {
@@ -1034,9 +1238,16 @@ snapshot_write() {
     _sw_tempid="${_sw_sgn}${_sw_tbv}"
     _sw_tempc="${_sw_sgn}$(( _sw_tbv / 10 )).$(( _sw_tbv % 10 ))"
 
-    printf '{"ok":1,"snap":1,"ts":%s,"mode":%s,"modeName":"%s","temp":%s,"tempC":%s,"soc":%s,"vbat":%s,"ibat":%s,"pw":%s,"pwin":%s,"usbOnline":%s,"direct":%s,"daemon":%s,"status":"%s","socLimit":%s,"socHold":%s}' \
+    # ★ v3.9.0：快照也带 realTemp。旧版真实温度只在完整 status 里更新，
+    #   温度面板每 5 秒刷新时仍可能看到 10~30 秒前的旧值。
+    _sw_rt=$_sw_tb
+    if [ "${TEMP_REAL:-0}" = "1" ]; then
+        case "${TB:-}" in ''|*[!0-9]*) _sw_rt="";; *) _sw_rt=$TB;; esac
+    fi
+
+    printf '{"ok":1,"snap":1,"ts":%s,"mode":%s,"modeName":"%s","temp":%s,"tempC":%s,"realTemp":%s,"soc":%s,"vbat":%s,"ibat":%s,"pw":%s,"pwin":%s,"usbOnline":%s,"direct":%s,"daemon":%s,"status":"%s","socLimit":%s,"socHold":%s}' \
         "$_sw_ts" "${MODE:-4}" "${MODE_NAME:-交给手机}" \
-        "$_sw_tempid" "$_sw_tempc" \
+        "$_sw_tempid" "$_sw_tempc" "${_sw_rt:-0}" \
         "${_sw_soc:-0}" "$_sw_vm" "$_sw_im" "$_sw_pw" "$_sw_pwin" "${_sw_uon:-0}" \
         "${DIRECT:-0}" "${DM:-0}" "${_sw_st:-Unknown}" \
         "${SOC_LIM:-0}" "${SOC_HOLD:-0}" \

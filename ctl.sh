@@ -242,6 +242,8 @@ valid_val() {   # $1=KEY $2=VALUE
 
 case "$1" in
     status)
+        # v3.9.0：能力缓存（安装/开机时算好）优先；没有缓存才回退探测。
+        caps_load >/dev/null 2>&1 || true
         # ★ 性能：网页端每秒调用本命令，原来共有 ~30 次 fork 与 2 次 app_process 启动
         #   （`settings get` 会拉起一个 ART 进程，单次约 0.2~0.4 秒）。
         #   现在：① 配置一次性读进变量 ② upper_cur 只调一次 ③ 读数用内建 read。
@@ -343,7 +345,7 @@ case "$1" in
         case "$MODE" in
             1) TU=${C_LOW_T_UP:-400};  TD=${C_LOW_T_DOWN:-370}; PCAP=${C_LOW_PWR_W:-15}; FM=0 ;;
             2) TU=${C_EXT_T_UP:-450};  TD=${C_EXT_T_DOWN:-420}; PCAP=0; FM=1 ;;
-            3) TU=${C_CUS_T_UP:-400};  TD=${C_CUS_T_DOWN:-380}; PCAP=${C_CUS_PWR_W:-45}; FM=${C_CUS_FORCE_MAX:-1} ;;
+            3) TU=${C_CUS_T_UP:-400};  TD=${C_CUS_T_DOWN:-380}; PCAP=${C_CUS_PWR_W:-45}; FM=${C_CUS_FORCE_MAX:-0} ;;
             *) TU=0; TD=0; PCAP=0; FM=0 ;;
         esac
         # 当前档位的“亮屏/熄屏”两套值（网页表单回填用）
@@ -450,13 +452,17 @@ case "$1" in
         case "$_BST_NODES" in ''|*[!0-9]*) _BST_NODES=0 ;; esac
         # v3.8.8：节点能力探测。没有可写 force 节点时，强制最大电流/强制功率/冲刺都锁死；
         # 没有 CMS/VFCS/BAT 额外节点时，只锁“同步额外快充节点”，不影响冲刺本身。
-        _FORCE_NODE_OK=0
-        if [ -d "$DCHG" ] && [ -w "$DCHG/force_val" ] && [ -w "$DCHG/force_active" ]; then
-            _FORCE_NODE_OK=1
-        elif [ -n "$GEN_PWR" ] && [ -w "$GEN_PWR" ]; then
-            _FORCE_NODE_OK=1
+        if [ -n "$CAP_FORCE" ]; then
+            _FORCE_NODE_OK=$CAP_FORCE
+        else
+            _FORCE_NODE_OK=$(force_node_ok_probe 2>/dev/null || echo 0)
         fi
-        _EXTRA_NODES=$(boost_nodes_probe 2>/dev/null || echo 0)
+        case "$_FORCE_NODE_OK" in 0|1) ;; *) _FORCE_NODE_OK=0 ;; esac
+        if [ -n "$CAP_EXTRA" ]; then
+            _EXTRA_NODES=$CAP_EXTRA
+        else
+            _EXTRA_NODES=$(boost_nodes_probe 2>/dev/null || echo 0)
+        fi
         case "$_EXTRA_NODES" in ''|*[!0-9]*) _EXTRA_NODES=0 ;; esac
         printf '{"ok":1,"mode":%s,"modeName":"%s","temp":%s,"tempC":%s,"soc":%s,"vbat":%s,"ibat":%s,"pw":%s,"pwin":%s,"direct":%s,"directReal":%s,"keepSoc":"%s/%s","daemon":%s,"pid":"%s","forceActive":%s,"forceVal":%s,"upper":"%s","origUpper":"%s","tUp":%s,"tDown":%s,"pwrCap":%s,"forceMax":%s,"cusTUp":%s,"cusTDown":%s,"cusPwr":%s,"cusForceMax":%s,"cusForceW":%s,"cusBoostW":%s,"cusBoostSoc":%s,"cusBoostMargin":%s,"cusBoostNodes":%s,"boostActive":%s,"boostW":%s,"boostNodes":%s,"forceNodeOk":%s,"extraNodeCount":%s,"hardT":%s,"protoMask":%s,"protoLive":"%s","protoOnline":"%s","stale":%s,"status":"%s","screen":"%s","effTUp":%s,"effTDown":%s,"effPwrCap":%s,"lowPwrOff":%s,"extTUpOn":%s,"extTDownOn":%s,"boostMaxSoc":%s,"maxFcc":%s,"sched":"%s","schedRemain":%s,"schedOffDelay":%s,"schedOnDelay":%s,"rampStep":%s,"fairSched":%s,"pwrOn":%s,"pwrOff":%s,"tUpOn":%s,"tUpOff":%s,"tDownOn":%s,"tDownOff":%s,"tpoffActive":%s,"realTemp":%s,"fanOk":%s,"fanCap":%s,"plat":"%s","platName":"%s","socModel":"%s","brand":"%s","model":"%s","device":"%s","profile":"%s","profileAdded":%s,"profileUpdated":%s,"profileKept":%s,"fcccCfg":%s,"fcccOn":%s,"fcccPaused":%s,"fcccErr":%s,"fcccMode":%s,"fcccTarget":%s,"fcccTempUp":%s,"fcccTempDown":%s,"fcccDeadzone":%s,"fcccClamp":%s,"fcccEff":%s,"fcccStage":%s,"socLimit":%s,"socHold":%s,"tempMount":%s,"tempPass":%s}'\
             "$MODE" "$(mode_name $MODE)" \
@@ -656,6 +662,15 @@ case "$1" in
     release) do_release ;;
     capture) echo "已记录官方原厂充电上限 = $(capture_orig_upper)" ;;
 
+    # ---- 安装/开机能力缓存（WebUI 只读它，不再每次扫描）----
+    refreshcaps)
+        caps_refresh "${2:-manual}" >/dev/null 2>&1
+        echo "能力缓存已更新：$CAPS"
+        ;;
+    caps)
+        [ -f "$CAPS" ] && cat "$CAPS" 2>/dev/null || echo "还没有能力缓存"
+        ;;
+
     # ---- 节点映射（其它机型适配入口）----
     nodes)
         if [ -f "$NODES" ]; then
@@ -683,7 +698,9 @@ case "$1" in
 
     nodes-reset)
         rm -f "$NODES"
+        rm -f "$CAPS"
         log "充电节点已恢复默认"
+        caps_refresh reset >/dev/null 2>&1
         do_stop >/dev/null
         do_start
         echo "已清除 $NODES，守护已按默认节点重启"

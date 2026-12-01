@@ -92,11 +92,44 @@ fi
 # 最多等 60 秒；超时也继续（守护进程内部会自己重试）
 _i=0
 while [ "$_i" -lt 60 ]; do
-    [ -r /sys/class/power_supply/battery/capacity ] && break
+    # 不再只认 battery：少数机型电池目录叫 bms/batt，旧逻辑会白等 60 秒。
+    _batt_ready=0
+    for _sb in battery bms batt; do
+        [ -r "/sys/class/power_supply/$_sb/capacity" ] && { _batt_ready=1; break; }
+    done
+    [ "$_batt_ready" = "1" ] && break
     sleep 1
     _i=$((_i + 1))
 done
 [ "$_i" -ge 60 ] && log "等电池信息超时，先继续启动"
+
+# ---------------- 清理上次异常退出留下的 framework 模拟 ----------------
+# dumpsys battery set 的模拟值会跨进程存活；模块上次被强杀/卸载失败时，
+# 主界面可能一直显示旧温度。开机先 reset 一次，之后要伪装再由 enhance 重新 set。
+# v3.9.0：改成同步复位（最多 5 秒），再启动守护。
+# 旧写法放后台：enhance 先 set 了伪装，后台 reset 又把 framework 清回真实值，
+# 结果模块面板显示伪装、主页却是真温，直到下一次 keepalive 才恢复。
+# 开机阶段多等这一下，比“开完机温度还是错的”更值得。
+if command -v dumpsys >/dev/null 2>&1; then
+    if command -v timeout >/dev/null 2>&1; then
+        timeout 5 dumpsys battery reset >/dev/null 2>&1
+        _brc=$?
+    else
+        dumpsys battery reset >/dev/null 2>&1
+        _brc=$?
+    fi
+    if [ "$_brc" -eq 0 ]; then
+        rm -f \
+            "$MODDIR/ext/run/fw.state" \
+            "$MODDIR/ext/run/fw.boot" \
+            "$MODDIR/ext/run/fw.fail" \
+            "$MODDIR/ext/run/fw.rfail" \
+            "$MODDIR/ext/run/fw.hold" \
+            "$MODDIR/ext/run/passthrough" 2>/dev/null
+    else
+        log "开机 framework 复位失败（dumpsys 被拒绝或超时），启动后会重试"
+    fi
+fi
 
 # ---------------- debugfs（vivo votable 需要） ----------------
 # 旧版只有「votable 目录已存在」才去挂载 ⇒ debugfs 没挂时永远不会挂（先有鸡还是先有蛋）。
@@ -118,6 +151,32 @@ case "$_vot" in
         if [ -d "$_vot" ]; then log "已找到充电控制通道"; else log "没找到充电控制通道（非 vivo 手机正常）"; fi
         ;;
 esac
+
+# ---------------- 接口缓存（开机补算一次） ----------------
+# 刷入时已经算过；这里只处理「升级后没有缓存 / 节点变了」的情况。
+# 放后台执行，不拖慢开机；status 在缓存没生成前会自动回退探测。
+if [ -f "$MODDIR/lib.sh" ]; then
+    # 先把节点映射文件落盘（很快，避免 daemon 用默认 battery 路径起错），
+    # 再做可能读 debugfs 的完整能力探测（放后台，避免拖慢开机）。
+    ( . "$MODDIR/lib.sh"; caps_init_nodes ) >/dev/null 2>&1
+    # caps_refresh 可能读 debugfs（个别机型会阻塞），必须 setsid 脱离 service 的进程组，
+    # 否则 service 脚本退出时可能被一起收走，缓存永远不更新。
+    if command -v setsid >/dev/null 2>&1; then
+        setsid sh -c ". '$MODDIR/lib.sh'; caps_refresh boot" >/dev/null 2>&1 &
+    else
+        ( . "$MODDIR/lib.sh"; caps_refresh boot ) >/dev/null 2>&1 &
+    fi
+fi
+if [ -f "$MODDIR/ext/modelgear.sh" ]; then
+    # 刷入环境可能没有完整的 getprop，缓存成 GEN；开机后补一次真实机型。
+    if [ ! -s /data/adb/iqoo_gt.modelcache ] || grep -q '^GEN|' /data/adb/iqoo_gt.modelcache 2>/dev/null; then
+        if command -v setsid >/dev/null 2>&1; then
+            setsid sh "$MODDIR/ext/modelgear.sh" refresh >/dev/null 2>&1 &
+        else
+            ( sh "$MODDIR/ext/modelgear.sh" refresh >/dev/null 2>&1 ) &
+        fi
+    fi
+fi
 
 # ---------------- 启动守护进程 ----------------
 cd "$MODDIR" 2>/dev/null

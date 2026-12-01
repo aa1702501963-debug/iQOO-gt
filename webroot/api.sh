@@ -192,7 +192,7 @@ pass_status() {
 
 # ★ v2.4：状态快照路径（与 lib.sh 的 $SNAP 保持一致）
 SNAP=/data/adb/iqoo_gt.snapshot.json
-# 快照新鲜度上限（秒）。daemon 每 0.5 秒重写一次，这里留 3 秒余量：
+# 快照新鲜度上限（秒）。daemon 每 1 秒重写一次，这里留 3 秒余量：
 # 超过就认为 daemon 没在跑（或刚启动），回退到完整的 ctl.sh status。
 SNAP_MAX_AGE=3
 
@@ -533,9 +533,15 @@ case "$ACT" in
         ;;
 
     pwrscan)
-        # ★ v2.7：扫描可写充电电流节点
-        _r=$(sh "$MODDIR/ext/pwrprobe.sh" scan 2>/dev/null)
+        # v3.9.0：优先读刷入/开机时写好的 pwr.cache，不在每次打开功率页时重扫。
         _g=$(sh "$MODDIR/ext/pwrprobe.sh" get 2>/dev/null)
+        case "$_g" in
+            ""|"|")
+                _r=$(sh "$MODDIR/ext/pwrprobe.sh" scan 2>/dev/null)
+                _g=$(sh "$MODDIR/ext/pwrprobe.sh" get 2>/dev/null)
+                ;;
+            *) _r="使用已缓存的可写电流节点" ;;
+        esac
         _cur=0; _node=""; _unit=""
         if [ -n "$_g" ] && [ "$_g" != "|" ]; then
             _node=$(printf '%s' "$_g" | cut -d'|' -f1)

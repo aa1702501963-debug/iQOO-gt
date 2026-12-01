@@ -60,6 +60,36 @@ RESTORE_REQ=${TP_RESTORE_REQ:-/data/adb/iqoo_gt.restore_req}
 TPFS=${TP_FS:-/data/adb/iqoo_gt.tpfs}
 SYS=${TP_SYS:-/sys}
 
+# ============================================================
+#  v3.9.0：Android framework 同步（借鉴 Extreme GT Plus 的接口）
+# ------------------------------------------------------------
+#  只 bind mount battery/temp 时，Android 的 BatteryService 仍然缓存着
+#  上一次 dumpsys battery set 的假值：主页、通知栏、第三方 App 读
+#  BatteryManager 看到的是旧值，和本模块面板对不上。
+#  这里补两件事：
+#    ① battery/uevent 也 bind 一份，替换 POWER_SUPPLY_TEMP=；
+#    ② 开/关/改温度/插拔时执行 dumpsys battery set/reset。
+#  不是高频轮询：只在状态变化和 60 秒 keepalive 时调用，CPU 很低。
+# ============================================================
+BATT_SYS=${TP_BATT:-$SYS/class/power_supply/battery}
+# 少数机型电池目录叫 bms/batt，不是 battery；默认路径不存在时自动换一个，
+# 否则整个温度伪装会挂到一个不存在的节点上，界面显示成功、系统完全没变。
+if [ -z "$TP_BATT" ] && [ ! -d "$BATT_SYS" ]; then
+    for _tb in battery bms batt; do
+        if [ -d "$SYS/class/power_supply/$_tb" ]; then
+            BATT_SYS="$SYS/class/power_supply/$_tb"
+            break
+        fi
+    done
+fi
+UEVENT=${TP_UEVENT:-$BATT_SYS/uevent}
+FW_STATE=$RUN/fw.state       # 上一次 dumpsys 的 temp/status/level/ac/usb
+FW_HOLD=$RUN/fw.hold         # 插枪后等快充握手的截止时间
+FW_REAL_UEVENT=$RUN/uevent.real
+FW_FAIL=$RUN/fw.fail          # dumpsys 被 SELinux/系统拒绝时冷却 60 秒，避免反复卡顿
+FW_BOOT=$RUN/fw.boot          # 记录写入 framework 时的 boot_id，重启后强制先 reset
+FW_RFAIL=$RUN/fw.rfail        # dumpsys reset 失败冷却，避免关闭后每 5 秒卡一次
+
 # ★ v2.7：温度伪装只保留电池一路。
 #   原来有 batt/cpu/gpu/ddr/cam 五路，实测：
 #     · 除电池外，其他四路对充电速度和温度保护没有直接作用
@@ -96,9 +126,16 @@ EOF
 }
 
 cfg_get() {   # $1=键 $2=缺省
-    _v=$(sed -n "s/^$1=//p" "$CONF" 2>/dev/null | head -n1)
-    case "$_v" in ''|*[!0-9]*) _v=$2 ;; esac
-    echo "$_v"
+    # v3.9.0：和 lib.sh 的 conf_get 一样改成 shell 内建 read。
+    # 旧版 sed|head 每次 2 个 fork；温度循环每 5 秒要读 2~3 次，白烧 CPU。
+    _cg_v=""
+    if [ -f "$CONF" ]; then
+        while IFS='=' read -r _cg_k _cg_val; do
+            if [ "$_cg_k" = "$1" ]; then _cg_v=$_cg_val; break; fi
+        done < "$CONF"
+    fi
+    case "$_cg_v" in ''|*[!0-9]*) _cg_v=$2 ;; esac
+    echo "$_cg_v"
 }
 
 cfg_set() {   # $1=键 $2=值
@@ -296,6 +333,251 @@ write_src() {   # $1=文件 $2=内容
 
 mount_one() {   # $1=src $2=target
     mount --bind "$1" "$2" 2>/dev/null || mount -o bind "$1" "$2" 2>/dev/null
+}
+
+# ============================================================
+# 读 EXT_TPOFF_ACTIVE：tpspoof 自己维护的运行态，避免把“配置开着、
+# 但节点没接管成功”当成已经伪装，从而错误地改 framework。
+active_on() {
+    [ -f "$MODSTATE" ] || return 1
+    while IFS='=' read -r _act_k _act_v; do
+        [ "$_act_k" = "EXT_TPOFF_ACTIVE" ] && [ "$_act_v" = "1" ] && return 0
+    done < "$MODSTATE"
+    return 1
+}
+
+#  framework 同步（v3.9.0）
+# ============================================================
+fw_can_dumpsys() {
+    command -v dumpsys >/dev/null 2>&1
+}
+
+fw_batt_status_int() {
+    _fbs=$(cat "$BATT_SYS/status" 2>/dev/null | tr -d ' \r\n')
+    case "$_fbs" in
+        Charging)     echo 2 ;;
+        Full)         echo 5 ;;
+        "Not charging") echo 4 ;;
+        Discharging)  echo 3 ;;
+        *)            echo 1 ;;
+    esac
+}
+
+fw_reset() {
+    # v3.9.0：状态干净时不要每次关闭/启动都白跑一次 dumpsys。
+    # FW_STATE/FW_FAIL/FW_RFAIL/FW_HOLD 都不存在，说明没有模拟值或待处理失败，
+    # 直接返回；有任何一个存在就必须真复位/重试。
+    if [ ! -s "$FW_STATE" ] && [ ! -f "$FW_FAIL" ] && [ ! -f "$FW_RFAIL" ] && [ ! -f "$FW_HOLD" ] && ! active_on; then
+        return 0
+    fi
+    rm -f "$FW_HOLD" 2>/dev/null
+    if ! fw_can_dumpsys; then
+        # 没有 dumpsys 就没有 framework 模拟可退，清掉状态即可。
+        rm -f "$FW_STATE" "$FW_BOOT" "$FW_FAIL" "$FW_RFAIL" 2>/dev/null
+        return 0
+    fi
+    # reset 失败时不能先把 FW_STATE 删掉：删了以后 fw_maybe 会以为已经干净，
+    # 系统里的模拟值就永远留着。保留状态并冷却 60 秒，之后自动再试。
+    if [ -f "$FW_RFAIL" ]; then
+        _fr_ft=$(cat "$FW_RFAIL" 2>/dev/null | tr -cd '0-9')
+        case "$_fr_ft" in ''|*[!0-9]*) _fr_ft=0 ;; esac
+        [ $(( $(date +%s) - _fr_ft )) -lt 60 ] && return 1
+    fi
+    if command -v timeout >/dev/null 2>&1; then
+        timeout 8 dumpsys battery reset >/dev/null 2>&1
+        _fr_rc=$?
+    else
+        dumpsys battery reset >/dev/null 2>&1
+        _fr_rc=$?
+    fi
+    if [ "$_fr_rc" -eq 0 ]; then
+        rm -f "$FW_STATE" "$FW_BOOT" "$FW_FAIL" "$FW_RFAIL" 2>/dev/null
+        log "framework 已重置（dumpsys battery reset）"
+        return 0
+    fi
+    date +%s > "$FW_RFAIL" 2>/dev/null
+    log "framework 复位失败（dumpsys 被拒绝或超时），60 秒后再试"
+    return 1
+}
+
+# 把当前真实充电状态 + 目标温度写进 Android framework。
+# 只在开/关/改温度/插拔/60 秒 keepalive 时调用，不在 0.5 秒循环里。
+fw_apply() {
+    _fwa_t=${1:-0}
+    case "$_fwa_t" in ''|*[!0-9]*) return 1 ;; esac
+    [ "$_fwa_t" -ge 250 ] || _fwa_t=250
+    [ "$_fwa_t" -le 650 ] || _fwa_t=650
+    fw_can_dumpsys || return 1
+    # 上一次 dumpsys 失败：60 秒内不再重试，避免每 5 秒卡 12 秒。
+    if [ -f "$FW_FAIL" ]; then
+        _fwa_ft=$(cat "$FW_FAIL" 2>/dev/null | tr -cd '0-9')
+        case "$_fwa_ft" in ''|*[!0-9]*) _fwa_ft=0 ;; esac
+        [ $(( $(date +%s) - _fwa_ft )) -lt 60 ] && return 1
+        rm -f "$FW_FAIL" 2>/dev/null
+    fi
+    _fwa_st=$(fw_batt_status_int)
+    _fwa_lv=$(cat "$BATT_SYS/capacity" 2>/dev/null | tr -cd '0-9')
+    [ -n "$_fwa_lv" ] || _fwa_lv=50
+    # 0 在开机早期通常表示节点还没就绪，不是真的空电；写 0 会让系统弹低电量。
+    [ "$_fwa_lv" -ge 1 ] && [ "$_fwa_lv" -le 100 ] || _fwa_lv=50
+    _fwa_ac=0; _fwa_usb=0
+    [ "$(cat "$SYS/class/power_supply/ac/online" 2>/dev/null | tr -cd '0-9')" = "1" ] && _fwa_ac=1
+    [ "$(cat "$SYS/class/power_supply/usb/online" 2>/dev/null | tr -cd '0-9')" = "1" ] && _fwa_usb=1
+    if [ "$_fwa_usb" = "1" ] || [ "$_fwa_ac" = "1" ]; then _fwa_ac=1; _fwa_usb=0; else _fwa_ac=0; _fwa_usb=0; fi
+    _fwa_tmo=""
+    command -v timeout >/dev/null 2>&1 && _fwa_tmo="timeout 12"
+    # 只有第一次（或刚结束 15 秒插枪握手）才 reset。
+    # 旧写法每次 60 秒 keepalive 都 reset 再 set，系统会周期性收到“电池复位”广播，
+    # 主界面电量和充电图标会闪，还多一次 dumpsys 往返。
+    _fwa_cmd="dumpsys battery set temp $_fwa_t && dumpsys battery set status $_fwa_st && dumpsys battery set level $_fwa_lv && dumpsys battery set ac $_fwa_ac && dumpsys battery set usb $_fwa_usb && dumpsys battery set present 1"
+    # 重启后 framework 自己已经恢复真实值，旧 state 不能当作“已经 set 过”，
+    # 否则会跳过 reset 直接 set，部分 ROM 会拒绝并一直失败。
+    _fwa_boot=$(cat /proc/sys/kernel/random/boot_id 2>/dev/null)
+    _fwa_need_reset=0
+    [ -s "$FW_STATE" ] || _fwa_need_reset=1
+    [ "$_fwa_boot" = "$(cat "$FW_BOOT" 2>/dev/null)" ] || _fwa_need_reset=1
+    [ "$_fwa_need_reset" = "0" ] || _fwa_cmd="dumpsys battery reset && $_fwa_cmd"
+    # 整条命令只给一个 12 秒上限，避免个别 dumpsys 卡住时把守护拖死。
+    if ! $_fwa_tmo sh -c "$_fwa_cmd" >/dev/null 2>&1; then
+        date +%s > "$FW_FAIL" 2>/dev/null
+        log "framework 温度同步失败（dumpsys 被拒绝或超时），温度节点伪装仍继续"
+        return 1
+    fi
+    rm -f "$FW_FAIL" "$FW_RFAIL" 2>/dev/null
+    printf '%s %s %s %s %s %s\n' "$_fwa_t" "$_fwa_st" "$_fwa_lv" "$_fwa_ac" "$_fwa_usb" "$(date +%s)" > "$FW_STATE" 2>/dev/null
+    printf '%s\n' "$_fwa_boot" > "$FW_BOOT" 2>/dev/null
+    log "framework 温度已同步：${_fwa_t}（0.1℃） status=${_fwa_st} level=${_fwa_lv} ac=${_fwa_ac} usb=${_fwa_usb}"
+    return 0
+}
+
+# 低频检查：目标温度/充电状态/插拔变化时才碰 dumpsys。
+fw_maybe() {
+    if ! active_on || [ "$(cfg_get BATT_ON 0)" != "1" ]; then
+        # 温度开关关了但守护还因为别的分项活着时，framework 里的模拟值也必须退出。
+        # 旧版这里直接 return，会出现“面板关了、系统还是假温度”。
+        [ -s "$FW_STATE" ] && fw_reset >/dev/null 2>&1
+        return 0
+    fi
+    _fwm_t=$(cfg_get BATT_T 38)
+    case "$_fwm_t" in ''|*[!0-9]*) _fwm_t=38 ;; esac
+    [ "$_fwm_t" -ge 25 ] || _fwm_t=25
+    [ "$_fwm_t" -le 65 ] || _fwm_t=65
+    _fwm_t=$(( _fwm_t * 10 ))
+    _fwm_now=$(date +%s)
+
+    # 快充握手保护：刚插枪先 reset，15 秒内不要伪装 framework，
+    # 否则部分机型会以为电池很凉/很热，握手拿不到高功率。
+    if [ -f "$FW_HOLD" ]; then
+        _fwm_until=$(cat "$FW_HOLD" 2>/dev/null | tr -cd '0-9')
+        case "$_fwm_until" in ''|*[!0-9]*) _fwm_until=0 ;; esac
+        if [ "$_fwm_now" -lt "$_fwm_until" ]; then return 0; fi
+        rm -f "$FW_HOLD" 2>/dev/null
+    fi
+
+    _fwm_ac=0; _fwm_usb=0
+    [ "$(cat "$SYS/class/power_supply/ac/online" 2>/dev/null | tr -cd '0-9')" = "1" ] && _fwm_ac=1
+    [ "$(cat "$SYS/class/power_supply/usb/online" 2>/dev/null | tr -cd '0-9')" = "1" ] && _fwm_usb=1
+    if [ "$_fwm_usb" = "1" ] || [ "$_fwm_ac" = "1" ]; then _fwm_online=1; else _fwm_online=0; fi
+
+    _fwm_line=$(cat "$FW_STATE" 2>/dev/null)
+    if [ -n "$_fwm_line" ]; then
+        set -- $_fwm_line
+        _fwm_old_t=${1:-0}; _fwm_old_st=${2:-0}; _fwm_old_lv=${3:-0}; _fwm_old_ac=${4:-0}; _fwm_old_usb=${5:-0}; _fwm_old_ts=${6:-0}
+        _fwm_old_online=0
+        [ "$_fwm_old_ac" = "1" ] || [ "$_fwm_old_usb" = "1" ] && _fwm_old_online=1
+        if [ "$_fwm_old_online" != "$_fwm_online" ]; then
+            if [ "$_fwm_online" = "1" ]; then
+                # 插枪：退出模拟，等 15 秒快充握手
+                fw_reset
+                printf '%s\n' "$(( _fwm_now + 15 ))" > "$FW_HOLD" 2>/dev/null
+                log "检测到插入充电器：framework 先 reset，15 秒后恢复温度伪装"
+                return 0
+            fi
+            # 拔枪：立即恢复伪装（放电时也保持系统看到的温度一致）
+            fw_apply "$_fwm_t"
+            return 0
+        fi
+    else
+        fw_apply "$_fwm_t"
+        return 0
+    fi
+
+    _fwm_st=$(fw_batt_status_int)
+    _fwm_lv=$(cat "$BATT_SYS/capacity" 2>/dev/null | tr -cd '0-9')
+    # capacity 读不到/为 0（开机早期）时不要和旧值比较：否则每 5 秒都判定
+    # “电量变了”，反复 dumpsys battery set level 50，CPU 和系统广播都白涨。
+    case "$_fwm_lv" in ''|*[!0-9]*) _fwm_lv=$_fwm_old_lv ;; esac
+    [ "$_fwm_lv" -ge 1 ] || _fwm_lv=$_fwm_old_lv
+    _fwm_age=$(( _fwm_now - _fwm_old_ts ))
+    if [ "$_fwm_t" != "$_fwm_old_t" ] || [ "$_fwm_st" != "$_fwm_old_st" ] || [ "$_fwm_lv" != "$_fwm_old_lv" ] || [ "$_fwm_age" -ge 60 ]; then
+        fw_apply "$_fwm_t"
+    fi
+    return 0
+}
+
+# ---------------- battery/uevent 伪装 ----------------
+uevent_save_real() {
+    [ -e "$UEVENT" ] || return 1
+    # 已经挂着伪装时，target 读到的是假值，必须保留上一次的真实备份。
+    if is_mounted "$UEVENT"; then
+        [ -s "$FW_REAL_UEVENT" ] && return 0
+        return 1
+    fi
+    # 没挂载时每次都重新抓一份：关机/关闭一段时间后 status、level 会变，
+    # 旧实现只在第一次抓，uevent 里的电量/充电状态会一直停在旧值。
+    cat "$UEVENT" > "$FW_REAL_UEVENT.tmp" 2>/dev/null && mv -f "$FW_REAL_UEVENT.tmp" "$FW_REAL_UEVENT" 2>/dev/null
+    [ -s "$FW_REAL_UEVENT" ]
+}
+
+uevent_write_fake() {   # $1=0.1℃
+    _uwf_t=$1
+    [ -s "$FW_REAL_UEVENT" ] || return 1
+    ensure_fs
+    _uwf_src=$(src_for "$UEVENT")
+    chmod 644 "$_uwf_src" 2>/dev/null
+    awk -v t="$_uwf_t" '
+        BEGIN { done=0 }
+        /^POWER_SUPPLY_TEMP=/ { print "POWER_SUPPLY_TEMP=" t; done=1; next }
+        { print }
+        END { if (!done) print "POWER_SUPPLY_TEMP=" t }
+    ' "$FW_REAL_UEVENT" > "$_uwf_src" 2>/dev/null || return 1
+    chmod 444 "$_uwf_src" 2>/dev/null
+    chcon u:object_r:sysfs:s0 "$_uwf_src" 2>/dev/null
+    return 0
+}
+
+uevent_mount() {   # $1=0.1℃
+    [ -e "$UEVENT" ] || return 0
+    uevent_save_real || { log "uevent 原值备份失败，跳过 uevent 伪装"; return 1; }
+    uevent_write_fake "$1" || return 1
+    _um_src=$(src_for "$UEVENT")
+    if is_mounted "$UEVENT"; then
+        _um_cur=$(mounted_src "$UEVENT")
+        # 没有我们的挂载记录时不要想当然认为它是我们的源；可能被别的模块/系统
+        # 挂了 uevent，继续写会破坏别人的伪装。
+        [ -n "$_um_cur" ] || return 1
+        case "$_um_cur" in "$TPFS"/*) return 0 ;; esac
+        return 1
+    fi
+    mount_one "$_um_src" "$UEVENT" && mark_mounted "$UEVENT" "$_um_src"
+}
+
+uevent_write_real() {
+    [ -s "$FW_REAL_UEVENT" ] || return 0
+    _uwr_dc=$(awk -F'|' '$1=="batt"{print $2; exit}' "$REALC" 2>/dev/null)
+    case "$_uwr_dc" in ''|*[!0-9]*) _uwr_dc=0 ;; esac
+    # REALC 还没有（开机早期/daemon 未跑）时，若 temp 没被挂载，target 就是真实
+    # 电池温度，可以临时拿来还原 uevent；若 temp 正被伪装，读到的还是假值，
+    # 这时必须如实返回失败，不能把假温度写回 uevent 还谎报已还原。
+    if [ "$_uwr_dc" -le 0 ] && ! is_mounted "$BAT/temp"; then
+        _uwr_t=$(cat "$BAT/temp" 2>/dev/null | tr -d ' \r\n')
+        case "$_uwr_t" in
+            ''|*[!0-9]*) ;;
+            *) [ "$_uwr_t" -gt 0 ] && _uwr_dc=$_uwr_t ;;
+        esac
+    fi
+    [ "$_uwr_dc" -gt 0 ] || return 1
+    uevent_write_fake "$_uwr_dc"
 }
 
 # ============================================================
@@ -541,6 +823,27 @@ EOF
     mv -f "$_rcal" "$REALC" 2>/dev/null
     mv -f "$_stfile" "$ST" 2>/dev/null
     mv -f "$_ndfile" "$NODEF" 2>/dev/null
+    # v3.9.0：battery/temp 与 battery/uevent 一起伪装。
+    # 只盖 temp 时，部分 App/框架读 uevent 还是真实值。
+    if [ "$_batt_ok" = "1" ]; then
+        _ue_t=$(cfg_get BATT_T 38)
+        case "$_ue_t" in ''|*[!0-9]*) _ue_t=38 ;; esac
+        [ "$_ue_t" -ge 25 ] || _ue_t=25
+        [ "$_ue_t" -le 65 ] || _ue_t=65
+        uevent_mount "$(( _ue_t * 10 ))" >/dev/null 2>&1
+    else
+        if is_mounted "$UEVENT"; then
+            _ue_src=$(mounted_src "$UEVENT")
+            # 只卸自己挂的，别把别的模块/系统的 uevent 挂载一起卸掉。
+            case "$_ue_src" in
+                "$TPFS"/*) umount_node "$UEVENT" >/dev/null 2>&1 ;;
+            esac
+        else
+            # 已经不在挂载表里，记录也要清掉；否则 status 会把一条旧记录
+            # 当成“还有残留”，首页一直提示温度可能还是假值。
+            unmark_mounted "$UEVENT" 2>/dev/null
+        fi
+    fi
     set_active "$_batt_ok"
 }
 
@@ -831,6 +1134,18 @@ passthrough_real_temp() {
         chmod 444 "$_pt_s" 2>/dev/null
         [ "$(cat "$_pt_s" 2>/dev/null)" = "$_pt_new" ] && _pt_ok=$((_pt_ok+1))
     done < "$MOUNTED"
+    # 只挂 uevent、temp 已经卸掉的情况：把 uevent 源改成真实值也算还原；
+    # 旧逻辑只在 _pt_ok>0 时处理 uevent，会永远报“还有残留”。
+    _pt_ue=0
+    if is_mounted "$UEVENT"; then
+        _pt_usrc=$(mounted_src "$UEVENT")
+        case "$_pt_usrc" in
+            "$TPFS"/*)
+                uevent_write_fake "$_pt_dc" >/dev/null 2>&1 || return 1
+                _pt_ue=1 ;;
+        esac
+    fi
+    [ "$_pt_ok" -eq 0 ] && [ "$_pt_ue" = "1" ] && _pt_ok=1
     if [ "$_pt_ok" -gt 0 ]; then
         # 同步更新 real 备份，否则伪装面板的 real_temp() 还会读旧的原值。
         if [ -f "$REALC" ]; then
@@ -868,6 +1183,10 @@ request_global_restore() {
 # 挂载，就会出现「界面显示未开启、电池温度还停在 25℃」。
 # 这里先让 init ns 里的自己执行一次只还原，再在当前 ns 兜底。
 restore_global() {
+    # v3.9.0：先让 framework 退出模拟。只 unmount 不 reset 时，
+    # BatteryService 仍保留上一次 dumpsys battery set 的假温度，
+    # 表现就是「模块面板真了，主页/第三方还是假的」。
+    fw_reset >/dev/null 2>&1
     # 先请全局 ns 里的 daemon 动手；它能看到并卸载真正的挂载。
     request_global_restore >/dev/null 2>&1 || true
     _rg=0
@@ -910,11 +1229,19 @@ restore_global() {
     log "温度还原：init_ns=$_rg，残留挂载=${_rg_left:-未知}"
     if [ "$_rg_left" = "0" ]; then
         rm -f "$RUN/passthrough" 2>/dev/null
+        # framework 的 dumpsys reset 失败时 FW_STATE 会被保留，不能在这里
+        # 谎报“已还原”；否则用户看到开关关了，主页还是假温度。
+        if [ -s "$FW_STATE" ]; then
+            log "温度节点已还原，但 framework 模拟未退出，等待下一次重试"
+            return 1
+        fi
         set_active 0
         return 0
     fi
     # 卸载确实没成功：退一步，把伪装源改成真实温度，至少让主页/第三方读到真值。
     if passthrough_real_temp; then
+        # 节点挂载还在，但源码已改成真实温度；framework 若没 reset 成功仍算未完成。
+        [ -s "$FW_STATE" ] && return 1
         set_active 0
         return 0
     fi
@@ -951,11 +1278,24 @@ any_on() {
 
 do_start() {
     pid_alive && return 0
+    # 总开关可能被单独打开而分项全关（旧配置/脚本调用）：没有要伪装的部位时
+    # 不要再起一个每 5 秒空转的守护，白白吃 CPU。
+    if ! any_on; then
+        log "没有开启的温度部位，跳过启动"
+        restore_global >/dev/null 2>&1
+        return 0
+    fi
     # 直接 start（非 WebUI）时也把总开关对齐，避免下一拍 watch 把它清掉
-    any_on && sync_master
-    restore_global >/dev/null 2>&1
-    discover_nodes
-    rm -f "$ST" "$NODEF" "$REALC" "$MOUNTED" "$RUN/passthrough" 2>/dev/null
+    sync_master
+    if restore_global >/dev/null 2>&1 && [ ! -f "$RUN/passthrough" ]; then
+        discover_nodes
+        rm -f "$ST" "$NODEF" "$REALC" "$MOUNTED" "$RUN/passthrough" 2>/dev/null
+    else
+        # 还原没完成（通常是有挂载卡在别的命名空间）时不能删记录：
+        # 删了以后本次启动会看不到旧挂载，关闭时也没法按记录清理。
+        log "启动前还原未完成，保留旧挂载记录继续启动"
+        discover_nodes
+    fi
 
     # =========================================================
     # v2.3 修复「只有自己读到伪装值」
@@ -1055,6 +1395,15 @@ do_start() {
     else
         log "温度伪装启动失败"
     fi
+    # v3.9.0：让 Android framework 也看到伪装温度。放在最后，避免挂载失败时
+    # 系统先被改了、模块面板却显示未生效。
+    # 只有「温度节点真的接管成功」才同步 framework；
+    # 否则会出现面板显示启动失败、系统却已经被改成假温度的反向不一致。
+    if pid_alive && active_on; then
+        _fst=$(cfg_get BATT_T 38)
+        case "$_fst" in ''|*[!0-9]*) _fst=38 ;; esac
+        fw_apply "$(( _fst * 10 ))" >/dev/null 2>&1
+    fi
 }
 
 do_stop() {
@@ -1073,6 +1422,9 @@ do_stop() {
     if restore_global; then
         # 停止就是停止：不要再 apply_all，否则配置里 BATT_ON 还是 1 时
         # 会刚还原完又把伪装挂回去，用户看到「关了但温度没变」。
+        # restore_global 开头已经 reset 过；只有它失败、state 还留着时才补一次，
+        # 避免“正常关闭也要跑两次 dumpsys”拖慢速度。
+        [ -s "$FW_STATE" ] && fw_reset >/dev/null 2>&1
         set_active 0
         log "温度伪装已关闭，温度已还原"
         return 0
@@ -1085,14 +1437,33 @@ do_stop() {
 
 _loop() {
     echo $$ > "$PIDF" 2>/dev/null
+    # 不在 trap 里 fw_reset：do_stop / restore_global 会统一复位。
+    # 旧写法关闭时先跑一遍 trap reset，再跑 restore_global reset，
+    # dumpsys 串行两遍，用户看到的就是“关温度要等好几秒”。
+    # 外部直接 kill 守护时，下一次开启/关闭/开机会再复位，不会永久留假值。
     trap 'restore_all; rm -f "$PIDF"; set_active 0; log "温度伪装已停止"; exit 0' TERM INT HUP
     _lc=0
+    # ★ v3.9.0：旧版每 0.5 秒跑一次 apply_all（读配置、遍历节点、写状态、mount 检查），
+    #   这是温度伪装开启后 CPU 飙高的主因。现在改成：
+    #     · 配置变了（WebUI 写 tpspoof.conf）→ 立刻 apply
+    #     · 平时每 30 秒补挂一次，防止系统/其它模块把挂载冲掉
+    #     · framework dumpsys 只在状态变化/60 秒 keepalive 时执行
+    #   CPU 从「每秒两次全量」降到「每 5 秒一次轻量检查」。
     while :; do
         _lc=$(( _lc + 1 ))
+        if [ "$CONF" -nt "$RUN/applied" ] || [ "$RUN/applied" -ot "$CONF" ] 2>/dev/null; then
+            apply_all
+            : > "$RUN/applied" 2>/dev/null
+            # 温度/开关刚改完立即同步 framework，不等下一次 5 秒 fw_maybe；
+            # 否则面板已经显示新温度，主页/第三方还要再等最多 5 秒。
+            fw_maybe
+        elif [ $(( _lc % 6 )) -eq 1 ]; then
+            apply_all
+            : > "$RUN/applied" 2>/dev/null
+        fi
         [ $(( _lc % 60 )) -eq 1 ] && discover_nodes
-        # 每 0.5 秒核对/补挂一次，和界面的刷新节奏一致
-        apply_all
-        sleep 0.5
+        fw_maybe
+        sleep 5
     done
 }
 
@@ -1105,6 +1476,11 @@ out_status() {
         _u=$(echo "$_z" | tr 'a-z' 'A-Z')
         _on=$(cfg_get "${_u}_ON" 0)
         _tt=$(cfg_get "${_u}_T" 40)
+        # 旧配置可能留下 20℃ 之类的值：do_start/fw_apply 会夹到 25~65，
+        # 面板如果照原样显示 20，就会和系统实际读到的 25 对不上。
+        case "$_tt" in ''|*[!0-9]*) _tt=38 ;; esac
+        [ "$_tt" -ge 25 ] || _tt=25
+        [ "$_tt" -le 65 ] || _tt=65
         _line=$(grep "^$_u=" "$ST" 2>/dev/null | head -n1)
         _s=none; _ok=0; _total=0; _m=none; _cur=0; _before=0
         if [ -n "$_line" ]; then
@@ -1160,6 +1536,8 @@ do_set() {   # $1=zone $2=on/off $3=温度
     cfg_set "${_du}_ON" "$_don" || { echo "开关配置写入失败"; return 1; }
     # 分项一开就同步总开关，避免 watch 把刚开的这一路当残留清掉
     sync_master
+    # 让 5 秒循环下一拍立刻重读（mtime 只有 1 秒精度，不删标记可能等到 30 秒补挂）
+    rm -f "$RUN/applied" 2>/dev/null
 
     # =========================================================
     # 方案 A（v2.5）：把「真正启动」这件事交给 daemon。
@@ -1173,13 +1551,14 @@ do_set() {   # $1=zone $2=on/off $3=温度
     #    · daemon 在跑 → 让它的 watch 立刻拉起（最多 3 秒）
     #    · daemon 没跑 → 才自己 do_start（方案 B 的 su --mount-master 兜底）
     # =========================================================
-    if [ "$_don" = "1" ] && ! pid_alive; then
+    if any_on && ! pid_alive; then
         if daemon_running; then
-            # 建 pending 标记即可，daemon 下一拍（≤6 秒）就会在全局 ns 里拉起。
-            # 注意：不能用信号通知——daemon 的 USR1 已经被「策略重载」占用了。
+            # 建 pending 标记即可，daemon 下一拍（≤3 秒）就会在全局 ns 里拉起。
+            # 关掉其中一路但还有别的路开着时也要走这里：否则会在 WebUI 的局部
+            # mount ns 里 do_start，挂载只有当前进程看得到，等于没生效。
             mkdir -p "$RUN" 2>/dev/null
             : > "$PENDING" 2>/dev/null
-            echo "已开启：$_dz → $(cfg_get "${_du}_T" 40)℃（已交给守护进程，最多 6 秒内全局生效）"
+            echo "已同步：$_dz → $(cfg_get "${_du}_T" 40)℃（已交给守护进程，最多 3 秒内全局生效）"
             return 0
         fi
     fi
@@ -1202,7 +1581,7 @@ do_set() {   # $1=zone $2=on/off $3=温度
                 do_start
                 echo "已重新启动：$_dz → $(cfg_get "${_du}_T" 40)℃"
             else
-                echo "已开启：$_dz → $(cfg_get "${_du}_T" 40)℃（守护进程 0.5 秒内应用）"
+                echo "已开启：$_dz → $(cfg_get "${_du}_T" 40)℃（守护进程 5 秒内应用）"
             fi
         else
             restore_all
@@ -1299,9 +1678,18 @@ case "$1" in
         ;;
     restoresafe)
         # v2.6：手动强制还原（从保险副本）。用于「温度卡在伪装值」时抢救。
-        restore_global
+        # v3.9.0：先按 alloff 停掉循环并关掉分项，否则刚还原完，
+        # 5 秒后的 apply_all 又会把挂载挂回去，用户看到「强制还原没用」。
+        # daemon 开机异步清理带 --if-off：如果用户在这几百毫秒里刚好打开
+        # 温度伪装，就跳过清理，避免把刚开的开关又关掉；WebUI 手动强制还原
+        # 不带参数，仍然无条件执行。
+        if [ "$2" = "--if-off" ] && any_on; then
+            echo "温度伪装仍在开启，跳过残留清理"
+            exit 0
+        fi
+        alloff
         ;;
-    restore) restore_all ;;
+    restore) restore_all; fw_reset >/dev/null 2>&1 ;;
     *) echo "用法: tpspoof.sh {start|stop|status|set <batt|cpu|gpu|ddr|cam> <0|1> [℃]|alloff|restore|restoresafe}" ;;
 esac
 exit $?

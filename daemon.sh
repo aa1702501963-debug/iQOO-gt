@@ -40,11 +40,28 @@ if [ -n "$GEN_PWR" ] && [ -w "$GEN_PWR" ]; then
         fi
     fi
 fi
+# 温度伪装的开关键在 tpspoof.conf，不在主充电配置 iqoo_gt.conf。
+# 旧代码用 conf_get BATT_ON 读主配置，永远拿到 0 ⇒ 每次开机 daemon 都
+# 把 tpspoof restoresafe 跑一遍（alloff），用户开着的温度伪装被静默关掉。
+tp_conf_get() {
+    _tpc_key=$1
+    _tpc_def=${2:-}
+    _tpc_f=${TP_CONF:-/data/adb/iqoo_gt.tpspoof.conf}
+    [ -f "$_tpc_f" ] || { echo "$_tpc_def"; return 0; }
+    while IFS='=' read -r _tpc_k _tpc_v; do
+        if [ "$_tpc_k" = "$_tpc_key" ]; then
+            [ -n "$_tpc_v" ] && { printf '%s\n' "$_tpc_v"; return 0; }
+            break
+        fi
+    done < "$_tpc_f"
+    echo "$_tpc_def"
+}
+
 # v3.8.7：老版本可能把记录删了但 bind mount 还留在 init ns。
 # 启动时如果配置里没有开启伪装，就在 daemon 自己的全局 ns 清一次残留；
 # 只清没开启的情况，避免把用户正在用的伪装卸掉。
-if [ -f "$MODDIR/ext/tpspoof.sh" ] && [ "$(conf_get BATT_ON 0)" != "1" ]; then
-    ( TP_IN_DAEMON=1 sh "$MODDIR/ext/tpspoof.sh" restoresafe >/dev/null 2>&1 & )
+if [ -f "$MODDIR/ext/tpspoof.sh" ] && [ "$(tp_conf_get BATT_ON 0)" != "1" ]; then
+    ( TP_IN_DAEMON=1 sh "$MODDIR/ext/tpspoof.sh" restoresafe --if-off >/dev/null 2>&1 & )
 fi
 
 ensure_votable >/dev/null 2>&1
@@ -416,15 +433,19 @@ while :; do
 
     # v3.8.8：某些设备 unmount 永远失败，tpspoof 会把伪装源改成真实温度
     # 并留下 passthrough 标记。这里在全局 ns 定期刷新，避免温度变化后又变旧值。
-    if [ -f "$MODDIR/ext/run/passthrough" ] && [ "$(conf_get BATT_ON 0)" != "1" ]; then
+    if [ -f "$MODDIR/ext/run/passthrough" ] && [ "$(tp_conf_get BATT_ON 0)" != "1" ]; then
         [ $(( TICK % 5 )) -eq 0 ] && ( TP_IN_DAEMON=1 sh "$MODDIR/ext/tpspoof.sh" passthrough >/dev/null 2>&1 & )
     fi
 
     _need_watch=0
+    # v3.9.0：温度伪装自己已有低频循环；这里保留每 2 拍（约 6 秒）兜底巡检。
+    # 不能放宽到 15 秒：WebUI 关闭温度后，若 unmount 失败需要尽快重试；
+    # 且 pending 标记虽然每拍都看，但拉起仍要等巡检。
     [ $(( TICK % 2 )) -eq 0 ] && _need_watch=1
-    [ -f "$MODDIR/ext/../run/pending" ] && _need_watch=1
-    [ -f "/data/adb/modules/iqoo_gt/run/pending" ] && _need_watch=1
-    [ -f "/data/adb/modules_update/iqoo_gt/run/pending" ] && _need_watch=1
+    # PENDING 是 tpspoof 的 $RUN/pending，即模块 ext/run/pending；
+    # 旧版检查的是模块根目录的 run/pending（根本不存在），WebUI 点开关后
+    # 要白等最多 15 秒才被巡检拉起。
+    [ -f "$MODDIR/ext/run/pending" ] && _need_watch=1
     if [ "$_need_watch" = "1" ]; then
         [ -d "$DCHG" ] || ensure_votable >/dev/null 2>&1
         # 让 watch 及它拉起的 tpspoof 知道自己在全局 ns，关闭时不要再向自己发请求。
@@ -479,17 +500,25 @@ while :; do
     # 读不到真实温度时不覆盖、并记一次日志（此时退化为"原厂温度保护 + 伪装"，
     # 用户需自行承担风险；不会静默假装一切正常）。
     if [ "$(state_get EXT_TPOFF_ACTIVE)" = "1" ]; then
-        _rt=$(real_temp)
+        # v3.9.0：走 8 秒缓存。旧版每 3 秒直接 real_temp()，会遍历所有
+        # thermal_zone（几十个 cat/awk），开着伪装时 CPU 一直下不来。
+        _rt=$(real_temp_cached)
         case "$_rt" in
             ''|*[!0-9]*)
                 TB=""  # 真实温度不可验证时，禁止继续使用被伪装的 battery/temp
+                # 标记为“真实值模式”，快照里的 realTemp 会输出 0（界面显示 —），
+                # 而不是把 battery/temp 的伪装值当成真实温度显示。
+                TEMP_REAL=1
                 if [ "$(state_get RT_WARNED)" != "1" ]; then
                     log "开着温度伪装但读不到真实温度，先暂停控电以防过热"
                     state_set RT_WARNED 1
                 fi ;;
             *)
                 [ "$(state_get RT_WARNED)" = "1" ] && state_set RT_WARNED 0
-                [ "$_rt" -gt "${TB:-0}" ] && TB="$_rt"
+                # 必须无条件用真实传感器覆盖：旧写法只在「真实 > 伪装」时替换，
+                # 用户把伪装温度设得比真实高（例如真实 35℃、伪装 45℃）时，
+                # TB 仍是 45℃，界面“真实温度”和温度墙全都在用假值。
+                TB="$_rt"
                 TEMP_REAL=1 ;;
         esac
     else
@@ -973,22 +1002,20 @@ while :; do
     if [ "${SZ:-0}" -gt 1048576 ]; then mv -f "$CSV" "$CSV.1" 2>/dev/null; fi
 
     # ================================================================
-    # ★ v2.4：控制拍结束后，用 0.5 秒粒度做「状态快照」内循环。
+    # ★ v3.9.0：控制拍结束后写状态快照。
     # ----------------------------------------------------------------
-    # 为什么这么写：
-    #   - 控制逻辑本身 3 秒一拍就够（温度墙有迟滞，功率调整也不需要更快）。
-    #   - 但 WebUI 要 0.5 秒刷新一次读数。旧做法是前端每 0.5 秒 fork 一个 sh
-    #     跑 ctl.sh status，单次 300ms+，是界面卡顿的最大固定开销。
-    #   - 现在改成：这里用 6 个 0.5 秒的小循环，每拍只做 read + printf，
-    #     不 fork 任何进程，把整块读数写进 $SNAP；前端只 cat 这个文件。
-    #   - 代价：控制拍的间隔仍然是 3 秒（6 × 0.5），行为完全不变。
+    # 旧版是 6 个 0.5 秒小循环（每秒 2 次 wakeup + 2 次 date/printf）。
+    # 现在 WebUI 改为 2 秒轮询，快照也降到 3 个 1 秒循环：
+    #   · 读数仍然够新（≤1 秒）
+    #   · 每秒只醒来 1 次，减少待机 CPU 和电量消耗
+    #   · 电量到线仍然每秒检查，不会推迟停充
     # ================================================================
     _snap_i=0
-    while [ "$_snap_i" -lt 6 ]; do
-        sleep 0.5
+    while [ "$_snap_i" -lt 3 ]; do
+        sleep 1
         # ★ v3.8.4：3 秒控制拍对 58% 这种整数上限太慢，快充时可能在下一拍
-        #   已经跳到 59% 才停。这里每 0.5 秒读一次电量，一到线就打断快照循环，
-        #   让下一拍控制逻辑立刻执行 keep_on，实际停充点更贴近设定值。
+        #   已经跳到 59% 才停。v3.9.0 快照循环改成 1 秒，每次醒来读一次电量，
+        #   一到线就打断快照循环，让下一拍控制逻辑立刻执行 keep_on。
         if [ "${SOC_LIM:-0}" -gt 0 ] && [ "${SOC_HOLD:-0}" != "1" ] && [ ! -f "$SOC_FAST_F" ]; then
             _snap_soc=""
             read -r _snap_soc < "$BAT/capacity" 2>/dev/null

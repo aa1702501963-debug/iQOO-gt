@@ -46,11 +46,26 @@ if [ -f "$MODDIR/ext/enhance.sh" ]; then
     sh "$MODDIR/ext/enhance.sh" stop >/dev/null 2>&1
     log "温度伪装/风扇等增强功能已停止"
 fi
+# 兜底：enhance stop 在模块目录被管理器提前挪走/进程卡死时可能没跑到
+# tpspoof stop；这里再直接调一次，避免 uevent/temp 的 bind mount 留到重启。
+if [ -f "$MODDIR/ext/tpspoof.sh" ]; then
+    sh "$MODDIR/ext/tpspoof.sh" stop >/dev/null 2>&1
+fi
 
 # 守护被 TERM 后要等一拍才执行清理；这里不依赖它，直接释放内核里的接管项
 if [ -f "$MODDIR/ctl.sh" ]; then
     sh "$MODDIR/ctl.sh" stop >/dev/null 2>&1
     log "已放开停充、限流、协议接管，充电上限恢复原厂"
+fi
+# v3.9.0：卸载时也要退出 Android framework 的温度模拟，
+# 否则模块没了，主页/第三方仍可能显示上一次 dumpsys battery set 的假温度。
+if command -v dumpsys >/dev/null 2>&1; then
+    if command -v timeout >/dev/null 2>&1; then
+        timeout 8 dumpsys battery reset >/dev/null 2>&1
+    else
+        dumpsys battery reset >/dev/null 2>&1
+    fi
+    log "已重置 framework 电池模拟（dumpsys battery reset）"
 fi
 
 # ---------------- 3) 恢复被改写的节点 ----------------
