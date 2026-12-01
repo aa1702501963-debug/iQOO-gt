@@ -231,6 +231,7 @@ valid_val() {   # $1=KEY $2=VALUE
         BOOST_MAX_SOC)          [ "$2" -le 100 ] ;;
         PROTO_MASK)             [ "$2" -le 63 ] ;;
         FAIR_SCHED|CUS_FORCE_MAX) [ "$2" -le 1 ] ;;
+        CUS_FORCE_W)            [ "$2" -le 300 ] ;;
         *) return 1 ;;
     esac
 }
@@ -242,7 +243,7 @@ case "$1" in
         #   现在：① 配置一次性读进变量 ② upper_cur 只调一次 ③ 读数用内建 read。
         C_MODE=""; C_LOW_T_UP=""; C_LOW_T_DOWN=""; C_LOW_PWR_W=""
         C_EXT_T_UP=""; C_EXT_T_DOWN=""; C_CUS_PWR_W=""; C_CUS_T_UP=""
-        C_CUS_T_DOWN=""; C_CUS_FORCE_MAX=""; C_HARD_T=""; C_PROTO_MASK=""
+        C_CUS_T_DOWN=""; C_CUS_FORCE_MAX=""; C_CUS_FORCE_W=""; C_HARD_T=""; C_PROTO_MASK=""
         C_LOW_PWR_OFF=""; C_EXT_T_UP_ON=""; C_EXT_T_DOWN_ON=""
         _PA=$(state_get PROFILE_ADDED); case "$_PA" in ''|*[!0-9]*) _PA=0 ;; esac
         _PU=$(state_get PROFILE_UPDATED); case "$_PU" in ''|*[!0-9]*) _PU=0 ;; esac
@@ -271,6 +272,7 @@ case "$1" in
                 CUS_T_UP)       C_CUS_T_UP=$_v ;;
                 CUS_T_DOWN)     C_CUS_T_DOWN=$_v ;;
                 CUS_FORCE_MAX)  C_CUS_FORCE_MAX=$_v ;;
+                CUS_FORCE_W)    C_CUS_FORCE_W=$_v ;;
                 HARD_T)         C_HARD_T=$_v ;;
                 PROTO_MASK)     C_PROTO_MASK=$_v ;;
                 LOW_PWR_W_OFF)  C_LOW_PWR_OFF=$_v ;;
@@ -337,6 +339,12 @@ case "$1" in
         esac
         # 当前档位的“亮屏/熄屏”两套值（网页表单回填用）
         P_ON=$PCAP; P_OFF=$PCAP; TU_ON=$TU; TU_OFF=$TU; TD_ON=$TD; TD_OFF=$TD
+        # v3.8.5：强制功率在「自己调」档覆盖普通功率上限；强制最大电流优先
+        _cfw=${C_CUS_FORCE_W:-0}
+        case "$_cfw" in ''|*[!0-9]*) _cfw=0 ;; esac
+        if [ "$MODE" = "3" ] && [ "$_cfw" -gt 0 ] && [ "${C_CUS_FORCE_MAX:-0}" != "1" ]; then
+            PCAP=$_cfw; P_ON=$_cfw; P_OFF=$_cfw
+        fi
         case "$MODE" in
             1) P_OFF=${C_LOW_PWR_OFF:-15}
                TU_OFF=${C_LOW_T_UP_OFF:-400}; TD_OFF=${C_LOW_T_DOWN_OFF:-370} ;;
@@ -387,6 +395,12 @@ case "$1" in
         KEEP_SRC=$(state_get EXT_TPOFF_ACTIVE); [ "$KEEP_SRC" = "1" ] || KEEP_SRC=0
         RT=$(real_temp_cached)
         case "$RT" in ''|*[!0-9]*) RT=-1 ;; esac
+        _tm=$(spoof_mount_count 2>/dev/null || echo 0)
+        # v3.8.5：没开伪装且没有残留挂载时，真实温度必须和电池温度同一个数；
+        # 旧版 realTemp 走 8 秒缓存，电池温度每 0.5 秒变一次，界面就会“不同步”。
+        if [ "$KEEP_SRC" != "1" ] && [ "$_tm" = "0" ]; then
+            RT=${TB:-0}
+        fi
         # ★ v2.9.6：4.2℃ 这类单位错位的读数，只要电池温度/电流表明正在充电，
         #    就在状态出口再兜一层（real_temp 内部的参照判断偶发失效时也不会漏）。
         _im_abs=${IM:-0}; [ "$_im_abs" -lt 0 ] && _im_abs=$(( -_im_abs ))
@@ -420,14 +434,14 @@ case "$1" in
         [ "$FAN_CAP" = "1" ] && [ "$FAN_ON" = "1" ] && [ "$FAN_RUN" = "1" ] && FAN_OK=1
         _SOC_HOLD=$(state_get SOC_HOLD)
         [ "$_SOC_HOLD" = "1" ] || _SOC_HOLD=0
-        printf '{"ok":1,"mode":%s,"modeName":"%s","temp":%s,"tempC":%s,"soc":%s,"vbat":%s,"ibat":%s,"pw":%s,"pwin":%s,"direct":%s,"directReal":%s,"keepSoc":"%s/%s","daemon":%s,"pid":"%s","forceActive":%s,"forceVal":%s,"upper":"%s","origUpper":"%s","tUp":%s,"tDown":%s,"pwrCap":%s,"forceMax":%s,"cusTUp":%s,"cusTDown":%s,"cusPwr":%s,"cusForceMax":%s,"hardT":%s,"protoMask":%s,"protoLive":"%s","protoOnline":"%s","stale":%s,"status":"%s","screen":"%s","effTUp":%s,"effTDown":%s,"effPwrCap":%s,"lowPwrOff":%s,"extTUpOn":%s,"extTDownOn":%s,"boostMaxSoc":%s,"maxFcc":%s,"sched":"%s","schedRemain":%s,"schedOffDelay":%s,"schedOnDelay":%s,"rampStep":%s,"fairSched":%s,"pwrOn":%s,"pwrOff":%s,"tUpOn":%s,"tUpOff":%s,"tDownOn":%s,"tDownOff":%s,"tpoffActive":%s,"realTemp":%s,"fanOk":%s,"fanCap":%s,"plat":"%s","platName":"%s","socModel":"%s","brand":"%s","model":"%s","device":"%s","profile":"%s","profileAdded":%s,"profileUpdated":%s,"profileKept":%s,"fcccCfg":%s,"fcccOn":%s,"fcccPaused":%s,"fcccErr":%s,"fcccMode":%s,"fcccTarget":%s,"fcccTempUp":%s,"fcccTempDown":%s,"fcccDeadzone":%s,"fcccClamp":%s,"fcccEff":%s,"fcccStage":%s,"socLimit":%s,"socHold":%s,"tempMount":%s}'\
+        printf '{"ok":1,"mode":%s,"modeName":"%s","temp":%s,"tempC":%s,"soc":%s,"vbat":%s,"ibat":%s,"pw":%s,"pwin":%s,"direct":%s,"directReal":%s,"keepSoc":"%s/%s","daemon":%s,"pid":"%s","forceActive":%s,"forceVal":%s,"upper":"%s","origUpper":"%s","tUp":%s,"tDown":%s,"pwrCap":%s,"forceMax":%s,"cusTUp":%s,"cusTDown":%s,"cusPwr":%s,"cusForceMax":%s,"cusForceW":%s,"hardT":%s,"protoMask":%s,"protoLive":"%s","protoOnline":"%s","stale":%s,"status":"%s","screen":"%s","effTUp":%s,"effTDown":%s,"effPwrCap":%s,"lowPwrOff":%s,"extTUpOn":%s,"extTDownOn":%s,"boostMaxSoc":%s,"maxFcc":%s,"sched":"%s","schedRemain":%s,"schedOffDelay":%s,"schedOnDelay":%s,"rampStep":%s,"fairSched":%s,"pwrOn":%s,"pwrOff":%s,"tUpOn":%s,"tUpOff":%s,"tDownOn":%s,"tDownOff":%s,"tpoffActive":%s,"realTemp":%s,"fanOk":%s,"fanCap":%s,"plat":"%s","platName":"%s","socModel":"%s","brand":"%s","model":"%s","device":"%s","profile":"%s","profileAdded":%s,"profileUpdated":%s,"profileKept":%s,"fcccCfg":%s,"fcccOn":%s,"fcccPaused":%s,"fcccErr":%s,"fcccMode":%s,"fcccTarget":%s,"fcccTempUp":%s,"fcccTempDown":%s,"fcccDeadzone":%s,"fcccClamp":%s,"fcccEff":%s,"fcccStage":%s,"socLimit":%s,"socHold":%s,"tempMount":%s}'\
             "$MODE" "$(mode_name $MODE)" \
             "${TB:-0}" "$TEMPC" \
             "${SOC:-0}" "${VM:-0}" "${IM:-0}" "${PW:-0}" "${PWI:-0}" \
             "${DIRECT:-0}" "$DR" "$KS" "$KV" "$DM" "$PID" "$FS" "$FV" \
             "$UPPER" "$ORIG" \
             "$TU" "$TD" "$PCAP" "$FM" \
-            "${C_CUS_T_UP:-400}" "${C_CUS_T_DOWN:-380}" "${C_CUS_PWR_W:-45}" "${C_CUS_FORCE_MAX:-1}" \
+            "${C_CUS_T_UP:-400}" "${C_CUS_T_DOWN:-380}" "${C_CUS_PWR_W:-45}" "${C_CUS_FORCE_MAX:-1}" "${C_CUS_FORCE_W:-0}" \
             "$HARD" "$PMASK" "$PLIVE" "$PONLINE" "$STALE" "${ST:-Unknown}" \
             "$SCR" "$EFF_TU" "$EFF_TD" "$EFF_P" \
             "${C_LOW_PWR_OFF:-15}" "${C_EXT_T_UP_ON:-420}" "${C_EXT_T_DOWN_ON:-400}" \
@@ -442,7 +456,7 @@ case "$1" in
             "${_PA:-0}" "${_PU:-0}" "${_PK:-0}" \
             "$_FCCC_CFG" "$_FCCC_ON" "$_FCCC_PAUSED" "$_FCCC_ERR" "${C_FCCC_MD:-3}" "${C_FCCC_TGT:-12000}" \
             "${C_FCCC_UP:-430}" "${C_FCCC_DN:-400}" "${C_FCCC_DZ:-200}" "${C_FCCC_CLM:-0}" \
-            "$_FCCC_EFF" "$_FCCC_STG" "${C_SOC_LIMIT:-0}" "$_SOC_HOLD" "$(spoof_mount_count)"
+            "$_FCCC_EFF" "$_FCCC_STG" "${C_SOC_LIMIT:-0}" "$_SOC_HOLD" "$_tm"
         ;;
 
     mode)
@@ -512,7 +526,7 @@ case "$1" in
         for kv in "$@"; do
             k=${kv%%=*}; v=${kv#*=}
             case "$k" in
-                LOW_PWR_W|LOW_PWR_W_OFF|FAIR_SCHED|LOW_T_UP_OFF|LOW_T_DOWN_OFF|CUS_PWR_W_OFF|CUS_T_UP_OFF|CUS_T_DOWN_OFF|LOW_T_UP|LOW_T_DOWN|EXT_T_UP|EXT_T_DOWN|EXT_T_UP_ON|EXT_T_DOWN_ON|CUS_PWR_W|CUS_T_UP|CUS_T_DOWN|CUS_FORCE_MAX|HARD_T|MAX_FCC|BOOST_MAX_SOC|SCHED_OFF_DELAY|SCHED_ON_DELAY|RAMP_STEP_MA|PROTO_MASK|FCCC_ENABLE|FCCC_MODE|FCCC_TARGET_MA|FCCC_TEMP_UP|FCCC_TEMP_DOWN|FCCC_DEADZONE|FCCC_MAX_CLAMP)
+                LOW_PWR_W|LOW_PWR_W_OFF|FAIR_SCHED|LOW_T_UP_OFF|LOW_T_DOWN_OFF|CUS_PWR_W_OFF|CUS_T_UP_OFF|CUS_T_DOWN_OFF|LOW_T_UP|LOW_T_DOWN|EXT_T_UP|EXT_T_DOWN|EXT_T_UP_ON|EXT_T_DOWN_ON|CUS_PWR_W|CUS_T_UP|CUS_T_DOWN|CUS_FORCE_MAX|CUS_FORCE_W|HARD_T|MAX_FCC|BOOST_MAX_SOC|SCHED_OFF_DELAY|SCHED_ON_DELAY|RAMP_STEP_MA|PROTO_MASK|FCCC_ENABLE|FCCC_MODE|FCCC_TARGET_MA|FCCC_TEMP_UP|FCCC_TEMP_DOWN|FCCC_DEADZONE|FCCC_MAX_CLAMP)
                     valid_val "$k" "$v" || { echo "跳过非法/越界值: $kv"; continue; }
                     conf_set "$k" "$v"
                     case "$k" in MAX_FCC|CUS_PWR_W) _pwr_touched=1 ;; esac ;;
@@ -535,7 +549,7 @@ case "$1" in
         for kv in "$@"; do
             k=${kv%%=*}; v=${kv#*=}
             case "$k" in
-                MODE|LOW_PWR_W|LOW_PWR_W_OFF|FAIR_SCHED|LOW_T_UP_OFF|LOW_T_DOWN_OFF|CUS_PWR_W_OFF|CUS_T_UP_OFF|CUS_T_DOWN_OFF|LOW_T_UP|LOW_T_DOWN|EXT_T_UP|EXT_T_DOWN|EXT_T_UP_ON|EXT_T_DOWN_ON|CUS_PWR_W|CUS_T_UP|CUS_T_DOWN|CUS_FORCE_MAX|HARD_T|MAX_FCC|BOOST_MAX_SOC|SCHED_OFF_DELAY|SCHED_ON_DELAY|RAMP_STEP_MA|PROTO_MASK|FCCC_ENABLE|FCCC_MODE|FCCC_TARGET_MA|FCCC_TEMP_UP|FCCC_TEMP_DOWN|FCCC_DEADZONE|FCCC_MAX_CLAMP)
+                MODE|LOW_PWR_W|LOW_PWR_W_OFF|FAIR_SCHED|LOW_T_UP_OFF|LOW_T_DOWN_OFF|CUS_PWR_W_OFF|CUS_T_UP_OFF|CUS_T_DOWN_OFF|LOW_T_UP|LOW_T_DOWN|EXT_T_UP|EXT_T_DOWN|EXT_T_UP_ON|EXT_T_DOWN_ON|CUS_PWR_W|CUS_T_UP|CUS_T_DOWN|CUS_FORCE_MAX|CUS_FORCE_W|HARD_T|MAX_FCC|BOOST_MAX_SOC|SCHED_OFF_DELAY|SCHED_ON_DELAY|RAMP_STEP_MA|PROTO_MASK|FCCC_ENABLE|FCCC_MODE|FCCC_TARGET_MA|FCCC_TEMP_UP|FCCC_TEMP_DOWN|FCCC_DEADZONE|FCCC_MAX_CLAMP)
                     valid_val "$k" "$v" || { echo "跳过非法/越界值: $kv"; continue; }
                     conf_set "$k" "$v"; echo "$k=$v"
                     log "参数已保存" ;;

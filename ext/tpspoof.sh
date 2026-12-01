@@ -37,6 +37,9 @@ NODEF=${TP_NODES:-/data/adb/iqoo_gt.tpspoof.nodes}
 PIDF=$RUN/tpspoof.pid
 LOG=/data/adb/iqoo_gt.log
 MODSTATE=${TP_STATE:-/data/adb/iqoo_gt.state}
+# 总开关 EXT_TPOFF 存在 enhance 的配置文件里；分项开关一变就同步它，
+# 否则 enhance.sh watch 会以为「总开关关着」并把刚打开的分项 alloff 掉。
+EXT_CONF_FILE=${EXT_CONF:-/data/adb/iqoo_gt.ext.conf}
 
 NODES=$RUN/nodes
 MOUNTED=$RUN/mounted
@@ -102,6 +105,24 @@ cfg_set() {   # $1=键 $2=值
     else
         echo "$1=$2" >> "$CONF" 2>/dev/null
     fi
+}
+
+# 把「是否还有任意一路开启」同步成 enhance 的总开关 EXT_TPOFF。
+# v3.8.5：旧 tpset 只写 BATT_ON=1，EXT_TPOFF 仍是 0；daemon 每 6 秒的
+# watch 看到总开关 0 就 alloff，表现就是「温度伪装开了几秒又自动关闭」。
+sync_master() {
+    _sym_v=0
+    any_on && _sym_v=1
+    if [ -f "$EXT_CONF_FILE" ]; then
+        if grep -q '^EXT_TPOFF=' "$EXT_CONF_FILE" 2>/dev/null; then
+            sed -i "s/^EXT_TPOFF=.*/EXT_TPOFF=$_sym_v/" "$EXT_CONF_FILE" 2>/dev/null
+        else
+            echo "EXT_TPOFF=$_sym_v" >> "$EXT_CONF_FILE" 2>/dev/null
+        fi
+    else
+        printf 'EXT_TPOFF=%s\n' "$_sym_v" > "$EXT_CONF_FILE" 2>/dev/null
+    fi
+    return 0
 }
 
 # ---------------- 节点发现 ----------------
@@ -685,6 +706,8 @@ any_on() {
 
 do_start() {
     pid_alive && return 0
+    # 直接 start（非 WebUI）时也把总开关对齐，避免下一拍 watch 把它清掉
+    any_on && sync_master
     restore_global >/dev/null 2>&1
     discover_nodes
     rm -f "$ST" "$NODEF" "$REALC" "$MOUNTED" 2>/dev/null
@@ -884,6 +907,8 @@ do_set() {   # $1=zone $2=on/off $3=温度
         cfg_set "${_du}_T" "$_dt"
     fi
     cfg_set "${_du}_ON" "$_don"
+    # 分项一开就同步总开关，避免 watch 把刚开的这一路当残留清掉
+    sync_master
 
     # =========================================================
     # 方案 A（v2.5）：把「真正启动」这件事交给 daemon。
@@ -993,6 +1018,7 @@ case "$1" in
         # v2.6：do_stop 已经调过 restore_all，这里再用备份兜底一次，
         #   确保「关掉伪装」一定把值还回去，不留残留。
         restore_all_force >/dev/null 2>&1
+        sync_master
         echo "已全部关闭，温度已还原"
         ;;
     restoresafe)

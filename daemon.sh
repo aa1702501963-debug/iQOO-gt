@@ -70,6 +70,7 @@ TICK=0
 SOC_FAST_F=/data/adb/iqoo_gt.socfast   # 接近上限时的提前唤醒标记
 APPLIED=""
 RAMP_CUR=""
+FORCE_PWR=0          # v3.8.5：本拍是否走「强制功率」策略
 LOW_STOP_N=0          # 低温档连续“没在充电”的拍数
 LOW_GUARD_UNTIL=0     # 放开限流、等手机重新握手的截止时间
 SCR_RAW_LAST=""
@@ -344,6 +345,20 @@ while :; do
             *) T_UP=0; T_DOWN=0; PWR=0; FMAX=0 ;;
         esac
     fi
+    # v3.8.5：强制功率只在自己调档生效；强制最大电流优先级更高。
+    #   它按目标 W 换算出电流后越过 MAX_FCC 封顶（上限 30000mA），
+    #   但仍然受 T_UP/HARD 温度墙和停充逻辑约束。
+    FORCE_PWR=0
+    if [ "$MODE" = "3" ] && [ "$FMAX" != "1" ]; then
+        _fw=$(conf_get CUS_FORCE_W 0)
+        case "$_fw" in ''|*[!0-9]*) _fw=0 ;; esac
+        [ "$_fw" -gt 300 ] && _fw=300
+        if [ "$_fw" -gt 0 ]; then
+            PWR=$_fw
+            FORCE_PWR=1
+        fi
+    fi
+
     HARD=$(conf_get HARD_T 470)
     PMASK=$(conf_get PROTO_MASK 0)
     case "$T_UP"    in ''|*[!0-9]*) T_UP=0 ;; esac
@@ -634,6 +649,8 @@ while :; do
             #  现在：FCCC 开着时由它做「降流」这道软墙（越线按 85/65/45% 往下让），
             #  只有 HARD_T（硬上限）才真的停充；关掉 FCCC 则完全回到旧行为。
             FC_EN=$(conf_get FCCC_ENABLE 0)
+            # 强制功率是「越顶」策略：这一拍先不让 FCCC 把目标压回 MAX_FCC
+            [ "$FORCE_PWR" = "1" ] && FC_EN=0
             case "$FC_EN" in 1) ;; *) FC_EN=0 ;; esac
             case "$MODE" in 2|3) ;; *) FC_EN=0 ;; esac
             FC_PCT=100; FC_TGT=0; FC_WANT=0; FC_STG_OUT=0; FC_MD=3; FC_LAST=0
@@ -760,7 +777,11 @@ while :; do
                     CAP=$(( PWR * 1000000 / VM ))
                     # 低温档兜底：再低也要留够维持充电的电流，避免“限流限到停充”
                     if [ "$MODE" = "1" ] && [ "$CAP" -lt 1800 ]; then CAP=1800; fi
-                    [ "$CAP" -gt "$MAXFCC" ] && CAP=$MAXFCC
+                    if [ "$FORCE_PWR" = "1" ]; then
+                        [ "$CAP" -gt 30000 ] && CAP=30000
+                    else
+                        [ "$CAP" -gt "$MAXFCC" ] && CAP=$MAXFCC
+                    fi
                     BOOST_SOC=$(conf_get BOOST_MAX_SOC 0)
                     case "$BOOST_SOC" in ''|*[!0-9]*) BOOST_SOC=0 ;; esac
                     if [ "$NAT" -gt 0 ] || [ -n "$GEN_PWR" ]; then

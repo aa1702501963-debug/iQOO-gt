@@ -10,7 +10,7 @@
   var $ = function (id) { return document.getElementById(id); };
   var APP_NAME = 'Vivo iQOO充电管理';
   var APP_FULL = 'Vivo iQOO充电管理、温度伪装';
-  var APP_VER = 'v3.8.4';
+  var APP_VER = 'v3.8.5';
 
   /* ---------------- KSU / APatch 桥接探测 ---------------- */
   var KSU = null;
@@ -291,8 +291,17 @@
   /* ★ v2.9.6：真实温度兜底。
      有些机型 thermal_zone 直接给 ℃，后端偶发把 42 当 0.1℃ 传上来；
      只要电池温度/电流表明正在充电，4.2℃ 这种读数就不可能是真的，按 42.0℃ 显示。 */
+  /* v3.8.5：没开伪装、节点也没有残留挂载时，真实温度就是电池温度。
+     快照（每 0.5 秒）只更新 temp，realTemp 要等 3 秒的完整 status，
+     所以旧界面会出现「电池 25.0 / 真实 24.8」这种不同步。这里直接跟随 temp。 */
+  function tempFollowsBatt(o) {
+    return num(o && o.tpoffActive, 0) !== 1 && num(o && o.tempMount, 0) === 0;
+  }
+  function realTempRaw(o) {
+    return tempFollowsBatt(o) ? num(o && o.temp, -1) : num(o && o.realTemp, -1);
+  }
   function realTempC(o) {
-    var rt = num(o && o.realTemp, -1);
+    var rt = realTempRaw(o);
     var tb = num(o && o.temp, 0);
     var im = Math.abs(num(o && o.ibat, 0));
     if (rt >= 10 && rt < 70 && (tb > 150 || im > 300)) { rt = rt * 10; }
@@ -301,7 +310,7 @@
 
   /* 给曲线用：返回 ℃ 数字；读不到返回 null */
   function realTempNum(o) {
-    var rt = num(o && o.realTemp, -1);
+    var rt = realTempRaw(o);
     var tb = num(o && o.temp, 0);
     var im = Math.abs(num(o && o.ibat, 0));
     if (rt >= 10 && rt < 70 && (tb > 150 || im > 300)) { rt = rt * 10; }
@@ -470,13 +479,16 @@
     var effT = num(o.effTUp, 0);
     var effP = num(o.effPwrCap, 0);
     var m = num(o.mode, 4);
+    var forceW = num(o.cusForceW, 0);
+    var forceTxt = (m === 3 && forceW > 0 && num(o.cusForceMax, 0) !== 1)
+      ? (' · <b>强制功率 ' + forceW + 'W</b>') : '';
     /* ★ v2.9.4：原厂档模块完全不介入，写「不限 停充 · 不限 功率上限」会让人
        以为模块还在管但没设上限。直接说清楚是原厂策略。 */
     if (m === 4) {
       setHTML('effLine', '正在生效：<b>原厂策略</b>（模块不介入，电流与停充全由手机决定）');
     } else {
       setHTML('effLine', '正在生效：<b>' + (effT > 0 ? (effT / 10).toFixed(1) + '℃' : '不限') +
-        '</b> 停充 · <b>' + (effP > 0 ? effP + 'W' : '不限') + '</b> 功率上限');
+        '</b> 停充 · <b>' + (effP > 0 ? effP + 'W' : '不限') + '</b> 功率上限' + forceTxt);
     }
 
     var mm = MODE_META[m] || MODE_META[4];
@@ -492,7 +504,7 @@
     if (num(o.socHold, 0) === 1 && lim > 0) {
       warns.push('已达到本次充电上限，模块已暂停充电；关闭上限或重新插拔充电器后恢复。');
       /* ★ v3.8.2：上限停充时温度也可能已经到硬停线，两条都要说，不能只显示上限 */
-      if (num(o.direct, 0) === 1 && num(o.hardT, 0) > 0 && num(o.realTemp, -1) >= num(o.hardT, 0)) {
+      if (num(o.direct, 0) === 1 && num(o.hardT, 0) > 0 && realTempRaw(o) >= num(o.hardT, 0)) {
         warns.push('同时温度已到硬停线（' + (num(o.hardT, 0) / 10).toFixed(1) + '℃），关掉上限也不会立刻恢复充电。');
       }
     } else if (num(o.direct, 0) === 1) {
@@ -1639,6 +1651,27 @@
     });
   }
 
+  var forceWBusy = false;
+  function setForceW() {
+    if (forceWBusy) { return; }
+    var el = $('parForceW');
+    var w = el ? num(el.value, 0) : 0;
+    if (w < 0 || w > 300) { toast('强制功率请填 0–300W', true); return; }
+    forceWBusy = true;
+    var btn = $('parForceWSave');
+    if (btn) { btn.disabled = true; }
+    call({ act: 'setall', CUS_FORCE_W: w }).then(function (o) {
+      if (!o || o.ok !== 1) { throw new Error((o && o.msg) || '保存失败'); }
+      toast(w > 0 ? ('强制功率已设为 ' + w + 'W（仅自己调档生效）') : '强制功率已关闭');
+      return refresh(true, true);
+    })['catch'](function (e) {
+      toast('保存失败：' + (e.message || e), true);
+    }).then(function () {
+      forceWBusy = false;
+      if (btn) { btn.disabled = false; }
+    });
+  }
+
   function saveParams(el, btn) {
     var keys = [
       ['pHardT', 'HARD_T', 10], ['pCusUp', 'CUS_T_UP', 10], ['pCusDown', 'CUS_T_DOWN', 10],
@@ -2234,6 +2267,10 @@
       var wantFm = num(o.cusForceMax, 0) === 1;
       if (fm.checked !== wantFm) { fm.checked = wantFm; }
     }
+    var fw = $('parForceW');
+    if (fw && document.activeElement !== fw) {
+      fw.value = String(num(o.cusForceW, 0));
+    }
     setText('setTpSub', tpSummary() + ' ›');
     setText('setToolsSub', num(o.daemon, 0) === 1 ? '保护进程运行中 · 风扇 · 设备 ›' : '保护进程已停止 · 风扇 · 设备 ›');
   }
@@ -2622,6 +2659,8 @@
     on('setTools', function () { openToolsPanel(); });
     var fm = $('parForceMax');
     if (fm) { fm.onchange = function () { setForceMax(fm.checked); }; }
+    var fwbtn = $('parForceWSave');
+    if (fwbtn) { fwbtn.onclick = setForceW; }
     on('setTp', function () { openTpPanel(); });
     on('setAbout', function () { openAbout(); });
     var qr = $('quickRelease');

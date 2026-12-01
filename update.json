@@ -1,6 +1,6 @@
 {
-  "version": "3.8.4",
-  "versionCode": 38004,
-  "zipUrl": "https://github.com/aa1702501963-debug/iQOO-gt/releases/download/module-v3.8.4/iqoo_gt_v3.8.4.zip",
-  "changelog": "v3.8.4：修复未开伪装仍卡 25℃（旧分项被 watch 重新挂回、残留 mount 清不净）；参数页加显眼「强制最大电流」；58% 停充增加 0.5 秒提前响应；功率曲线固定窗口、充电结束自动停止并完整回看。"
+  "version": "3.8.5",
+  "versionCode": 38005,
+  "zipUrl": "https://github.com/aa1702501963-debug/iQOO-gt/releases/download/module-v3.8.5/iqoo_gt_v3.8.5.zip",
+  "changelog": "v3.8.5：修复分项开关不写总开关、被巡检 6 秒后自动关闭；未开伪装时真实温度跟随电池温度，不再一个 25.0 一个 20.1；新增实验性「强制功率」，按目标瓦数越过 MAX_FCC 封顶，温度墙仍生效。"
 }

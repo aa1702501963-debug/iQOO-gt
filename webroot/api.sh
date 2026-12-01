@@ -120,7 +120,7 @@ vcheck() {   # $1=键 $2=值；合法返回 0，非法打印原因并返回 1
     case "$1" in
         LOW_PWR_W|LOW_PWR_W_OFF|FAIR_SCHED|LOW_T_UP_OFF|LOW_T_DOWN_OFF|CUS_PWR_W_OFF|\
         CUS_T_UP_OFF|CUS_T_DOWN_OFF|LOW_T_UP|LOW_T_DOWN|EXT_T_UP|EXT_T_DOWN|\
-        EXT_T_UP_ON|EXT_T_DOWN_ON|CUS_PWR_W|CUS_T_UP|CUS_T_DOWN|CUS_FORCE_MAX|HARD_T|\
+        EXT_T_UP_ON|EXT_T_DOWN_ON|CUS_PWR_W|CUS_T_UP|CUS_T_DOWN|CUS_FORCE_MAX|CUS_FORCE_W|HARD_T|\
         MAX_FCC|BOOST_MAX_SOC|SCHED_OFF_DELAY|SCHED_ON_DELAY|RAMP_STEP_MA|PROTO_MASK|MODE|\
         FCCC_ENABLE|FCCC_MODE|FCCC_TARGET_MA|FCCC_TEMP_UP|FCCC_TEMP_DOWN|FCCC_DEADZONE|FCCC_MAX_CLAMP)
             ;;
@@ -135,6 +135,8 @@ vcheck() {   # $1=键 $2=值；合法返回 0，非法打印原因并返回 1
             [ "$2" -ge 300 ] && [ "$2" -le 600 ] || { echo "最高保护温度需在 30~60℃"; return 1; } ;;
         LOW_PWR_W|LOW_PWR_W_OFF|CUS_PWR_W|CUS_PWR_W_OFF)
             [ "$2" -ge 0 ] && [ "$2" -le 2000 ] || { echo "功率需在 0~2000W"; return 1; } ;;
+        CUS_FORCE_W)
+            [ "$2" -ge 0 ] && [ "$2" -le 300 ] || { echo "强制功率需在 0~300W"; return 1; } ;;
         MAX_FCC)
             [ "$2" -ge 0 ] && [ "$2" -le 30000 ] || { echo "最大电流需在 0~30000mA"; return 1; } ;;
         RAMP_STEP_MA)
@@ -414,7 +416,7 @@ case "$ACT" in
     setall)
         # 网页「自控参数」一次性保存（一次请求写多个键，避免多次往返）
         _pairs=""
-        for _k in HARD_T CUS_T_UP CUS_T_DOWN CUS_PWR_W CUS_FORCE_MAX MAX_FCC RAMP_STEP_MA SCHED_OFF_DELAY BOOST_MAX_SOC \
+        for _k in HARD_T CUS_T_UP CUS_T_DOWN CUS_PWR_W CUS_FORCE_MAX CUS_FORCE_W MAX_FCC RAMP_STEP_MA SCHED_OFF_DELAY BOOST_MAX_SOC \
                   FCCC_ENABLE FCCC_MODE FCCC_TARGET_MA FCCC_TEMP_UP FCCC_TEMP_DOWN FCCC_DEADZONE FCCC_MAX_CLAMP; do
             _v=$(qget "$QS" "$_k")
             [ -n "$_v" ] || continue
