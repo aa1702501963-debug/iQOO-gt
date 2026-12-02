@@ -111,12 +111,6 @@ button{border:0;background:none;color:inherit}
   box-shadow:var(--shadow-sm);cursor:pointer;transition:.18s;
   -webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px)}
 .iconbtn:active{transform:scale(.94)}
-.bgmbtn{font-size:18px;color:var(--fg3)}
-.bgmbtn.on{color:var(--accent);border-color:rgba(216,180,106,.5);background:rgba(216,180,106,.12);
-  box-shadow:none}
-.bgmbtn.off{opacity:.45}
-.bgmbtn.blocked{color:var(--warn);border-color:rgba(217,162,95,.5);background:rgba(217,162,95,.1);animation:pulse 1.6s infinite}
-@keyframes pulse{0%,100%{box-shadow:0 0 0 0 rgba(217,162,95,.3)}50%{box-shadow:0 0 0 7px rgba(217,162,95,0)}}
 @keyframes rise{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:translateY(0)}}
 
 /* ---------- 首页状态 ----------
@@ -154,13 +148,22 @@ button{border:0;background:none;color:inherit}
     rgba(216,180,106,.30) 360deg);
   -webkit-mask-image:radial-gradient(circle,transparent 60%,#000 74%,#000 88%,transparent 100%);
   mask-image:radial-gradient(circle,transparent 60%,#000 74%,#000 88%,transparent 100%);
-  filter:blur(7px);opacity:.55;animation:ringSpin 22s linear infinite}
-@keyframes ringSpin{from{transform:rotate(0)}to{transform:rotate(360deg)}}
+  /* ★ v4.4.2：去掉「持续旋转 + filter:blur()」。
+     模糊滤镜 + 无限旋转 = 每一帧都要重新做一次高斯模糊，是 WebUI 常驻掉帧的
+     头号来源（低端 WebView 上体感就是「滑动发涩、面板开合一顿一顿」）。
+     现在用两层静态径向渐变模拟同样的柔光，零滤镜、零动画。 */
+  opacity:.5}
+.ringwrap::after{content:"";position:absolute;top:2px;right:2px;bottom:2px;left:2px;border-radius:50%;
+  background:radial-gradient(circle,
+    rgba(216,180,106,.10) 56%,
+    rgba(216,180,106,.035) 70%,
+    transparent 78%);
+  pointer-events:none}
 .ring{position:relative;width:100%;height:100%;transform:rotate(-90deg)}
 .ring-bg{fill:none;stroke:rgba(255,246,220,.07);stroke-width:9}
 .ring-fg{fill:none;stroke:url(#ringGrad);stroke-width:9;stroke-linecap:round;
   stroke-dasharray:326.7;stroke-dashoffset:326.7;
-  transition:stroke-dashoffset .45s ease;
+  transition:stroke-dashoffset .28s ease;
   filter:none}
 .ring-center{position:absolute;top:0;right:0;bottom:0;left:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px}
 .ring-pw{display:flex;align-items:flex-end;gap:2px;line-height:1}
@@ -250,7 +253,7 @@ button{border:0;background:none;color:inherit}
 .sheet-mask{position:fixed;top:0;right:0;bottom:0;left:0;z-index:90;background:rgba(3,7,20,.58);
   -webkit-backdrop-filter:blur(6px);backdrop-filter:blur(6px);
   /* v2.4: 遮罩淡入用 opacity，但只跑一次，靠 will-change 提到合成层 */
-  will-change:opacity;animation:maskIn .18s ease-out}
+  animation:maskIn .18s ease-out}
 @keyframes maskIn{from{opacity:0}to{opacity:1}}
 .sheet-mask[hidden]{display:none}
 .sheet-stack{position:absolute;top:0;right:0;bottom:0;left:0;display:flex;align-items:flex-end;justify-content:center}
@@ -453,7 +456,6 @@ body.sheet-open .toast{bottom:calc(96px + var(--safe-b))}
   .sub{font-size:10px}
   .topright{gap:6px}
   .iconbtn{width:32px;height:32px;border-radius:10px;font-size:14px}
-  .bgmbtn{font-size:16px}
   .ringwrap{width:170px;height:170px}
   .ring-pw b{font-size:38px}
   .stat b{font-size:16px}
@@ -503,7 +505,7 @@ body.sheet-open .toast{bottom:calc(96px + var(--safe-b))}
  *    外层晕开成一团没有形状的金光，边界很明显。
  *    现在只用很淡的锥形渐变做缓慢旋转，透明度压到 0.5 以下。 */
 .ringwrap::before{animation-duration:14s;opacity:.42}
-body.chg .ringwrap::before{animation-duration:9s;opacity:.5;filter:blur(14px)}
+body.chg .ringwrap::before{opacity:.62}
 body.chg .ringwrap{animation:none}
 
 /* 7) 功率数字：去掉背景流光，改成静态的暖色渐变（不再来回扫） */
@@ -512,9 +514,8 @@ body.chg .ringwrap{animation:none}
 
 /* 8) 图标：去掉「呼吸发光」，改成静止 */
 .tile-ico{animation:none}
-/* 9) 连接状态小圆点缓慢呼吸 */
-.pill::before{animation:dotGlow 2.2s ease-in-out infinite}
-@keyframes dotGlow{0%,100%{opacity:.6}50%{opacity:1}}
+/* 9) 连接状态小圆点：改为静态（旧版 2.2 秒无限呼吸，常驻合成开销） */
+.pill::before{animation:none;opacity:.85}
 
 @media (prefers-reduced-motion:reduce){
   *{animation:none!important;transition:none!important}
@@ -533,7 +534,6 @@ body.sheet-open .tp-card::before{animation:none!important;opacity:0!important}
 body.sheet-open .tile-ico{animation:none!important}
 body.sheet-open .hero-foot{animation:none!important}
 body.sheet-open .ring-pw b{animation:none!important}
-body.sheet-open .ringwrap::before{animation-duration:16s}
 body.sheet-open .ringwrap{animation:none!important}
 /* 面板打开时主页面整体不再重绘（离屏），减少合成层数量 */
 body.sheet-open #home{content-visibility:auto;contain:content}
@@ -597,7 +597,8 @@ body.lite .tile,
 body.lite .iconbtn,
 body.lite .sheet-head,
 body.lite .sheet-foot,
-body.lite .sheet-mask{
+body.lite .sheet-mask,
+body.lite .tabbar{
   -webkit-backdrop-filter:none!important;backdrop-filter:none!important}
 body.lite .card{background:linear-gradient(180deg,rgba(20,28,58,.96),rgba(12,18,42,.96))}
 body.lite .tile{background:linear-gradient(168deg,rgba(22,32,68,.96),rgba(12,19,44,.96))}
@@ -605,6 +606,7 @@ body.lite .iconbtn{background:rgba(20,31,66,.96)}
 body.lite .sheet-head{background:rgba(17,27,58,.99)}
 body.lite .sheet-foot{background:rgba(14,23,50,.99)}
 body.lite .sheet-mask{background:rgba(3,7,20,.76)}
+body.lite .tabbar{background:rgba(8,13,32,.98)}
 body.lite .card,body.lite .tile,body.lite .release-strip{animation:none}
 body.lite .pill::before{animation:none}
 /* 窄屏（360px 左右）四格读数不挤成省略号 */

@@ -1109,7 +1109,7 @@
         tickTimer = setInterval(function () {
           if (document.hidden) { return; }
           if (hasSheet('chart') || currentPage === 'home') { drawPwChart(); updateChartMeta(); }
-        }, 400);
+        }, 700);
       }
     } else if (tickTimer) {
       clearInterval(tickTimer); tickTimer = null;
@@ -2331,10 +2331,10 @@
     }
     var ctx = cx0;
     if (!ctx) { return; }
+    /* ★ v4.4.2：放电且没在记录时直接返回，不白跑一次 clearRect（会造成空画布闪动） */
+    if (isDischarging() && !recActive && !recView) { return; }
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, w, h);
-
-    if (isDischarging() && !recActive && !recView) { return; }
 
     var raw = chartData();
     var recMode = recActive || (recView && recHist.length > 0);
@@ -3671,191 +3671,15 @@
     else if (name === 'tools') { openToolsPanel(); }
   }
 
-  /* ---------------- 背景音乐 ---------------- */
-  var bgmEl = null;
-  var bgmBtn = null;
-  var bgmWanted = true;
-  var bgmBlocked = false;
-  var bgmArmed = false;
-  var bgmUrl = null;
-
-  function b64ToBlob(b64) {
-    var bin = atob(b64);
-    var len = bin.length;
-    var u8 = new Uint8Array(len);
-    for (var i = 0; i < len; i++) { u8[i] = bin.charCodeAt(i); }
-    return new Blob([u8], { type: (window.BGM_TYPE || 'audio/mpeg') });
-  }
-
-  function bgmPaint() {
-    if (!bgmBtn) { return; }
-    bgmBtn.className = 'iconbtn bgmbtn';
-    if (!bgmWanted) {
-      bgmBtn.classList.add('off');
-      bgmBtn.title = '背景音乐：关（点一下打开）';
-    } else {
-      bgmBtn.classList.add('on');
-      bgmBtn.title = '背景音乐：开（点一下关闭）';
-    }
-  }
-
-  function bgmDisarm() {
-    if (!bgmArmed) { return; }
-    bgmArmed = false;
-    document.removeEventListener('touchend', bgmGesture, true);
-    document.removeEventListener('click', bgmGesture, true);
-    document.removeEventListener('pointerup', bgmGesture, true);
-    document.removeEventListener('keydown', bgmGesture, true);
-  }
-
-  function bgmGesture() {
-    bgmDisarm();
-    if (!bgmWanted || !bgmEl) { return; }
-    try { bgmEl.muted = false; bgmEl.volume = 0.35; } catch (e) { /* 忽略 */ }
-    if (bgmEl.paused) { bgmPlay(); return; }
-    // 有的内核/WebView 在取消静音的那一刻会自己暂停一次，这里补一次
-    setTimeout(function () {
-      if (bgmWanted && bgmEl && bgmEl.paused) { bgmPlay(); }
-    }, 140);
-  }
-
-  function bgmArm() {
-    if (bgmArmed) { return; }
-    bgmArmed = true;
-    document.addEventListener('touchend', bgmGesture, true);
-    document.addEventListener('click', bgmGesture, true);
-    document.addEventListener('pointerup', bgmGesture, true);
-    document.addEventListener('keydown', bgmGesture, true);
-  }
-
-  // 没拿到有声播放许可时：先静音起播（浏览器一定放行），
-  // 之后第一次触屏自动恢复音量。界面不提示、不闪橙色、不弹任何“被拦截”。
-  function bgmQuiet() {
-    if (!bgmEl || !bgmWanted) { return; }
-    try {
-      bgmEl.muted = true;
-      var p = bgmEl.play();
-      if (p && typeof p.catch === 'function') {
-        p.catch(function () { bgmArm(); });
-      }
-    } catch (e) { /* 忽略 */ }
-    bgmArm();
-  }
-
-  function bgmPlay() {
-    if (!bgmEl || !bgmWanted) { return; }
-    bgmEl.volume = 0.35;
-    var p = null;
-    try {
-      bgmEl.muted = false;
-      p = bgmEl.play();
-    } catch (e) {
-      bgmQuiet();
-      return;
-    }
-    if (p && typeof p.catch === 'function') {
-      p.catch(function () { bgmQuiet(); });
-    } else if (!p) {
-      bgmQuiet();
-    }
-  }
-
-  function bgmInit() {
-    bgmEl = $('bgm');
-    bgmBtn = $('btnBgm');
-    if (!bgmEl) { return; }
-    try {
-      var saved = localStorage.getItem('iqoo_bgm');
-      if (saved === '0') { bgmWanted = false; }
-    } catch (e) { /* 忽略 */ }
-
-    /* ★ v4.4.1：默认直接用 bgm.mp3（流式加载，不阻塞）。
-       旧版在页面启动时就把 1.8MB 的 base64 音乐 join + atob + 逐字节转 Blob，
-       这是 WebUI 首屏卡顿的头号原因（低端机可卡 1~3 秒）。
-       只有在 mp3 打不开时才动态加载 bgm.js 里的 base64 兜底。 */
-    var bgmTriedB64 = false;
-    var bgmLoadB64 = function () {
-      if (bgmTriedB64) { return; }
-      bgmTriedB64 = true;
-      if (window.BGM_CHUNKS && window.BGM_CHUNKS.length) { bgmUseB64(); return; }
-      var s = document.createElement('script');
-      s.src = 'bgm.js';
-      s.onload = bgmUseB64;
-      s.onerror = function () { bgmBlocked = true; bgmPaint(); };
-      document.body.appendChild(s);
-    };
-    var bgmUseB64 = function () {
-      var b64 = '';
-      try {
-        if (window.BGM_B64) { b64 = window.BGM_B64; }
-        else if (window.BGM_CHUNKS && window.BGM_CHUNKS.length) { b64 = window.BGM_CHUNKS.join(''); }
-      } catch (e) { b64 = ''; }
-      if (!b64) { return; }
-      try {
-        var blob = b64ToBlob(b64);
-        bgmUrl = URL.createObjectURL(blob);
-        bgmEl.src = bgmUrl;
-        bgmPlay();
-      } catch (e) { /* 忽略 */ }
-    };
-    bgmEl.src = 'bgm.mp3';
-
-    bgmEl.addEventListener('playing', function () {
-      bgmBlocked = false;
-      if (bgmEl.muted) { bgmArm(); } else { bgmDisarm(); }
-      bgmPaint();
-    });
-    bgmEl.addEventListener('pause', function () {
-      if (bgmWanted && !document.hidden) { bgmPaint(); }
-    });
-    bgmEl.addEventListener('error', function () {
-      /* mp3 打不开（个别 WebView 拦 file:// 音频）→ 才加载 1.8MB 的 base64 兜底；
-         base64 也失败就标记为被拦截，不再重试。 */
-      var cur = String(bgmEl.src || '');
-      if (cur.indexOf('blob:') < 0) {
-        bgmLoadB64();
-        return;
-      }
-      bgmBlocked = true; bgmPaint();
-    });
-
-    if (bgmBtn) {
-      bgmBtn.addEventListener('click', function (e) {
-        e.stopPropagation();
-        bgmWanted = !bgmWanted;
-        try { localStorage.setItem('iqoo_bgm', bgmWanted ? '1' : '0'); } catch (e2) {}
-        if (bgmWanted) {
-          try { bgmEl.muted = false; } catch (e4) { /* 忽略 */ }
-          bgmPlay();
-        } else {
-          try { bgmEl.pause(); } catch (e3) { /* 忽略 */ }
-        }
-        bgmPaint();
-      });
-    }
-
-    bgmPaint();
-    /* ★ v4.4.1：延后起播，先把首屏/状态渲染完再放音乐（旧版 160ms 就开始，
-       会和首屏解析抢主线程）。 */
-    setTimeout(bgmPlay, 800);
-
-    document.addEventListener('visibilitychange', function () {
-      if (document.hidden) {
-        try { bgmEl.pause(); } catch (e) {}
-      } else if (bgmWanted) {
-        bgmPlay();
-      }
-    });
-  }
-
   /* ---------------- 启动 ---------------- */
   function start() {
     /* ★ v2.9.2 流畅模式：手机 WebView 上大范围 backdrop-filter（首页卡片、面板头尾、
        全屏遮罩）是掉帧/闪烁的主要来源。安卓端默认关掉磨砂，改用不透明底色，
        观感差别很小，滚动和开面板会明显顺很多。 */
-    try {
-      if (/Android/i.test(navigator.userAgent || '')) { document.body.classList.add('lite'); }
-    } catch (e) {}
+    /* ★ v4.4.2：流畅模式常开（不再只限 Android）。
+       本 WebUI 就是给手机 WebView 用的，磨砂玻璃在大面积卡片/遮罩上会让整块区域
+       每帧重新采样背景，是滚动发涩和面板开合掉帧的主要来源。 */
+    try { document.body.classList.add('lite'); } catch (e) {}
 
     document.querySelectorAll('#tabbar button').forEach(function (b) {
       b.addEventListener('click', function () { showPage(b.getAttribute('data-page')); });
@@ -3922,14 +3746,13 @@
       }
     }
 
-    bgmInit();
     /* 赞赏码：打开界面弹一次，可永久关闭 */
     setTimeout(function () { showRewardGate(0); }, 800);
     refresh(true).catch(function () {});
     loadTp(true).catch(function () {});
     /* 首屏数据先出来，再在后台查更新；后端有 30 分钟缓存 */
     setTimeout(autoCheckUpdate, 1200);
-    statusTimer = setInterval(function () { refresh(true).catch(function () {}); }, 2000);
+    statusTimer = setInterval(function () { refresh(true).catch(function () {}); }, 3000);
     window.addEventListener('resize', function () { if (currentPage === 'home') { drawPwChart(); } });
   }
 
