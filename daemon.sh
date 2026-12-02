@@ -967,7 +967,10 @@ while :; do
                             APPLIED="$SET"
                             # v3.8.6：只有强制/冲刺时才同步额外的 CMS/VFCS 快充节点；
                             # 普通功率控制不碰，避免改到驱动内部状态。
-                            if [ "$FORCE_PWR" = "1" ] || [ "$BOOST_ACTIVE" = "1" ]; then
+                            # 极速快充（MODE=2）强制最大电流且开了额外节点同步时，也一并写 CMS/VFCS/BAT 等额外通道；
+                            # 节点不存在或驱动拒写由 boost_nodes_on 内部自动跳过。
+                            if [ "$FORCE_PWR" = "1" ] || [ "$BOOST_ACTIVE" = "1" ] || \
+                               { [ "$MODE" = "2" ] && [ "$FMAX" = "1" ] && [ "$(conf_get CUS_BOOST_NODES 0)" = "1" ]; }; then
                                 boost_nodes_on "$SET"
                             else
                                 boost_nodes_off

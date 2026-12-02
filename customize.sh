@@ -115,7 +115,10 @@ fi
 # ============================================================
 #  ③ 按平台写入配置档（不覆盖用户已有值）
 # ============================================================
-touch "$CONF" 2>/dev/null
+# 安装即生成完整默认配置（非空文件）：后续每次更改都落盘到这份配置，
+# 退出重进读回的就是配置里的值，不会回到旧默认。已有用户配置保留不覆盖。
+. "$MODPATH/lib.sh" 2>/dev/null
+ensure_conf
 if command -v apply_profile >/dev/null 2>&1; then
     apply_profile
     _pa=$(sed -n 's/^PROFILE_ADDED=//p' "$STATE" 2>/dev/null | head -n1)

@@ -512,14 +512,22 @@ conf_get() {
 
 conf_set() {
     ensure_conf
-    _cs_tmp="$CONF.write.tmp"
-    if grep -q "^$1=" "$CONF" 2>/dev/null; then
-        # 先写临时文件再 rename，避免写配置中途掉电/被强杀留下半截主配置。
-        sed "s|^$1=.*|$1=$2|" "$CONF" > "$_cs_tmp" 2>/dev/null && \
-            mv -f "$_cs_tmp" "$CONF" 2>/dev/null || rm -f "$_cs_tmp" 2>/dev/null
-    else
-        echo "$1=$2" >> "$CONF" 2>/dev/null
+    # shell 逐行重写（不用 sed 替换）：避免值里的 & / | / \ 被当成反引用或分隔符，
+    # 先写临时文件再原子 rename，写配置中途掉电/被强杀也不会留下半截主配置。
+    _cs_tmp="$CONF.write.tmp"; : > "$_cs_tmp" 2>/dev/null
+    _cs_found=0
+    if [ -f "$CONF" ]; then
+        while IFS='=' read -r _ck _cv; do
+            case "$_ck" in ''|'#') echo "$_ck=$_cv" >> "$_cs_tmp" 2>/dev/null; continue ;; esac
+            if [ "$_ck" = "$1" ]; then
+                echo "$1=$2" >> "$_cs_tmp" 2>/dev/null; _cs_found=1
+            else
+                echo "$_ck=$_cv" >> "$_cs_tmp" 2>/dev/null
+            fi
+        done < "$CONF"
     fi
+    [ "$_cs_found" = "0" ] && echo "$1=$2" >> "$_cs_tmp" 2>/dev/null
+    mv -f "$_cs_tmp" "$CONF" 2>/dev/null || rm -f "$_cs_tmp" 2>/dev/null
 }
 
 # ---------------- 运行态 ----------------

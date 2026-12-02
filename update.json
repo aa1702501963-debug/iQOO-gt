@@ -1,6 +1,6 @@
 {
-  "version": "4.3.0",
-  "versionCode": 40300,
-  "zipUrl": "https://github.com/aa1702501963-debug/iQOO-gt/releases/download/module-v4.3.0/iqoo_gt_v4.3.0.zip",
-  "changelog": "v4.3.0：新增 AI 助手（设置页接入）。填好兼容 OpenAI 的接口地址/Key/模型后，AI 只读本机充电读数与节点路径给出参数和通道建议；所有改动都要手动点「采纳」，由本地脚本按白名单和本机候选路径校验后落盘。AI 不直接写节点、不替你切档位、不改硬停温度；通道建议存独立覆盖文件，可一键清除回到自动识别。修正安装日志里旧「策略引擎/创造模式」误导文案。未改动既有充电策略、温度阈值、FCCC 降流规则和后台保护逻辑。"
+  "version": "4.4.0",
+  "versionCode": 40400,
+  "zipUrl": "https://github.com/aa1702501963-debug/iQOO-gt/releases/download/module-v4.4.0/iqoo_gt_v4.4.0.zip",
+  "changelog": "v4.4.0：配置统一落盘 + 极速快充满档。刷入即生成完整默认配置，所有参数改动统一写入同一份配置，退出重进不再回到旧默认；配置写入改为逐行重写+原子落盘。切到极速快充档自动把可拉满的快充项放到最大（最大电流 30000mA、FCCC 目标拉满、温度冲刺拉满、同步额外快充节点）；温度软墙、FCCC 降档线、硬停温度保持原样不动。"
 }

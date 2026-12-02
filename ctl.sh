@@ -225,6 +225,19 @@ do_release() {
     log "已交还手机：所有限制放开"
 }
 
+# 极速快充（MODE=2）满档：可拉满的快充参数全部放到最大。
+# 红线：温度软墙（EXT_T_*）、FCCC 降档温度线（FCCC_TEMP_UP/DOWN）、硬停温度 HARD_T 一律不动。
+apply_turbo_full() {
+    _tf_set() { valid_val "$1" "$2" && conf_set "$1" "$2"; }
+    _tf_set MAX_FCC 30000
+    _tf_set FCCC_ENABLE 1
+    _tf_set FCCC_TARGET_MA 30000
+    _tf_set FCCC_MAX_CLAMP 0
+    _tf_set FCCC_DEADZONE 0
+    _tf_set CUS_BOOST_W 300
+    _tf_set CUS_BOOST_NODES 1
+}
+
 # 量纲校验（与 README 一致；api.sh 之外的命令行入口也必须过这一关）
 valid_val() {   # $1=KEY $2=VALUE
     case "$2" in ''|*[!0-9]*) return 1 ;; esac
@@ -639,6 +652,11 @@ case "$1" in
             *) echo "用法: ctl.sh mode 1|2|3|4|5  (1=低温 5=均衡 2=极致 3=自控 4=原厂)"; exit 1 ;;
         esac
         conf_set MODE "$M"
+        if [ "$M" = "2" ]; then
+            # 极速快充：可拉满的快充参数全部写到最大；温度墙 / 降档线 / 硬停温度不动。
+            apply_turbo_full
+            log "极速快充：满档配置已写入（最大电流 30000mA、FCCC 目标拉满、冲刺与额外节点同步开启）；温度墙与硬停温度保持不变"
+        fi
         log "切换到档位：$(mode_name $M)"
         if [ "$M" = "4" ]; then
             do_release
@@ -1136,7 +1154,7 @@ case "$1" in
         cat <<EOF
 Vivo iQOO充电管理、温度伪装 控制台
   ctl.sh status                单行 JSON 状态
-  ctl.sh mode 1|2|3|4|5          1=低温 5=均衡 2=极致 3=自控 4=原厂
+  ctl.sh mode 1|2|3|4|5          1=低温 5=均衡 2=极致(极速快充·满档) 3=自控 4=原厂
   ctl.sh soclimit 0|50-100     单次充电上限（0=关闭）
   ctl.sh conf KEY=VALUE ...    例: ctl.sh conf CUS_PWR_W=50 CUS_T_UP=410
   ctl.sh start|stop|restart
