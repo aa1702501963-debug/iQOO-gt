@@ -225,13 +225,17 @@ do_release() {
     log "已交还手机：所有限制放开"
 }
 
-# 极速快充（MODE=2）满档：可拉满的快充参数全部放到最大。
+# 极速快充（MODE=2）满档：可拉满的快充参数全部放到本机安全上限。
 # 红线：温度软墙（EXT_T_*）、FCCC 降档温度线（FCCC_TEMP_UP/DOWN）、硬停温度 HARD_T 一律不动。
 apply_turbo_full() {
     _tf_set() { valid_val "$1" "$2" && conf_set "$1" "$2"; }
-    _tf_set MAX_FCC 30000
+    # ★ 电流必须按本机能力收敛：写死 30000mA 会超出充电 IC 承受范围，
+    #   真机表现为充电时触发硬件保护、突然断电重启。
+    _tf_max=$(local_max_fcc 2>/dev/null)
+    case "$_tf_max" in ''|*[!0-9]*) _tf_max=17600 ;; esac
+    _tf_set MAX_FCC "$_tf_max"
     _tf_set FCCC_ENABLE 1
-    _tf_set FCCC_TARGET_MA 30000
+    _tf_set FCCC_TARGET_MA "$_tf_max"
     _tf_set FCCC_MAX_CLAMP 0
     _tf_set FCCC_DEADZONE 0
     _tf_set CUS_BOOST_W 300
@@ -247,7 +251,7 @@ valid_val() {   # $1=KEY $2=VALUE
         HARD_T)                 [ "$2" -ge 300 ] && [ "$2" -le 600 ] ;;
         LOW_T_*|EXT_T_*|CUS_T_*|BAL_T_*) [ "$2" -ge 200 ] && [ "$2" -le 1000 ] ;;
         *PWR_W*)                [ "$2" -le 2000 ] ;;
-        MAX_FCC)                [ "$2" -le 30000 ] ;;
+        MAX_FCC)                [ "$2" -le 20000 ] ;;
         # ★ v2.8：FCCC 电流策略层参数（纯 shell 策略，说明见 lib.sh 配置区）
         FCCC_ENABLE)            [ "$2" -le 1 ] ;;
         FCCC_MODE)              [ "$2" -ge 1 ] && [ "$2" -le 3 ] ;;

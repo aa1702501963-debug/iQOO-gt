@@ -3769,22 +3769,36 @@
       if (saved === '0') { bgmWanted = false; }
     } catch (e) { /* 忽略 */ }
 
-    var b64 = '';
-    try {
-      if (window.BGM_B64) { b64 = window.BGM_B64; }
-      else if (window.BGM_CHUNKS && window.BGM_CHUNKS.length) { b64 = window.BGM_CHUNKS.join(''); }
-    } catch (e) { b64 = ''; }
-    if (b64) {
+    /* ★ v4.4.1：默认直接用 bgm.mp3（流式加载，不阻塞）。
+       旧版在页面启动时就把 1.8MB 的 base64 音乐 join + atob + 逐字节转 Blob，
+       这是 WebUI 首屏卡顿的头号原因（低端机可卡 1~3 秒）。
+       只有在 mp3 打不开时才动态加载 bgm.js 里的 base64 兜底。 */
+    var bgmTriedB64 = false;
+    var bgmLoadB64 = function () {
+      if (bgmTriedB64) { return; }
+      bgmTriedB64 = true;
+      if (window.BGM_CHUNKS && window.BGM_CHUNKS.length) { bgmUseB64(); return; }
+      var s = document.createElement('script');
+      s.src = 'bgm.js';
+      s.onload = bgmUseB64;
+      s.onerror = function () { bgmBlocked = true; bgmPaint(); };
+      document.body.appendChild(s);
+    };
+    var bgmUseB64 = function () {
+      var b64 = '';
+      try {
+        if (window.BGM_B64) { b64 = window.BGM_B64; }
+        else if (window.BGM_CHUNKS && window.BGM_CHUNKS.length) { b64 = window.BGM_CHUNKS.join(''); }
+      } catch (e) { b64 = ''; }
+      if (!b64) { return; }
       try {
         var blob = b64ToBlob(b64);
         bgmUrl = URL.createObjectURL(blob);
         bgmEl.src = bgmUrl;
-      } catch (e) {
-        bgmEl.src = 'bgm.mp3';
-      }
-    } else {
-      bgmEl.src = 'bgm.mp3';
-    }
+        bgmPlay();
+      } catch (e) { /* 忽略 */ }
+    };
+    bgmEl.src = 'bgm.mp3';
 
     bgmEl.addEventListener('playing', function () {
       bgmBlocked = false;
@@ -3795,8 +3809,12 @@
       if (bgmWanted && !document.hidden) { bgmPaint(); }
     });
     bgmEl.addEventListener('error', function () {
-      if (bgmEl.src && bgmEl.src.indexOf('bgm.mp3') < 0) {
-        try { bgmEl.src = 'bgm.mp3'; bgmPlay(); return; } catch (e) { /* ignore */ }
+      /* mp3 打不开（个别 WebView 拦 file:// 音频）→ 才加载 1.8MB 的 base64 兜底；
+         base64 也失败就标记为被拦截，不再重试。 */
+      var cur = String(bgmEl.src || '');
+      if (cur.indexOf('blob:') < 0) {
+        bgmLoadB64();
+        return;
       }
       bgmBlocked = true; bgmPaint();
     });
@@ -3817,7 +3835,9 @@
     }
 
     bgmPaint();
-    setTimeout(bgmPlay, 160);
+    /* ★ v4.4.1：延后起播，先把首屏/状态渲染完再放音乐（旧版 160ms 就开始，
+       会和首屏解析抢主线程）。 */
+    setTimeout(bgmPlay, 800);
 
     document.addEventListener('visibilitychange', function () {
       if (document.hidden) {

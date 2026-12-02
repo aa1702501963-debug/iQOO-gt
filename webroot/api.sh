@@ -148,7 +148,7 @@ vcheck() {   # $1=键 $2=值；合法返回 0，非法打印原因并返回 1
         CUS_BOOST_NODES)
             in_list "$2" 0 1 || { echo "同步节点只能填 0 或 1"; return 1; } ;;
         MAX_FCC)
-            [ "$2" -ge 0 ] && [ "$2" -le 30000 ] || { echo "最大电流需在 0~30000mA"; return 1; } ;;
+            [ "$2" -ge 0 ] && [ "$2" -le 20000 ] || { echo "最大电流需在 0~20000mA（更高会超出充电 IC 承受范围）"; return 1; } ;;
         RAMP_STEP_MA)
             [ "$2" -ge 0 ] && [ "$2" -le 3000 ] || { echo "电流爬升需在 0~3000mA"; return 1; } ;;
         SCHED_OFF_DELAY|SCHED_ON_DELAY)

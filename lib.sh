@@ -890,7 +890,10 @@ screen_state() {
         _age=$(( _now - _ct ))
         # v3.9.0：从 2 秒放宽到 10 秒。控制拍 3 秒，旧值等于每拍都拉一次
         # dumpsys power（ART 进程，单次 0.2~0.5 秒），是常驻 CPU 的另一个大头。
-        if [ "$_age" -ge 0 ] && [ "$_age" -lt 10 ] && [ -n "$_cv" ]; then
+        # ★ v4.4.1：再放宽到 20 秒。亮/熄屏切换本来就带几十秒的调度延迟
+        # （SCHED_OFF_DELAY 默认 60 秒），多等 10 秒在体感上无差别，
+        # 但能把 dumpsys power 的调用频率再砍一半。
+        if [ "$_age" -ge 0 ] && [ "$_age" -lt 20 ] && [ -n "$_cv" ]; then
             echo "$_cv"
             [ "$_cv" = "on" ] && return 0
             [ "$_cv" = "off" ] && return 1
@@ -949,6 +952,18 @@ upper_cur() {
 upper_set() {
     # 原厂值未知（非 vivo / 本来没设过上限）⇒ 什么都不写，避免凭空写入 95
     [ -n "$1" ] || return 0
+    # ★ 值没变且刚写过 ⇒ 直接跳过。
+    #   `settings put` 要拉起 app_process（Java 层），单次 0.2~0.4 秒；
+    #   温度在停充线附近抖动时 enter_direct / 恢复分支会每 3 秒调一次，
+    #   反复拉起 system_server 是「充电时整机卡顿、严重时软重启」的主要来源。
+    if [ -f "$UPPER_CACHE" ]; then
+        _us_t=""; _us_v=""
+        read -r _us_t _us_v < "$UPPER_CACHE" 2>/dev/null
+        case "$_us_t" in ''|*[!0-9]*) _us_t=0 ;; esac
+        if [ "$_us_v" = "$1" ] && [ $(( $(date +%s) - _us_t )) -lt 60 ]; then
+            return 0
+        fi
+    fi
     # 写失败（SELinux/权限/系统未就绪）时不能写缓存，否则 status 会在 8 秒内显示「我以为写成功了」的上限
     if run_to 3 settings put secure smart_charge_upper_value "$1" 2>/dev/null; then
         printf '%s %s\n' "$(date +%s)" "$1" > "$UPPER_CACHE" 2>/dev/null
@@ -957,6 +972,24 @@ upper_set() {
         return 1
     fi
     return 0
+}
+
+# 本机安全的充电电流上限（mA）。
+# 用途：所有「拉满/最大电流」都必须按本机能力收敛，不能凭空写死一个很大的数——
+# 写远超充电 IC 能力的 force_val 可能触发硬件保护，真机表现为充电时突然断电重启。
+# 取值：厂家自然目标电流 > 机型表建议电流 > 默认 17600；始终夹在 3000~20000。
+local_max_fcc() {
+    _lmf_v=$(natural_fcc 2>/dev/null)
+    case "$_lmf_v" in ''|*[!0-9]*) _lmf_v=0 ;; esac
+    if [ "$_lmf_v" -lt 1000 ] && [ -f "${MODDIR:-}/ext/modelgear.sh" ]; then
+        _lmf_m=$(sh "${MODDIR}/ext/modelgear.sh" detect 2>/dev/null | cut -d'|' -f4)
+        case "$_lmf_m" in ''|*[!0-9]*) _lmf_m=0 ;; esac
+        [ "$_lmf_m" -gt "$_lmf_v" ] && _lmf_v=$_lmf_m
+    fi
+    [ "$_lmf_v" -lt 1000 ] && _lmf_v=17600
+    [ "$_lmf_v" -lt 3000 ] && _lmf_v=3000
+    [ "$_lmf_v" -gt 20000 ] && _lmf_v=20000
+    echo "$_lmf_v"
 }
 
 # 只认系统里真实存在的数值；读不到 ⇒ 记空（表示「无原厂上限开关」），不再凭空当 95

@@ -149,6 +149,14 @@ trap 'cleanup' EXIT
 
 log "保护已启动，手机原厂充电上限 ${ORIG:-未知}"
 
+# ★ v4.4.1：历史配置里可能残留超界电流（旧版极速档写死 30000mA）。
+#   启动时统一收回到安全上限，避免升级后仍把超界值往充电 IC 写。
+_mx_boot=$(conf_get MAX_FCC 17600)
+case "$_mx_boot" in
+    ''|*[!0-9]*) ;;
+    *) [ "$_mx_boot" -gt 20000 ] && { conf_set MAX_FCC 20000; log "电流上限 $_mx_boot 超出安全范围，已收回 20000mA"; } ;;
+esac
+
 # 增强层（温度伪装/风扇/温控服务，全部默认关）：由开关决定，这里只负责启动与巡检
 if [ -f "$MODDIR/ext/enhance.sh" ]; then
     ( TP_IN_DAEMON=1 sh "$MODDIR/ext/enhance.sh" start >/dev/null 2>&1 & )
@@ -262,7 +270,18 @@ apply_policies() {
     [ -f "$POLICY_FILE" ] || return 0
     [ "$JQ_OK" = "1" ] || return 0
     _fg=""
-    grep -q app_foreground "$POLICY_FILE" 2>/dev/null && _fg=$(timeout 2 dumpsys activity activities 2>/dev/null | grep -m1 -E 'mResumedActivity|topResumedActivity' | sed -n 's/.*u0 \([^ \/]*\).*/\1/p')
+    # ★ v4.4.1：前台应用探测加 10 秒缓存。
+    #   旧版只要策略里写了 app_foreground，就每 3 秒跑一次 dumpsys activity activities
+    #   （单次 0.5~2 秒的 ART 调用），是常驻 CPU 占用和界面卡顿的大头之一。
+    if grep -q app_foreground "$POLICY_FILE" 2>/dev/null; then
+        _fgnow=$(date +%s)
+        case "${FG_CACHE_T:-}" in ''|*[!0-9]*) FG_CACHE_T=0 ;; esac
+        if [ "$FG_CACHE_T" = "0" ] || [ $(( _fgnow - FG_CACHE_T )) -ge 10 ]; then
+            FG_CACHE_V=$(timeout 2 dumpsys activity activities 2>/dev/null | grep -m1 -E 'mResumedActivity|topResumedActivity' | sed -n 's/.*u0 \([^ \/]*\).*/\1/p')
+            FG_CACHE_T=$_fgnow
+        fi
+        _fg=${FG_CACHE_V:-}
+    fi
     _now=$(date +%H:%M)
     # jq 失败不能静默：策略 JSON 语法错 / policies.jq 有 bug 时，用户会以为策略已生效。
     # 同一个错误只记一次（用 state 里的上一次错误串去重，避免每 3 秒刷日志）。
@@ -880,6 +899,10 @@ while :; do
                 if [ "$FMAX" = "1" ]; then
                     SET=$(conf_get MAX_FCC 17600)
                     case "$SET" in ''|*[!0-9]*) SET=17600 ;; esac
+                    # ★ 硬保护：绝不向充电 IC 写超界电流。
+                    #   旧版极速档满档曾写 30000mA，部分机型会触发硬件保护而断电重启；
+                    #   这里对历史配置也统一夹到 20000mA 以内。
+                    [ "$SET" -gt 20000 ] && SET=20000
                     EV="CHARGE_MAX"
                     RAMP_CUR=""
                 elif [ "$PWR" -le 0 ]; then

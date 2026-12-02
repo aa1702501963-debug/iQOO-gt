@@ -1,6 +1,6 @@
 {
-  "version": "4.4.0",
-  "versionCode": 40400,
-  "zipUrl": "https://github.com/aa1702501963-debug/iQOO-gt/releases/download/module-v4.4.0/iqoo_gt_v4.4.0.zip",
-  "changelog": "v4.4.0：配置统一落盘 + 极速快充满档。刷入即生成完整默认配置，所有参数改动统一写入同一份配置，退出重进不再回到旧默认；配置写入改为逐行重写+原子落盘。切到极速快充档自动把可拉满的快充项放到最大（最大电流 30000mA、FCCC 目标拉满、温度冲刺拉满、同步额外快充节点）；温度软墙、FCCC 降档线、硬停温度保持原样不动。"
+  "version": "4.4.1",
+  "versionCode": 40401,
+  "zipUrl": "https://github.com/aa1702501963-debug/iQOO-gt/releases/download/module-v4.4.1/iqoo_gt_v4.4.1.zip",
+  "changelog": "v4.4.1：修复调档重启与 WebUI 卡顿。极速档电流改为按本机能力收敛（3000~20000mA，不再写死 30000mA），历史超界值启动时自动收回；不再停止系统温控服务、不再把散热档归零（过温断电重启的来源）；原厂上限写入加同值 60 秒节流，避免反复拉起 Java 层；前台应用探测加 10 秒缓存、亮熄屏检测放宽到 20 秒。WebUI 背景音乐改用 mp3 流式播放，不再首屏同步解码 1.8MB base64。"
 }

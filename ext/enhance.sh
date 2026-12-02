@@ -222,27 +222,16 @@ thermal_cooling_restore() {
 }
 
 thermal_off_start() {
-    # 停止系统温控服务：仅当用户明确开启
-    if [ "$(getprop init.svc.thermal_core 2>/dev/null)" = "running" ]; then
-        enh_to 2 stop thermal_core 2>/dev/null && _log "已关闭系统温控服务（散热保护会减弱）"
-    fi
-    if [ "$(getprop init.svc.thermald 2>/dev/null)" = "running" ]; then
-        enh_to 2 stop thermald 2>/dev/null && _log "已关闭系统温控服务（散热保护会减弱）"
-    fi
-    # 冷却设备全部置 0；先把原值记下来，关闭时还原，避免卸载/关闭后散热档位残留 0。
-    thermal_cooling_save
-    _n=0
-    for cd in /sys/class/thermal/cooling_device*; do
-        [ -d "$cd" ] || continue
-        _t=$(cat "$cd/type" 2>/dev/null)
-        case "$_t" in
-            *cpu*|*gpu*|*batt*|*charger*|*thermal*)
-                echo 0 > "$cd/cur_state" 2>/dev/null && _n=$((_n + 1))
-                ;;
-        esac
-    done
-    echo "$_n" > "$RUN/thermal.count" 2>/dev/null
-    _log "已把散热设备调回最低档"
+    # ★★ 安全改动（v4.4.1）：本功能不再执行「停温控服务 / 把散热档归零」★★
+    #   旧实现会 `stop thermal_core` / `stop thermald`，并把所有 cooling_device 的
+    #   cur_state 写成 0（散热最弱）。这与本模块「保留温度保护」的定位直接冲突：
+    #     · 温控服务被停 + 散热档归零 + 充电大电流 ⇒ 只能靠 PMIC 硬件过温保护，
+    #       真机表现就是「充电/调档时突然断电重启」；
+    #     · 部分机型 stop thermal 会触发 init 侧的连锁重启。
+    #   现在只做状态记录；如果检测到上一次已被停掉，主动把服务拉回来。
+    _log "系统温控接管已停用（不停温控服务、不改散热档，避免过温断电重启）"
+    thermal_off_stop
+    rm -f "$RUN/thermal.count" 2>/dev/null
     return 0
 }
 
