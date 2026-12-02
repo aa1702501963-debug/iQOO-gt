@@ -17,7 +17,8 @@
 #  ctl.sh update                 → 检查仓库是否有新版本（对接 GitHub）
 #  ctl.sh nodes | nodes-reset    → 节点映射（其它机型适配）
 #  ctl.sh policy-reload          → 通知守护重读 /data/adb/iqoo_gt.policies.json
-#  ctl.sh ai                     → AI 代理（curl 转发，规避 WebView CORS）
+#  ctl.sh ai-config get|set    → AI 助手接口配置
+#  ctl.sh ai-analyze           → 只读快照转发 AI 分析（不写节点）
 # ============================================================
 MODDIR=${0%/*}
 # 相对路径调用或经 sh 解释时，${0%/*} 可能得到 "." 或错误目录，兜底修正
@@ -252,6 +253,120 @@ valid_val() {   # $1=KEY $2=VALUE
         CUS_BOOST_NODES)        [ "$2" -le 1 ] ;;
         *) return 1 ;;
     esac
+}
+
+# ============================================================
+#  AI 助手（只读采集 / 转发分析 / 本地校验落盘）
+#  红线：后端只采集本机读数与节点；AI 返回的建议不直接写任何节点、不改系统；
+#  所有落盘都经本地白名单 + 路径候选校验；不允许 AI 改档位、不交出硬停温度。
+# ============================================================
+
+# AI 配置键白名单（ai.conf 内允许读写的项）
+AI_CONF_KEYS="API_URL API_KEY MODEL AI_TIMEOUT"
+
+ai_conf_read() { # $1=key → 打印值（不含换行）
+    [ -f "$AI_CONF" ] || { printf ''; return; }
+    while IFS='=' read -r _ak _av; do
+        [ "$_ak" = "$1" ] && { printf '%s' "$_av"; return; }
+    done < "$AI_CONF"
+    printf ''
+}
+
+# 写一条 AI 配置（shell 逐行重写，避免 sed 把值里的 & 当反引用）；权限 600
+ai_conf_set() {
+    touch "$AI_CONF" 2>/dev/null
+    _cs_tmp="$AI_CONF.tmp"; : > "$_cs_tmp" 2>/dev/null
+    _cs_found=0
+    if [ -f "$AI_CONF" ]; then
+        while IFS='=' read -r _ck _cv; do
+            case "$_ck" in ''|'#') echo "$_ck=$_cv" >> "$_cs_tmp" 2>/dev/null; continue ;; esac
+            if [ "$_ck" = "$1" ]; then echo "$1=$2" >> "$_cs_tmp" 2>/dev/null; _cs_found=1
+            else echo "$_ck=$_cv" >> "$_cs_tmp" 2>/dev/null; fi
+        done < "$AI_CONF"
+    fi
+    [ "$_cs_found" = "0" ] && echo "$1=$2" >> "$_cs_tmp" 2>/dev/null
+    mv -f "$_cs_tmp" "$AI_CONF" 2>/dev/null || rm -f "$_cs_tmp" 2>/dev/null
+    chmod 600 "$AI_CONF" 2>/dev/null
+}
+
+# 采纳/拒绝明细拼接（全局 _AP/_RJ/_nap/_nrj）
+_ap_add() {
+    if [ "$_nap" = "0" ]; then _AP="\"$1\""; else _AP="$_AP,\"$1\""; fi
+    _nap=$((_nap+1))
+}
+_rj_add() {
+    if [ "$_nrj" = "0" ]; then _RJ="{\"key\":\"$(jesc "$1")\",\"reason\":\"$(jesc "$2")\"}"
+    else _RJ="$_RJ,{\"key\":\"$(jesc "$1")\",\"reason\":\"$(jesc "$2")\"}"; fi
+    _nrj=$((_nrj+1))
+}
+
+# 路径探测：输出 exists|readable|writable（0/1）
+ai_probe_flags() {
+    _p=$1
+    case "$_p" in '') printf '0|0|0'; return ;; esac
+    _e=0; _r=0; _w=0
+    [ -e "$_p" ] && _e=1
+    [ -r "$_p" ] && _r=1
+    [ -w "$_p" ] && _w=1
+    printf '%s|%s|%s' "$_e" "$_r" "$_w"
+}
+
+# 候选路径清单：每行 KEY|PATH|e|r|w。AI 建议的通道路径必须命中这里的 PATH。
+ai_candidates() {
+    for _ck in VOT:"$VOT" DCHG:"$DCHG" KEEPSOC:"$KEEPSOC" BAT:"$BAT" \
+               USB:"$USB" CMS:"$CMS" VFCS:"$VFCS" PROTO:"$PROTO" \
+               PWR:"$GEN_PWR" CHG_OFF:"$CHG_OFF"; do
+        _k=${_ck%%:*}; _p=${_ck#*:}
+        [ -n "$_p" ] && printf '%s|%s|%s\n' "$_k" "$_p" "$(ai_probe_flags "$_p")"
+    done
+    if [ -s /data/adb/vfcs9run/pwr.cache ]; then
+        IFS='|' read -r _cp _cu _cm _co < /data/adb/vfcs9run/pwr.cache
+        [ -n "$_cp" ] && printf '%s|%s|%s\n' PWR "$_cp" "$(ai_probe_flags "$_cp")"
+    fi
+    for _dir in "$BAT" "$USB" "$CMS" "$VFCS" /sys/class/power_supply/primary_chg; do
+        [ -d "$_dir" ] || continue
+        for _fn in constant_charge_current_max constant_charge_current charge_control_limit \
+                   charging_enable input_suspend fchg_fcc_ma; do
+            _p="$_dir/$_fn"
+            [ -e "$_p" ] && printf '%s|%s|%s\n' PWR "$_p" "$(ai_probe_flags "$_p")"
+        done
+    done
+}
+
+# 采集快照（纯只读）。输出单行 JSON，供转发给 AI / 前端预览。
+# 不含 IMEI、手机号、应用列表等隐私字段。
+ai_snapshot() {
+    caps_load >/dev/null 2>&1 || true
+    read_all 2>/dev/null || true
+    _plat=$(state_get PLAT); _platn=$(state_get PLAT_NAME)
+    _soc=$(state_get SOC_MODEL); _brand=$(state_get BRAND)
+    _model=$(state_get MODEL); _device=$(state_get DEVICE)
+    _vendor=$(state_get VENDOR); _vendn=$(state_get VENDOR_NAME)
+    _mode=$(conf_get MODE 4); case "$_mode" in 1|2|3|4|5) ;; *) _mode=4 ;; esac
+
+    # 当前生效节点路径（current）
+    _cur_nodes="\"VOT\":\"$(jesc "$VOT")\",\"DCHG\":\"$(jesc "$DCHG")\",\"KEEPSOC\":\"$(jesc "$KEEPSOC")\",\"BAT\":\"$(jesc "$BAT")\",\"USB\":\"$(jesc "$USB")\",\"CMS\":\"$(jesc "$CMS")\",\"VFCS\":\"$(jesc "$VFCS")\",\"PROTO\":\"$(jesc "$PROTO")\",\"PWR\":\"$(jesc "$GEN_PWR")\",\"PWR_UNIT\":\"$(jesc "$GEN_PWR_UNIT")\",\"CHG_OFF\":\"$(jesc "$CHG_OFF")\",\"CHG_OFF_VAL\":$(jesc "$CHG_OFF_VAL"),\"CHG_ON_VAL\":$(jesc "$CHG_ON_VAL")"
+
+    # 候选表（candidates 数组）。sysfs 路径只含字母数字 / . _ -，无需额外转义。
+    _cand=$(ai_candidates | awk -F'|' 'BEGIN{sep=""} {
+        printf "%s{\"key\":\"%s\",\"path\":\"%s\",\"exists\":%s,\"readable\":%s,\"writable\":%s}", sep, $1, $2, $3, $4, $5; sep=","
+    }')
+
+    # 当前参数（仅白名单子集；MODE/HARD_T 不提供给 AI）
+    _pk_list="LOW_PWR_W LOW_PWR_W_OFF LOW_T_UP LOW_T_DOWN LOW_T_UP_OFF LOW_T_DOWN_OFF CUS_PWR_W CUS_T_UP CUS_T_DOWN CUS_PWR_W_OFF CUS_T_UP_OFF CUS_T_DOWN_OFF CUS_FORCE_MAX CUS_FORCE_W CUS_BOOST_W CUS_BOOST_SOC CUS_BOOST_MARGIN CUS_BOOST_NODES BAL_PWR_W BAL_PWR_W_OFF BAL_T_UP BAL_T_DOWN BAL_T_UP_OFF BAL_T_DOWN_OFF MAX_FCC BOOST_MAX_SOC SCHED_OFF_DELAY SCHED_ON_DELAY RAMP_STEP_MA PROTO_MASK FCCC_ENABLE FCCC_MODE FCCC_TARGET_MA FCCC_TEMP_UP FCCC_TEMP_DOWN FCCC_DEADZONE FCCC_MAX_CLAMP"
+    _params=""; _first=1
+    for _pk in $_pk_list; do
+        _pv=$(conf_get "$_pk" "")
+        [ -n "$_pv" ] || continue
+        case "$_pv" in ''|*[!0-9]*) continue ;; esac
+        if [ "$_first" = "1" ]; then _params="\"$_pk\":$_pv"; _first=0; else _params="$_params,\"$_pk\":$_pv"; fi
+    done
+
+    printf '{"device":{"plat":"%s","platName":"%s","socModel":"%s","brand":"%s","model":"%s","device":"%s","vendor":"%s","vendorName":"%s"},"reading":{"mode":%s,"soc":%s,"temp":%s,"vbat":%s,"ibat":%s,"pw":%s,"pwin":%s},"nodes":{"current":{%s},"candidates":[%s]},"params":{%s}}' \
+        "$(jesc "$_plat")" "$(jesc "$_platn")" "$(jesc "$_soc")" "$(jesc "$_brand")" \
+        "$(jesc "$_model")" "$(jesc "$_device")" "$(jesc "$_vendor")" "$(jesc "$_vendn")" \
+        "$_mode" "${SOC:-0}" "${TB:-0}" "${VM:-0}" "${IM:-0}" "${PW:-0}" "${PWI:-0}" \
+        "$_cur_nodes" "$_cand" "$_params"
 }
 
 case "$1" in
@@ -821,49 +936,189 @@ case "$1" in
         exit 1
         ;;
 
-    # ---- AI 代理（避开 WebView 的 CORS；Key 只存在单次请求，用完即删）----
-    ai)
-        [ -f "$AI_CONF" ] || { echo "AI 未配置：$AI_CONF 不存在"; exit 1; }
-        _url=$(sed -n 's/^API_URL=//p' "$AI_CONF" 2>/dev/null | head -n1)
-        if [ -f "$AI_KEY_FILE" ]; then
-            _key=$(cat "$AI_KEY_FILE" 2>/dev/null)
-        else
-            _key=$(sed -n 's/^API_KEY=//p' "$AI_CONF" 2>/dev/null | head -n1)   # 兼容旧版配置文件
-        fi
-        [ -n "$_url" ] && [ -n "$_key" ] || { echo "AI 配置缺少 API_URL/API_KEY"; exit 1; }
-        [ -f "$AI_REQ" ] || { echo "请求体不存在：$AI_REQ"; exit 1; }
-        _url=${_url%/}
-        [ -n "$CURL" ] && [ -x "$CURL" ] || { echo "缺少 curl，无法转发 AI 请求"; exit 1; }
-        # 超时可由页面通过 ai.conf 的 AI_TIMEOUT 指定（秒，5~300）
-        _to=$(sed -n 's/^AI_TIMEOUT=//p' "$AI_CONF" 2>/dev/null | head -n1)
+    # ---- AI 助手：配置读写（Key 只存本机，接口配置权限 600）----
+    ai-config)
+        sub=${2:-get}
+        case "$sub" in
+            get)
+                _url=$(ai_conf_read API_URL)
+                _model=$(ai_conf_read MODEL)
+                _to=$(ai_conf_read AI_TIMEOUT)
+                _key=$(ai_conf_read API_KEY)
+                case "$_to" in ''|*[!0-9]*) _to=120 ;; esac
+                [ "$_to" -lt 5 ] && _to=5; [ "$_to" -gt 300 ] && _to=300
+                _has=0; _mask=""
+                if [ -n "$_key" ]; then
+                    _has=1
+                    if [ "${#_key}" -gt 4 ]; then
+                        _prefix=${_key%????}
+                        _mask="••••${_key#"$_prefix"}"
+                    else
+                        _mask="••••"
+                    fi
+                fi
+                printf '{"ok":1,"url":"%s","model":"%s","timeout":%s,"hasKey":%s,"keyMask":"%s"}' \
+                    "$(jesc "$_url")" "$(jesc "$_model")" "$_to" "$_has" "$(jesc "$_mask")"
+                ;;
+            set)
+                shift 2
+                [ $# -gt 0 ] || { echo '{"ok":0,"err":"缺少 KEY=VALUE"}'; exit 1; }
+                _bad=""
+                for kv in "$@"; do
+                    k=${kv%%=*}; v=${kv#*=}
+                    case "$k" in API_URL|API_KEY|MODEL|AI_TIMEOUT) ;; *) _bad="未知配置项: $k"; continue ;; esac
+                    case "$k" in
+                        API_URL)
+                            case "$v" in http://*|https://*) ;; *) _bad="接口地址需以 http:// 或 https:// 开头"; continue ;; esac
+                            v=${v%/} ;;
+                        API_KEY)
+                            case "$v" in ''|*[[:space:]]*) _bad="Key 不能为空且不能含空白"; continue ;; esac
+                            case "$v" in *\"*|*\\*) _bad="Key 不能含引号或反斜杠"; continue ;; esac ;;
+                        MODEL)
+                            case "$v" in ''|*[[:space:]]*) _bad="模型名不能为空"; continue ;; esac
+                            [ ${#v} -gt 64 ] && { _bad="模型名过长"; continue; } ;;
+                        AI_TIMEOUT)
+                            case "$v" in ''|*[!0-9]*) _bad="超时需为整数秒"; continue ;; esac
+                            [ "$v" -lt 5 ] || [ "$v" -gt 300 ] && { _bad="超时需在 5~300 秒"; continue; } ;;
+                    esac
+                    ai_conf_set "$k" "$v"
+                done
+                if [ -n "$_bad" ]; then printf '{"ok":0,"err":"%s"}' "$(jesc "$_bad")"; else echo '{"ok":1,"msg":"AI 配置已保存"}'; fi
+                ;;
+            *) echo '{"ok":0,"err":"用法: ai-config get|set"}' ;;
+        esac
+        ;;
+
+    ai-snap)
+        ai_snapshot
+        ;;
+
+    # ---- AI 分析：本地生成只读快照 → 拼 OpenAI 请求 → 转发；不解析 AI 回复 ----
+    ai-analyze)
+        _url=$(ai_conf_read API_URL)
+        _key=$(ai_conf_read API_KEY)
+        _model=$(ai_conf_read MODEL)
+        _to=$(ai_conf_read AI_TIMEOUT)
         case "$_to" in ''|*[!0-9]*) _to=120 ;; esac
-        [ "$_to" -lt 5 ] && _to=5
-        [ "$_to" -gt 300 ] && _to=300
+        [ "$_to" -lt 5 ] && _to=5; [ "$_to" -gt 300 ] && _to=300
+        [ -n "$_model" ] || _model="gpt-4o-mini"
+        if [ -z "$_url" ] || [ -z "$_key" ]; then
+            echo '{"ok":0,"err":"AI 未配置：请先填写接口地址和 Key"}'; exit 1
+        fi
+        [ -n "$CURL" ] && [ -x "$CURL" ] || { echo '{"ok":0,"err":"缺少 curl，无法连接 AI 接口"}'; exit 1; }
+        _url=${_url%/}
+        _snap=$(ai_snapshot)
+        _sys='你是本机充电管理模块的只读分析助手。下面是本机采集的充电快照（纯读数与节点路径）。你只能给出建议，禁止执行任何写节点、改系统、切档位的动作。建议分两类：channels=节点通道映射，路径只能从快照 nodes.candidates 里已存在的 path 中挑选，禁止编造路径；params=参数，键只能从快照 params 已列出的同名字段中选择，数值必须在该字段常见量纲内。不要建议 MODE 档位，不要修改硬停温度 HARD_T。回复只输出一段 json 代码块，结构为 {"channels":{"键":"路径"},"params":{"键":整数},"note":"中文说明"}；没有把握的字段留空，不要臆测。'
+        # 请求体：shell 拼接，content 只做反斜杠/引号转义（快照与提示词均为单行）
+        _body="{\"model\":\"$(jesc "$_model")\",\"temperature\":0.2,\"messages\":[{\"role\":\"system\",\"content\":\"$(jesc "$_sys")\"},{\"role\":\"user\",\"content\":\"$(jesc "$_snap")\"}]}"
+        umask 077
+        printf '%s' "$_body" > "$AI_REQ" 2>/dev/null
         _cfg=/data/adb/iqoo_gt.curlrc
         _out=/data/adb/iqoo_gt.ai-resp.json
         _err=/data/adb/iqoo_gt.ai-err.txt
         _code=/data/adb/iqoo_gt.ai-code.txt
-        umask 077
         printf 'header = "Authorization: Bearer %s"\n' "$_key" > "$_cfg"
-        # 无论成功失败都擦掉：Key 文件 + curlrc（阅后即焚）
-        trap 'rm -f "$_cfg" "$AI_KEY_FILE"' EXIT HUP INT TERM
+        trap 'rm -f "$_cfg" "$AI_KEY_FILE" "$AI_REQ"' EXIT HUP INT TERM
         "$CURL" -sS -m "$_to" -K "$_cfg" \
             -H 'Content-Type: application/json' \
             --data-binary @"$AI_REQ" \
             -o "$_out" -w '%{http_code}' \
             "$_url/chat/completions" > "$_code" 2> "$_err"
         _rc=$?
-        cat "$_out" 2>/dev/null
+        _http=$(cat "$_code" 2>/dev/null)
         if [ "$_rc" -ne 0 ]; then
-            echo "网络错误：$(head -c 200 "$_err" 2>/dev/null | tr '\n' ' ')（curl exit $_rc）" >&2
-        else
-            case "$(cat "$_code" 2>/dev/null)" in
-                2*) : ;;
-                *) echo "HTTP $(cat "$_code" 2>/dev/null)" >&2 ;;
-            esac
+            echo "{\"ok\":0,\"err\":\"网络错误：$(head -c 200 "$_err" 2>/dev/null | tr '\n' ' ' | jesc)（curl exit $_rc）\"}"
+            rm -f "$_cfg" "$AI_REQ"; exit 1
         fi
-        rm -f "$_cfg" "$AI_KEY_FILE"
-        exit $_rc
+        case "$_http" in
+            2*) cat "$_out" 2>/dev/null ;;
+            *)  echo "{\"ok\":0,\"err\":\"HTTP $_http：$(head -c 200 "$_out" 2>/dev/null | tr '\n' ' ' | jesc)\"}" ;;
+        esac
+        rm -f "$_cfg" "$AI_REQ"
+        ;;
+
+
+    # ---- AI 建议采纳：参数落盘（本地白名单 + 量纲校验；不切档、不碰硬停温度）----
+    ai-apply-params)
+        shift
+        _AP=""; _RJ=""; _nap=0; _nrj=0
+        _PWHITELIST="LOW_PWR_W LOW_PWR_W_OFF LOW_T_UP LOW_T_DOWN LOW_T_UP_OFF LOW_T_DOWN_OFF CUS_PWR_W CUS_T_UP CUS_T_DOWN CUS_PWR_W_OFF CUS_T_UP_OFF CUS_T_DOWN_OFF CUS_FORCE_MAX CUS_FORCE_W CUS_BOOST_W CUS_BOOST_SOC CUS_BOOST_MARGIN CUS_BOOST_NODES BAL_PWR_W BAL_PWR_W_OFF BAL_T_UP BAL_T_DOWN BAL_T_UP_OFF BAL_T_DOWN_OFF MAX_FCC BOOST_MAX_SOC SCHED_OFF_DELAY SCHED_ON_DELAY RAMP_STEP_MA PROTO_MASK FCCC_ENABLE FCCC_MODE FCCC_TARGET_MA FCCC_TEMP_UP FCCC_TEMP_DOWN FCCC_DEADZONE FCCC_MAX_CLAMP"
+        for kv in "$@"; do
+            k=${kv%%=*}; v=${kv#*=}
+            _okw=0
+            for _wk in $_PWHITELIST; do [ "$_wk" = "$k" ] && _okw=1; done
+            if [ "$_okw" = "0" ]; then
+                _rj_add "$k" "键不在 AI 建议白名单（档位/硬停温度不开放）"; continue
+            fi
+            if ! valid_val "$k" "$v"; then
+                _rj_add "$k" "数值非法或越界，已拒绝"; continue
+            fi
+            conf_set "$k" "$v"
+            _ap_add "$k=$v"
+        done
+        [ "$(conf_get MODE 4)" = "4" ] || do_start >/dev/null
+        [ "$_nap" -gt 0 ] && log "AI 建议参数已采纳 ${_nap} 项"
+        printf '{"ok":1,"appliedCount":%s,"rejectedCount":%s,"applied":[%s],"rejected":[%s]}' \
+            "$_nap" "$_nrj" "$_AP" "$_RJ"
+        ;;
+
+    # ---- AI 建议采纳：通道映射落盘（独立覆盖文件；路径必须命中本机候选清单）----
+    ai-apply-channels)
+        shift
+        _cand=/data/adb/iqoo_gt.ai-cand.tmp
+        ai_candidates | cut -d'|' -f2 | sort -u > "$_cand" 2>/dev/null
+        _AP=""; _RJ=""; _ch_lines=""; _ch_keys=""; _nap=0; _nrj=0
+        for kv in "$@"; do
+            k=${kv%%=*}; v=${kv#*=}
+            case "$k" in
+                VOT|DCHG|KEEPSOC|BAT|USB|CMS|VFCS|PROTO|PWR|CHG_OFF|CHG_OFF_VAL|CHG_ON_VAL|PWR_UNIT) ;;
+                *) _rj_add "$k" "通道键不在白名单"; continue ;;
+            esac
+            case "$k" in
+                PWR_UNIT)
+                    case "$v" in ma|ua|100ma) ;; *) _rj_add "$k" "单位只接受 ma/ua/100ma"; continue ;; esac ;;
+                CHG_OFF_VAL|CHG_ON_VAL)
+                    case "$v" in ''|*[!0-9]*) _rj_add "$k" "取值需为整数"; continue ;; esac ;;
+                *)
+                    case "$v" in ''|*[!A-Za-z0-9_/.-]*) _rj_add "$k" "路径含非法字符"; continue ;; esac
+                    case "$v" in /sys/*) ;; *) _rj_add "$k" "路径必须在 /sys 下"; continue ;; esac
+                    case "$v" in *..*) _rj_add "$k" "路径含 ..，已拒绝"; continue ;; esac
+                    grep -Fxq "$v" "$_cand" 2>/dev/null || { _rj_add "$k" "路径不在本机候选清单，已拒绝"; continue; } ;;
+            esac
+            _ch_lines="$_ch_lines$k=$v
+"
+            _ch_keys="$_ch_keys $k"
+            _ap_add "$k=$v"
+        done
+        if [ "$_nap" -gt 0 ]; then
+            _tmp="$AI_NODES_CONF.tmp"
+            : > "$_tmp" 2>/dev/null
+            # 保留现有覆盖文件里未被本次覆盖的键
+            if [ -f "$AI_NODES_CONF" ]; then
+                while IFS='=' read -r _ek _ev; do
+                    case "$_ek" in ''|'#') continue ;; esac
+                    _drop=0
+                    for _nk in $_ch_keys; do [ "$_nk" = "$_ek" ] && _drop=1; done
+                    [ "$_drop" = "0" ] && echo "$_ek=$_ev"
+                done < "$AI_NODES_CONF" >> "$_tmp" 2>/dev/null
+            fi
+            printf '%s' "$_ch_lines" >> "$_tmp" 2>/dev/null
+            mv -f "$_tmp" "$AI_NODES_CONF" 2>/dev/null
+            chmod 600 "$AI_NODES_CONF" 2>/dev/null
+            do_stop >/dev/null; do_start
+            log "AI 建议通道已采纳 ${_nap} 项，守护已重载"
+        fi
+        rm -f "$_cand"
+        printf '{"ok":1,"appliedCount":%s,"rejectedCount":%s,"applied":[%s],"rejected":[%s]}' \
+            "$_nap" "$_nrj" "$_AP" "$_RJ"
+        ;;
+
+    # ---- 清除 AI 通道覆盖，回到本机自动识别 ----
+    ai-nodes-clear)
+        rm -f "$AI_NODES_CONF"
+        do_stop >/dev/null; do_start
+        log "已清除 AI 通道配置，回到自动识别"
+        echo '{"ok":1,"msg":"已清除 AI 通道配置，回到自动识别"}'
         ;;
 
     update)
@@ -891,9 +1146,14 @@ Vivo iQOO充电管理、温度伪装 控制台
   ctl.sh nodes | nodes-reset   查看/重置节点映射（适配其它机型）
   ctl.sh update                检查更新（对接 GitHub 仓库）
   ctl.sh policy-reload         热重载策略文件
-  ctl.sh jq-status             查看策略引擎 jq 是否就绪
-  ctl.sh ensure-jq [--force]   下载/校验 jq（首次用创造模式时自动调用）
-  ctl.sh ai                    AI 代理（网页端专用）
+  ctl.sh jq-status             查看策略解析组件 jq 是否就绪
+  ctl.sh ensure-jq [--force]   下载/校验 jq（仅自定义策略文件需要）
+  ctl.sh ai-config get|set     AI 助手接口配置（URL/Key/Model/Timeout）
+  ctl.sh ai-snap               采集本机只读快照（JSON）
+  ctl.sh ai-analyze            转发 AI 分析（只读，不写节点）
+  ctl.sh ai-apply-params ...   采纳 AI 参数建议（本地白名单校验）
+  ctl.sh ai-apply-channels ... 采纳 AI 通道建议（候选清单校验）
+  ctl.sh ai-nodes-clear        清除 AI 通道覆盖，回到自动识别
 EOF
         ;;
 esac

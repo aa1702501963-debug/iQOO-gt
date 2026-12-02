@@ -120,7 +120,7 @@ case "$_orig" in
 esac
 
 # ---------------- 4) 清理运行时文件（保留用户配置） ----------------
-# 保留：iqoo_gt.conf / iqoo_gt.state / iqoo_gt.nodes / iqoo_gt.ai.conf / bin/
+# 保留：iqoo_gt.conf / iqoo_gt.state / iqoo_gt.nodes / iqoo_gt.ai.conf / iqoo_gt.ai-nodes.conf / bin/
 # 清理：快照、临时合并表、pid
 rm -f /data/adb/iqoo_gt.conf.snapshot 2>/dev/null
 rm -f /data/adb/.iqoogt_merged.* 2>/dev/null

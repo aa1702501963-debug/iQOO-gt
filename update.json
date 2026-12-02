@@ -1,6 +1,6 @@
 {
-  "version": "4.2.3",
-  "versionCode": 40203,
-  "zipUrl": "https://github.com/aa1702501963-debug/iQOO-gt/releases/download/module-v4.2.3/iqoo_gt_v4.2.3.zip",
-  "changelog": "v4.2.3：点「自己调」卡片先打开功率参数面板，调完保存成功后才切换到「自己调」档，不保存不切档；已在自己调档时只保存不重复切档；其它档位仍立刻切换。未改动充电策略、温度阈值、FCCC 降流规则和后台保护逻辑。"
+  "version": "4.3.0",
+  "versionCode": 40300,
+  "zipUrl": "https://github.com/aa1702501963-debug/iQOO-gt/releases/download/module-v4.3.0/iqoo_gt_v4.3.0.zip",
+  "changelog": "v4.3.0：新增 AI 助手（设置页接入）。填好兼容 OpenAI 的接口地址/Key/模型后，AI 只读本机充电读数与节点路径给出参数和通道建议；所有改动都要手动点「采纳」，由本地脚本按白名单和本机候选路径校验后落盘。AI 不直接写节点、不替你切档位、不改硬停温度；通道建议存独立覆盖文件，可一键清除回到自动识别。修正安装日志里旧「策略引擎/创造模式」误导文案。未改动既有充电策略、温度阈值、FCCC 降流规则和后台保护逻辑。"
 }

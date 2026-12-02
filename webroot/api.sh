@@ -676,6 +676,70 @@ case "$ACT" in
         esac
         exit 0
         ;;
+    # ---- AI 助手：配置 / 快照 / 分析 / 采纳 ----
+    aiconf)
+        sub=$(qget "$QS" "sub"); [ -n "$sub" ] || sub=get
+        if [ "$sub" = "set" ]; then
+            _args=""
+            for _ak in API_URL API_KEY MODEL AI_TIMEOUT; do
+                _av=$(qget "$QS" "$_ak")
+                [ -n "$_av" ] && _args="$_args $_ak=$_av"
+            done
+            _r=$(sh "$CTL" ai-config set $_args 2>/dev/null)
+            printf '%s' "${_r:-{\"ok\":0,\"err\":\"保存失败\"}}"
+        else
+            _r=$(sh "$CTL" ai-config get 2>/dev/null)
+            printf '%s' "${_r:-{\"ok\":0,\"err\":\"读取失败\"}}"
+        fi
+        exit 0
+        ;;
+    aisnap)
+        _r=$(sh "$CTL" ai-snap 2>/dev/null)
+        case "$_r" in
+            \{*) printf '%s' "$_r" ;;
+            *)   out_err "快照采集失败（可能需要 root）" ;;
+        esac
+        exit 0
+        ;;
+    aianalyze)
+        # 长耗时请求：后端按 AI_TIMEOUT 等待；前端需用单独的长超时通道调用。
+        _r=$(sh "$CTL" ai-analyze 2>/dev/null)
+        case "$_r" in
+            \{*) printf '%s' "$_r" ;;
+            *)   out_err "AI 分析无响应，检查接口地址/Key/网络" ;;
+        esac
+        exit 0
+        ;;
+    aiapply)
+        apply=$(qget "$QS" "apply"); [ -n "$apply" ] || apply=params
+        if [ "$apply" = "channels" ]; then
+            _wl="VOT DCHG KEEPSOC BAT USB CMS VFCS PROTO PWR CHG_OFF CHG_OFF_VAL CHG_ON_VAL PWR_UNIT"
+            _args=""
+            for _wk in $_wl; do
+                _wv=$(qget "$QS" "c_$_wk")
+                [ -n "$_wv" ] && _args="$_args $_wk=$_wv"
+            done
+            [ -n "$_args" ] || { out_err "没有要采纳的通道建议"; exit 0; }
+            _r=$(sh "$CTL" ai-apply-channels $_args 2>/dev/null)
+        else
+            _wl="LOW_PWR_W LOW_PWR_W_OFF LOW_T_UP LOW_T_DOWN LOW_T_UP_OFF LOW_T_DOWN_OFF CUS_PWR_W CUS_T_UP CUS_T_DOWN CUS_PWR_W_OFF CUS_T_UP_OFF CUS_T_DOWN_OFF CUS_FORCE_MAX CUS_FORCE_W CUS_BOOST_W CUS_BOOST_SOC CUS_BOOST_MARGIN CUS_BOOST_NODES BAL_PWR_W BAL_PWR_W_OFF BAL_T_UP BAL_T_DOWN BAL_T_UP_OFF BAL_T_DOWN_OFF MAX_FCC BOOST_MAX_SOC SCHED_OFF_DELAY SCHED_ON_DELAY RAMP_STEP_MA PROTO_MASK FCCC_ENABLE FCCC_MODE FCCC_TARGET_MA FCCC_TEMP_UP FCCC_TEMP_DOWN FCCC_DEADZONE FCCC_MAX_CLAMP"
+            _args=""
+            for _wk in $_wl; do
+                _wv=$(qget "$QS" "p_$_wk")
+                [ -n "$_wv" ] && _args="$_args $_wk=$_wv"
+            done
+            [ -n "$_args" ] || { out_err "没有要采纳的参数建议"; exit 0; }
+            _r=$(sh "$CTL" ai-apply-params $_args 2>/dev/null)
+        fi
+        printf '%s' "${_r:-{\"ok\":0,\"err\":\"采纳失败\"}}"
+        exit 0
+        ;;
+    ainodesclear)
+        _r=$(sh "$CTL" ai-nodes-clear 2>/dev/null)
+        printf '%s' "${_r:-{\"ok\":0,\"err\":\"清除失败\"}}"
+        exit 0
+        ;;
+
     device)
         # 纯设备信息（不依赖 root）
         pass_status

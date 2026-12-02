@@ -55,9 +55,13 @@ pid_matches() {
 # 安装/开机时算好的能力缓存。WebUI 只读这个文件，不再每次 status 都探测节点。
 CAPS=${CC_CAPS:-/data/adb/iqoo_gt.caps}
 POLICY_FILE=${CC_POLICY:-/data/adb/iqoo_gt.policies.json}
-AI_CONF=/data/adb/iqoo_gt.ai.conf
-AI_REQ=/data/adb/iqoo_gt.ai-req.json
-AI_KEY_FILE=/data/adb/iqoo_gt.ai.key   # Key 只在单次请求期间存在，ctl.sh ai 用完即删
+AI_CONF=${CC_AI_CONF:-/data/adb/iqoo_gt.ai.conf}
+AI_REQ=${CC_AI_REQ:-/data/adb/iqoo_gt.ai-req.json}
+AI_KEY_FILE=${CC_AI_KEY:-/data/adb/iqoo_gt.ai.key}   # 单次请求临时 Key，用完即删
+# AI 建议的节点通道覆盖文件（独立于自动识别的 $NODES；可一键清除，不污染探测结果）
+AI_NODES_CONF=${CC_AI_NODES:-/data/adb/iqoo_gt.ai-nodes.conf}
+# AI 通道建议允许使用的键（与 load_nodes 解析键一致；语义值键单独校验）
+AI_NODE_KEYS="VOT DCHG KEEPSOC BAT USB CMS VFCS PROTO PWR CHG_OFF CHG_OFF_VAL CHG_ON_VAL PWR_UNIT"
 
 # ---------------- 策略引擎 jq（首次使用时从 CDN 下载并缓存，不进模块 zip） ----------------
 #  固定 SHA-256 + 大小，下载后先校验再 chmod 755；缓存放 /data/adb 下，
@@ -127,6 +131,36 @@ load_nodes() {
                 CHG_OFF) _n_chg=$_v ;;      # 停充节点（如 charging_enable，写 CHG_OFF_VAL 停、CHG_ON_VAL 恢复）
             esac
         done < "$NODES"
+    fi
+    # AI 通道覆盖：仅在自动识别结果之上覆盖命中的键；路径安全校验与 $NODES 同一套。
+    # 这个文件由本机「AI 采纳」流程写入，键名/路径都经过白名单与候选清单校验，
+    # 清除该文件即回到自动识别（ctl.sh ai-nodes-clear）。
+    if [ -f "$AI_NODES_CONF" ]; then
+        while IFS='=' read -r _ak _av; do
+            case "$_ak" in ''|'#'*) continue ;; esac
+            case "$_ak" in
+                PWR_UNIT)      case "$_av" in ma|ua|100ma) _n_unit=$_av ;; esac; continue ;;
+                CHG_OFF_VAL)   case "$_av" in ''|*[!0-9]*) ;; *) _n_chgv=$_av ;; esac; continue ;;
+                CHG_ON_VAL)    case "$_av" in ''|*[!0-9]*) ;; *) _n_chgon=$_av ;; esac; continue ;;
+            esac
+            case "$_av" in ''|*[!A-Za-z0-9_/.-]*) continue ;; esac
+            if [ -z "$CC_ALLOW_ANY_PATH" ]; then
+                case "$_av" in /sys/*) ;; *) continue ;; esac
+                case "$_av" in *..*) continue ;; esac
+            fi
+            case "$_ak" in
+                VOT)     _n_vot=$_av ;;
+                DCHG)    _n_dchg=$_av ;;
+                KEEPSOC) _n_keep=$_av ;;
+                BAT)     _n_bat=$_av ;;
+                USB)     _n_usb=$_av ;;
+                CMS)     _n_cms=$_av ;;
+                VFCS)    _n_vfcs=$_av ;;
+                PROTO)   _n_proto=$_av ;;
+                PWR)     _n_pwr=$_av ;;
+                CHG_OFF) _n_chg=$_av ;;
+            esac
+        done < "$AI_NODES_CONF"
     fi
     VOT=${_n_vot:-/sys/kernel/debug/pmic-votable}
     DCHG=${_n_dchg:-$VOT/DCHG_FCC}

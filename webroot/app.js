@@ -110,7 +110,7 @@
     catch (e) { throw new Error('JSON 解析失败：' + s.slice(0, 100)); }
   }
 
-  function execKsu(q) {
+  function execKsu(q, ms) {
     return new Promise(function (resolve, reject) {
       var bases = [];
       try { if (typeof MODDIR !== 'undefined' && MODDIR) { bases.push(MODDIR); } } catch (e) {}
@@ -181,20 +181,20 @@
       }
 
       timerId = setTimeout(function () {
-        fin(null, new Error('请求超时（15 秒）'));
-      }, 15000);
+        fin(null, new Error('请求超时（' + Math.round((ms || 15000) / 1000) + ' 秒）'));
+      }, ms || 15000);
     });
   }
 
-  function get(path, params) {
+  function get(path, params, ms) {
     var q = qs(params || {});
-    if (KSU && path === API) { return execKsu(q).then(parse); }
+    if (KSU && path === API) { return execKsu(q, ms).then(parse); }
     var url = path + (path.indexOf('?') >= 0 ? '&' : '?') + q;
     /* v3.9.0：接口偶尔会卡在 shell/文件锁上，旧版 fetch 没有超时，
        一次挂住就让 pollBusy 永远为真，整个首页再也不刷新。
-       12 秒超时后 abort，下一拍还能继续。 */
+       12 秒超时后 abort，下一拍还能继续。AI 分析等长请求由调用方传 ms。 */
     var _ctl = (typeof AbortController !== 'undefined') ? new AbortController() : null;
-    var _tid = _ctl ? setTimeout(function () { try { _ctl.abort(); } catch (e) {} }, 12000) : null;
+    var _tid = _ctl ? setTimeout(function () { try { _ctl.abort(); } catch (e) {} }, ms || 12000) : null;
     var _opt = { cache: 'no-store' };
     if (_ctl) { _opt.signal = _ctl.signal; }
     function _done() { if (_tid) { clearTimeout(_tid); _tid = null; } }
@@ -211,6 +211,8 @@
   }
 
   function call(params) { return get(API, params); }
+  /* AI 分析等长耗时请求：超时由调用方给（毫秒），默认仍走 12 秒。 */
+  function callLong(params, ms) { return get(API, params, ms); }
 
   function withMsg(base, o) {
     var m = (o && o.msg) ? String(o.msg) : '';
@@ -3104,6 +3106,182 @@
       .then(function () { if (btn) { btn.disabled = false; } loadTimer(); });
   }
 
+  /* ---------------- AI 助手（只读分析 · 采纳需确认） ---------------- */
+  function aiTextRow(id, label, hint, type, val, placeholder) {
+    return '<div class="frow"><div class="flabel"><b>' + label + '</b><small>' + hint + '</small></div>' +
+      '<div class="finput"><input id="' + id + '" type="' + type + '" value="' + escapeHtml(val || '') + '" placeholder="' + escapeHtml(placeholder || '') + '"></div></div>';
+  }
+
+  function openAiPanel() {
+    var conf = null, snap = null, suggest = null;
+
+    var body =
+      '<div class="sec"><div class="sec-title">AI 接口配置</div>' +
+      '<div class="note">填兼容 OpenAI /chat/completions 的接口地址、Key 与模型。Key 只存在本机（/data/adb，权限 600）；分析时本机充电读数和节点路径会发到你填的这个第三方接口，请确认信任该服务。</div>' +
+      '<div class="form">' +
+        aiTextRow('aiUrl', '接口地址', '如 https://api.openai.com/v1', 'text', '', 'https://…/v1') +
+        aiTextRow('aiKey', 'API Key', '留空表示不修改已有 Key', 'password', '', '已设置则显示掩码') +
+        aiTextRow('aiModel', '模型名', '如 gpt-4o-mini', 'text', '', 'gpt-4o-mini') +
+        aiTextRow('aiTimeout', '超时（秒）', '5~300，AI 回复慢就调大', 'number', '120', '120') +
+      '</div>' +
+      '<div class="note warn" style="margin-top:10px">AI 全程只读本机数据，不直接写任何节点；下面的建议都要你手动点「采纳」，由本地脚本校验后落盘。AI 不能替你切档位，也不改硬停温度。</div></div>' +
+      '<div class="sec" style="margin-top:12px"><div class="sec-title">分析与建议</div>' +
+        '<div id="aiSnapBox" class="note">尚未采集本机快照。</div>' +
+        '<div id="aiNoteBox"></div>' +
+        '<div id="aiSugBox"></div>' +
+      '</div>';
+
+    var foot =
+      '<button id="aiClearNodes" class="btn btn-ghost">清除 AI 通道</button>' +
+      '<button id="aiSaveConf" class="btn btn-ghost">保存配置</button>' +
+      '<button id="aiAnalyze" class="btn btn-primary">让 AI 分析</button>';
+
+    openSheet('ai', 'AI 助手', '只读分析 · 采纳需确认', body, foot, function (el) {
+      var q$ = function (id) { return el.querySelector('#' + id); };
+
+      call({ act: 'aiconf', sub: 'get' }).then(function (o) {
+        if (!o || o.ok !== 1) { return; }
+        conf = o;
+        q$('aiUrl').value = o.url || '';
+        q$('aiModel').value = o.model || '';
+        q$('aiTimeout').value = o.timeout || 120;
+        q$('aiKey').placeholder = o.hasKey ? ('已设置：' + o.keyMask) : '未设置';
+      })['catch'](function () {});
+
+      function snapSummary(s) {
+        var d = s.device || {}, r = s.reading || {}, n = s.nodes || {};
+        var cand = (n.candidates || []).length;
+        var temp = (r.temp || 0) / 10;
+        return '机型：' + (d.brand || '?') + ' ' + (d.model || '?') +
+          ' · 电量 ' + (r.soc || 0) + '% · 温度 ' + temp.toFixed(1) + '℃ · 功率 ' + (r.pw || 0) +
+          'W · 候选节点 ' + cand + ' 个';
+      }
+
+      function loadSnap() {
+        return call({ act: 'aisnap' }).then(function (s) {
+          if (!s || s.ok === 0) { q$('aiSnapBox').textContent = '快照采集失败（可能需要 root）'; return null; }
+          snap = s;
+          q$('aiSnapBox').textContent = snapSummary(s);
+          return s;
+        });
+      }
+
+      q$('aiSaveConf').onclick = function () {
+        var url = q$('aiUrl').value.trim(), key = q$('aiKey').value,
+            model = q$('aiModel').value.trim(), to = q$('aiTimeout').value.trim();
+        if (!url) { toast('请填写接口地址', true); return; }
+        var q = { act: 'aiconf', sub: 'set', API_URL: url, MODEL: model || 'gpt-4o-mini', AI_TIMEOUT: to || '120' };
+        if (key) { q.API_KEY = key; }
+        var btn = q$('aiSaveConf'); btn.disabled = true;
+        call(q).then(function (o) {
+          btn.disabled = false;
+          if (o && o.ok === 1) {
+            toast('AI 配置已保存');
+            q$('aiKey').value = '';
+            q$('aiKey').placeholder = '已设置：' + (o.keyMask || '••••');
+          } else {
+            toast((o && o.err) || '保存失败', true);
+          }
+        })['catch'](function (e) { btn.disabled = false; toast('保存失败：' + (e.message || e), true); });
+      };
+
+      function extractSuggest(content) {
+        var txt = String(content || '').trim();
+        var m = txt.match(/```(?:json)?\s*([\s\S]*?)```/);
+        if (m) { txt = m[1].trim(); }
+        if (txt.charAt(0) !== '{') {
+          var a = txt.indexOf('{'), b = txt.lastIndexOf('}');
+          if (a >= 0 && b > a) { txt = txt.slice(a, b + 1); }
+        }
+        try { return JSON.parse(txt); } catch (e) { return { note: String(content) }; }
+      }
+
+      function renderSuggest() {
+        var box = q$('aiSugBox'), note = q$('aiNoteBox');
+        box.innerHTML = ''; note.innerHTML = '';
+        if (!suggest) { return; }
+        if (suggest.note) { note.innerHTML = '<div class="note" style="margin-top:8px">' + escapeHtml(suggest.note) + '</div>'; }
+        var params = suggest.params || {}, channels = suggest.channels || {};
+        var pk = Object.keys(params), ck = Object.keys(channels);
+        if (!pk.length && !ck.length) {
+          box.innerHTML = '<div class="note" style="margin-top:8px">AI 没有给出可采纳的建议。</div>'; return;
+        }
+        var html = '<div class="sec" style="margin-top:10px"><div class="sec-title">建议明细</div>';
+        if (pk.length) {
+          html += '<div class="note" style="margin:6px 0"><b>参数建议</b></div><div class="form">';
+          pk.forEach(function (k) {
+            html += '<div class="frow"><div class="flabel"><b>' + escapeHtml(k) + '</b></div>' +
+              '<div class="finput"><input readonly value="' + escapeHtml(params[k]) + '"></div></div>';
+          });
+          html += '</div>';
+        }
+        if (ck.length) {
+          html += '<div class="note" style="margin:6px 0"><b>通道建议</b></div><div class="form">';
+          ck.forEach(function (k) {
+            html += '<div class="frow"><div class="flabel"><b>' + escapeHtml(k) + '</b>' +
+              '<small>' + escapeHtml(channels[k]) + '</small></div></div>';
+          });
+          html += '</div>';
+        }
+        html += '<div style="display:flex;gap:8px;margin-top:10px">';
+        if (pk.length) { html += '<button id="aiApplyParams" class="btn btn-primary">采纳参数建议</button>'; }
+        if (ck.length) { html += '<button id="aiApplyChannels" class="btn btn-ghost">采纳通道建议</button>'; }
+        html += '</div><div id="aiApplyMsg" class="note" style="margin-top:8px"></div></div>';
+        box.innerHTML = html;
+
+        var msg = q$('aiApplyMsg');
+        function apply(kind, prefix) {
+          var src = kind === 'channels' ? channels : params;
+          var q = { act: 'aiapply', apply: kind };
+          Object.keys(src).forEach(function (k) { q[prefix + k] = src[k]; });
+          var btn = kind === 'channels' ? q$('aiApplyChannels') : q$('aiApplyParams');
+          if (btn) { btn.disabled = true; }
+          call(q).then(function (o) {
+            if (btn) { btn.disabled = false; }
+            if (!o || o.ok !== 1) { msg.innerHTML = '<span style="color:#ff9a9a">' + escapeHtml((o && o.err) || '采纳失败') + '</span>'; return; }
+            var rej = (o.rejected || []).map(function (r) { return r.key + '：' + r.reason; });
+            msg.innerHTML = '<span style="color:#9fe6b0">已采纳 ' + o.appliedCount + ' 项' +
+              (rej.length ? '，拒绝 ' + rej.length + ' 项：' + escapeHtml(rej.join('；')) : '') + '</span>';
+            refresh(true, true)['catch'](function () {});
+          })['catch'](function (e) {
+            if (btn) { btn.disabled = false; }
+            msg.innerHTML = '<span style="color:#ff9a9a">采纳失败：' + escapeHtml(e.message || String(e)) + '</span>';
+          });
+        }
+        var bp = q$('aiApplyParams'), bc = q$('aiApplyChannels');
+        if (bp) { bp.onclick = function () { apply('params', 'p_'); }; }
+        if (bc) { bc.onclick = function () { apply('channels', 'c_'); }; }
+      }
+
+      q$('aiAnalyze').onclick = function () {
+        var to = parseInt(q$('aiTimeout').value, 10);
+        if (isNaN(to) || to < 5) { to = 120; }
+        if (to > 300) { to = 300; }
+        var btn = q$('aiAnalyze'); btn.disabled = true;
+        var snapP = snap ? Promise.resolve(snap) : loadSnap();
+        snapP.then(function () { return callLong({ act: 'aianalyze' }, to * 1000); })
+          .then(function (raw) {
+            btn.disabled = false;
+            var obj = (raw && typeof raw === 'object') ? raw : (function () { try { return JSON.parse(raw); } catch (e) { return null; } })();
+            if (!obj) { toast('AI 响应解析失败', true); return; }
+            if (obj.ok === 0) { toast(obj.err || 'AI 接口返回错误', true); return; }
+            var content = obj.choices && obj.choices[0] && obj.choices[0].message && obj.choices[0].message.content;
+            if (!content) { toast('AI 没有返回可用内容', true); return; }
+            suggest = extractSuggest(content);
+            renderSuggest();
+          })['catch'](function (e) { btn.disabled = false; toast('分析失败：' + (e.message || e), true); });
+      };
+
+      q$('aiClearNodes').onclick = function () {
+        if (!window.confirm('清除 AI 建议的通道配置，回到本机自动识别？')) { return; }
+        call({ act: 'ainodesclear' }).then(function (o) {
+          toast((o && o.msg) || '已清除');
+          refresh(true, true)['catch'](function () {});
+        })['catch'](function (e) { toast('清除失败：' + (e.message || e), true); });
+      };
+    });
+  }
+
   /* ---------------- 第 4 页：设置 ---------------- */
   function initSettingsPage() {
     renderVer();
@@ -3113,6 +3291,7 @@
     on('setTools', function () { openToolsPanel(); });
     on('setTp', function () { openTpPanel(); });
     on('setAbout', function () { openAbout(); });
+    on('setAi', function () { openAiPanel(); });
     var qr = $('quickRelease');
     if (qr) { qr.addEventListener('click', doRelease); }
     on('setReward', function () { openRewardPanel(); });

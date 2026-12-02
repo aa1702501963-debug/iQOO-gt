@@ -206,9 +206,9 @@ fi
 ui_print ""
 _js=$(sh "$MODPATH/ctl.sh" jq-status 2>/dev/null)
 case "$_js" in
-    ready*)  ui_print "- 策略引擎：已就绪 $(echo "$_js" | sed 's/^ready //;s/ size=.*//')" ;;
-    broken*) ui_print "- 策略引擎：文件存在但无法执行（架构不符？）请在网页端「下载/重新校验」" ;;
-    *)       ui_print "- 策略引擎：未安装（首次打开「AI 创造模式」会自动下载 ~1.7MB，需联网）" ;;
+    ready*)  ui_print "- 策略解析组件 jq：已就绪 $(echo "$_js" | sed 's/^ready //;s/ size=.*//')" ;;
+    broken*) ui_print "- 策略解析组件 jq：文件存在但无法执行（架构不符？）" ;;
+    *)       ui_print "- 策略解析组件 jq：未安装（仅自定义策略文件需要；核心充电/温控功能不依赖它）" ;;
 esac
 
 # ============================================================
