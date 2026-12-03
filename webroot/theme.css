@@ -106,6 +106,14 @@ button{border:0;background:none;color:inherit}
 .dot-ok{background:var(--ok);box-shadow:0 0 0 3px rgba(127,191,154,.12)}
 .dot-err{background:var(--err);box-shadow:0 0 0 3px rgba(207,127,140,.12)}
 .dot-wait{background:var(--warn);box-shadow:0 0 0 3px rgba(217,162,95,.12)}
+/* root 检测按钮：右上角盾牌，点击检测 su / uid=0 */
+.rootbtn{width:32px;height:32px;border-radius:10px;border:1px solid var(--line2);
+  background:rgba(20,31,66,.7);color:var(--fg2);font-size:15px;display:grid;place-items:center;
+  cursor:pointer;transition:.18s;line-height:1}
+.rootbtn:active{transform:scale(.94)}
+.rootbtn.ok{color:var(--ok);border-color:rgba(127,191,154,.4)}
+.rootbtn.err{color:var(--err);border-color:rgba(207,127,140,.4)}
+.rootbtn.wait{color:var(--warn)}
 .iconbtn{width:36px;height:36px;border-radius:12px;border:1px solid var(--line2);
   background:rgba(20,31,66,.7);color:var(--fg2);font-size:16px;display:grid;place-items:center;
   box-shadow:var(--shadow-sm);cursor:pointer;transition:.18s;

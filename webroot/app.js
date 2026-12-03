@@ -288,6 +288,33 @@
     if (d.title !== t) { d.title = t; }
   }
 
+  /* ---------------- root 权限检测（右上角盾牌） ---------------- */
+  function checkRootPermission() {
+    var btn = $('btnRootCheck');
+    if (btn) { btn.classList.remove('ok', 'err'); btn.classList.add('wait'); }
+    var done = function (res) {
+      var root = !!(res && res.root === 1);
+      if (btn) { btn.classList.remove('wait'); btn.classList.add(root ? 'ok' : 'err'); }
+      if (root) {
+        var id = res.id ? ' · ' + String(res.id) : '';
+        toast('root 可用' + id);
+      } else {
+        toast((res && res.msg) || '未检测到 root 权限', true);
+      }
+    };
+    /* APK 壳注入的桥带同步 checkRoot；模块环境没有该方法，回落后端 rootcheck。 */
+    try {
+      if (window.ksu && typeof window.ksu.checkRoot === 'function') {
+        done(JSON.parse(window.ksu.checkRoot()));
+        return;
+      }
+    } catch (e) { /* 回落后端 */ }
+    call({ act: 'rootcheck' }).then(done)['catch'](function (e) {
+      if (btn) { btn.classList.remove('wait'); btn.classList.add('err'); }
+      toast('检测失败：' + ((e && e.message) || e), true);
+    });
+  }
+
   function escapeHtml(s) {
     return String(s).replace(/[&<>"']/g, function (c) {
       return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
@@ -3518,6 +3545,15 @@
     var latest = txt(o.latest, '');
     var curEl = $('updCur');
     if (curEl) { curEl.textContent = cur; }
+    /* 独立 APK 版入口：无论模块是否最新，只要 update.json 给了 apkUrl 就展示 */
+    var apkLink = '';
+    var apkUrl = txt(o.apkUrl, '');
+    if (apkUrl) {
+      var apkVer = txt(o.apkVersion, '');
+      apkLink = '<br><br><a class="upd-dl" href="' + escapeHtml(apkUrl) + '" target="_blank" rel="noopener">' +
+        '下载独立 APK 版' + (apkVer ? '（v' + escapeHtml(apkVer) + '）' : '') +
+        ' · 常驻后台、不依赖模块容器</a>';
+    }
     if (num(o.hasUpdate, 0) === 1) {
       updInfo = o;
       var log = txt(o.changelog, '');
@@ -3526,11 +3562,12 @@
       box.innerHTML = '<b style="color:#8fd3ab">发现新版本 ' + escapeHtml(latest) + '</b>' +
         '<br><span class="tiny">当前 ' + escapeHtml(cur) + '</span>' +
         (log ? '<br><br><span class="tiny">' + escapeHtml(log) + '</span>' : '') +
-        (url ? '<br><a class="upd-dl" href="' + escapeHtml(url) + '" target="_blank" rel="noopener">下载 ' + escapeHtml(latest) + ' 安装包</a>' : '');
+        (url ? '<br><a class="upd-dl" href="' + escapeHtml(url) + '" target="_blank" rel="noopener">下载 ' + escapeHtml(latest) + ' 安装包</a>' : '') +
+        apkLink;
     } else {
       box.className = 'note';
       box.innerHTML = '<b style="color:#8fd3ab">已经是最新版本</b><br><span class="tiny">当前 ' + escapeHtml(cur) +
-        ' · 仓库 github.com/aa1702501963-debug/iQOO-gt</span>';
+        ' · 仓库 github.com/aa1702501963-debug/iQOO-gt</span>' + apkLink;
     }
   }
 
@@ -3684,6 +3721,8 @@
     document.querySelectorAll('#tabbar button').forEach(function (b) {
       b.addEventListener('click', function () { showPage(b.getAttribute('data-page')); });
     });
+    var _rb = $('btnRootCheck');
+    if (_rb) { _rb.addEventListener('click', checkRootPermission); }
     initSocLimit();
     initChart();
     initPowerPage();

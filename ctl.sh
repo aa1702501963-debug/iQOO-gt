@@ -138,15 +138,21 @@ do_update() {
     _lvc=$(upd_get "$_body" versionCode)
     _zip=$(upd_get "$_body" zipUrl)
     _log=$(upd_get "$_body" changelog)
+    # APK 独立版分发元数据（旧模块用户在更新页也能看到并下载 App）
+    _apk=$(upd_get "$_body" apkUrl)
+    _apkv=$(upd_get "$_body" apkVersion)
+    _apkvc=$(upd_get "$_body" apkVersionCode)
     [ -n "$_lv" ] || _lv="$_cur"
     case "$_lvc" in ''|*[!0-9]*) _lvc=$(upd_num "$_lv") ;; esac
     case "$_lvc" in ''|*[!0-9]*|0) _lvc=0 ;; esac
+    case "$_apkvc" in ''|*[!0-9]*|0) _apkvc=0 ;; esac
     [ -n "$_zip" ] || _zip="$UPDATE_REPO/releases"
 
     _has=0
     [ "$_lvc" -gt "$_curc" ] && _has=1
-    printf '{"ok":1,"current":"%s","currentCode":%s,"latest":"%s","latestCode":%s,"hasUpdate":%s,"url":"%s","changelog":"%s","repo":"%s"}' \
-        "$(jesc "$_cur")" "$_curc" "$(jesc "$_lv")" "$_lvc" "$_has" "$(jesc "$_zip")" "$(jesc "$_log")" "$UPDATE_REPO"
+    printf '{"ok":1,"current":"%s","currentCode":%s,"latest":"%s","latestCode":%s,"hasUpdate":%s,"url":"%s","changelog":"%s","repo":"%s","apkUrl":"%s","apkVersion":"%s","apkVersionCode":%s}' \
+        "$(jesc "$_cur")" "$_curc" "$(jesc "$_lv")" "$_lvc" "$_has" "$(jesc "$_zip")" "$(jesc "$_log")" "$UPDATE_REPO" \
+        "$(jesc "$_apk")" "$(jesc "$_apkv")" "$_apkvc"
 }
 
 daemon_pid() {

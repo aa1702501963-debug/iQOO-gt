@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">iQOO 充电管理</string>
+    <string name="guard_channel">充电管理常驻服务</string>
+    <string name="guard_notice">保护进程运行中，通知可隐藏</string>
+</resources>

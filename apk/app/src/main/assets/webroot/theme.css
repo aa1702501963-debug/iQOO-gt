@@ -1,0 +1,709 @@
+/* =============================================================
+ * Vivo iQOO充电管理、温度伪装 —— WebUI 主题
+ * 主题：梵高《星月夜》
+ *   底色：深海蓝 → 群青渐变；强调：麦田金 + 柠檬黄
+ *   辅助：鸢尾紫 + 星空青；文字：浅象牙
+ * 风格：半透明深玻璃卡片 + 金色细描边 + 内敛光晕
+ * 动效：流场旋涡 / 星辰呼吸 / 笔触缓移 / 卡片上浮 / 环形流光
+ * 作者：雪花
+ * ============================================================= */
+:root{
+  /* v2.5 配色：整体往「暖深蓝 + 象牙白」收，把原本偏霓虹的青/紫压下去。
+     旧版强调色是饱和的麦金 #f2c14e + 亮青 #7fd4e8 + 亮紫 #9d8cf0，
+     三个高饱和色同时出现，是典型的 AI 配色；现在只保留一个主色，
+     其余降为「辅助」并大幅降饱和。 */
+  --bg:#050a1a;
+  --bg2:#0a1230;
+  --card:rgba(18,26,54,.58);
+  --card2:rgba(24,34,68,.46);
+  --fg:#efe7d4;
+  --fg2:#c2cbdf;
+  --fg3:#8290ad;
+  --accent:#d8b46a;
+  --accent2:#8fb8c4;
+  --purple:#9a92b8;
+  --ok:#7fbf9a;
+  --warn:#d9a25f;
+  --err:#cf7f8c;
+  --line:rgba(255,246,220,.07);
+  --line2:rgba(255,246,220,.13);
+  /* 阴影改成「贴近 + 柔和」，去掉远处的大扩散 */
+  --shadow:0 1px 0 rgba(255,246,220,.04) inset,0 10px 26px rgba(0,0,0,.30);
+  --shadow-sm:0 1px 0 rgba(255,246,220,.04) inset,0 5px 14px rgba(0,0,0,.22);
+  --r:18px;
+  --safe-b:env(safe-area-inset-bottom,0px);
+}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;padding:0}
+body{
+  background:#050a1a;color:var(--fg);
+  font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","HarmonyOS Sans SC","Microsoft YaHei",sans-serif;
+  font-size:15px;line-height:1.45;
+  min-height:100vh;overflow-x:hidden;
+  padding-bottom:calc(10px + var(--safe-b));
+}
+button,input{font-family:inherit}
+button{border:0;background:none;color:inherit}
+
+/* ---------- 星月夜背景 ----------
+ * v2.2：柏树 / 村庄 / 窗火 / 月亮 / 星辰全部由 sky.js 画在 #sky 画布上，
+ * 这里只保留底色、暗角和一层极淡的颗粒，避免多层半透明叠加把画面糊掉。 */
+.bg{position:fixed;top:0;right:0;bottom:0;left:0;z-index:0;overflow:hidden;pointer-events:none;
+  background:
+    radial-gradient(1200px 700px at 18% -8%,#1b2a68 0%,rgba(27,42,104,0) 58%),
+    radial-gradient(900px 620px at 108% 6%,#12235c 0%,rgba(18,35,92,0) 60%),
+    radial-gradient(760px 520px at 50% 118%,#101f52 0%,rgba(16,31,82,0) 62%),
+    linear-gradient(180deg,#0a1234 0%,#070d24 46%,#04081a 100%)}
+/* v2.8：油画《星月夜》静态背景（本地 bg.jpg，零网络请求）。
+   旧版由 sky.js 每帧重绘画布，全屏 canvas 和磨砂玻璃抢 GPU/合成器，
+   打开二级面板时会闪一下、滑动发卡；现在换成一张压过的静态图 + 一层暗色叠加，
+   开面板/滚动都不再触发全屏重绘。图缺失时自动回落到底色渐变（上面的 .bg background）。 */
+#bgImg{position:absolute;top:0;right:0;bottom:0;left:0;
+  background-image:url("bg.jpg");background-size:cover;background-position:center 34%;background-repeat:no-repeat}
+/* 文本对比层：上半部轻一点，底部压重一点，保证卡片/标题在亮的笔触上也读得清 */
+#bgShade{position:absolute;top:0;right:0;bottom:0;left:0;pointer-events:none;
+  background:linear-gradient(180deg,rgba(5,10,26,.60) 0%,rgba(5,10,26,.52) 40%,rgba(4,8,20,.74) 100%),
+    radial-gradient(120% 82% at 50% 0%,rgba(6,12,30,.34) 0%,rgba(6,12,30,0) 62%)}
+/* 兼容：旧包残留的 canvas（如果浏览器缓存了老 HTML）直接不显示 */
+#sky{display:none}
+.vignette{position:absolute;top:0;right:0;bottom:0;left:0;pointer-events:none;
+  background:radial-gradient(120% 92% at 50% 38%,rgba(0,0,0,0) 48%,rgba(2,5,16,.55) 100%)}
+/* 很淡的一层噪点，模拟油画布，静态不耗性能 */
+.grain{position:absolute;top:0;right:0;bottom:0;left:0;pointer-events:none;opacity:.45;
+  background-image:
+    repeating-linear-gradient(0deg,rgba(255,255,255,.018) 0 1px,rgba(255,255,255,0) 1px 3px),
+    repeating-linear-gradient(90deg,rgba(0,0,0,.022) 0 1px,rgba(0,0,0,0) 1px 3px)}
+
+/* ---------- 布局 ---------- */
+#app{position:relative;z-index:1;max-width:720px;margin:0 auto;padding:calc(12px + env(safe-area-inset-top,0px)) 14px calc(24px + var(--safe-b))}
+.card{background:linear-gradient(180deg,rgba(20,28,58,.62),rgba(12,18,42,.58));
+  border:1px solid rgba(255,246,220,.07);border-radius:var(--r);
+  box-shadow:0 1px 0 rgba(255,246,220,.045) inset,0 10px 26px rgba(0,0,0,.28);
+  -webkit-backdrop-filter:blur(11px);backdrop-filter:blur(11px);
+  animation:rise .5s ease-out backwards}
+
+/* ---------- 顶栏 ----------
+ * v2.5：这一块原来集中了三个典型的「AI 生成」特征：
+ *   ① logo 是「径向渐变球形 + 外发光」，像 App Store 图标模板；
+ *   ② 标题用「象牙白→麦金→亮青」三段渐变字（background-clip:text）；
+ *   ③ 状态圆点带两层彩色光晕。
+ * 现在全部改掉：logo 变成朴素的描边方形，标题用单色，圆点去掉光晕。
+ */
+.topbar{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:6px 2px 14px}
+.brand{display:flex;align-items:center;gap:11px;min-width:0}
+.logo{flex:0 0 34px;width:34px;height:34px;border-radius:9px;display:grid;place-items:center;
+  background:rgba(216,180,106,.10);
+  border:1px solid rgba(216,180,106,.26);
+  color:var(--accent);font-size:15px;font-weight:600;letter-spacing:.3px;
+  box-shadow:none}
+.brandtxt{min-width:0}
+.brand h1{margin:0;font-size:16.5px;font-weight:600;letter-spacing:.1px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+  color:#f0e8d4}
+.sub{margin:2px 0 0;font-size:10.5px;color:var(--fg3);letter-spacing:.3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.topright{display:flex;align-items:center;gap:7px;flex:0 0 auto}
+/* 状态点：只保留一点点扩散，不要彩色光晕 */
+.dot{width:7px;height:7px;border-radius:50%;background:var(--fg3);display:inline-block}
+.dot-ok{background:var(--ok);box-shadow:0 0 0 3px rgba(127,191,154,.12)}
+.dot-err{background:var(--err);box-shadow:0 0 0 3px rgba(207,127,140,.12)}
+.dot-wait{background:var(--warn);box-shadow:0 0 0 3px rgba(217,162,95,.12)}
+/* root 检测按钮：右上角盾牌，点击检测 su / uid=0 */
+.rootbtn{width:32px;height:32px;border-radius:10px;border:1px solid var(--line2);
+  background:rgba(20,31,66,.7);color:var(--fg2);font-size:15px;display:grid;place-items:center;
+  cursor:pointer;transition:.18s;line-height:1}
+.rootbtn:active{transform:scale(.94)}
+.rootbtn.ok{color:var(--ok);border-color:rgba(127,191,154,.4)}
+.rootbtn.err{color:var(--err);border-color:rgba(207,127,140,.4)}
+.rootbtn.wait{color:var(--warn)}
+.iconbtn{width:36px;height:36px;border-radius:12px;border:1px solid var(--line2);
+  background:rgba(20,31,66,.7);color:var(--fg2);font-size:16px;display:grid;place-items:center;
+  box-shadow:var(--shadow-sm);cursor:pointer;transition:.18s;
+  -webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px)}
+.iconbtn:active{transform:scale(.94)}
+@keyframes rise{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:translateY(0)}}
+
+/* ---------- 首页状态 ----------
+ * v2.5 视觉重做：
+ *   旧版 .hero::after 是一块 220px 的圆形 radial-gradient 贴纸，
+ *   圆心到边缘衰减不自然，加上 .card 的模糊背景，看起来像「AI 生成图」上贴了发光球。
+ *   现在改用「极淡的斜向线性光泽 + mask 渐隐」，从左上到右下通体过渡，
+ *   没有任何可见的圆形边界；同时把发光阴影换成贴近的浅色描边。
+ */
+.hero{padding:16px 16px 14px;overflow:hidden;position:relative}
+/* 斜向光泽：整块面板的通透感，不是局部光斑 */
+.hero::after{content:"";position:absolute;top:0;right:0;bottom:0;left:0;pointer-events:none;
+  background:linear-gradient(150deg,rgba(255,246,220,.055) 0%,rgba(255,246,220,.012) 26%,rgba(255,246,220,0) 52%);
+  -webkit-mask-image:linear-gradient(150deg,#000 0%,rgba(0,0,0,.35) 40%,transparent 72%);
+  mask-image:linear-gradient(150deg,#000 0%,rgba(0,0,0,.35) 40%,transparent 72%)}
+.hero-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.hero-hint{font-size:10.5px;color:var(--fg3)}
+.pill{display:inline-flex;align-items:center;gap:5px;padding:5px 10px;border-radius:999px;font-size:11.5px;font-weight:700;
+  background:rgba(216,180,106,.12);color:var(--accent);border:1px solid rgba(216,180,106,.24)}
+.pill::before{content:"";width:5px;height:5px;border-radius:50%;background:currentColor}
+.pill-ok{background:rgba(127,191,154,.12);color:var(--ok);border-color:rgba(127,191,154,.26)}
+.pill-warn{background:rgba(217,162,95,.12);color:var(--warn);border-color:rgba(217,162,95,.26)}
+.pill-err{background:rgba(207,127,140,.12);color:var(--err);border-color:rgba(207,127,140,.26)}
+.pill-wait{background:rgba(139,157,198,.14);color:var(--fg3);border-color:rgba(139,157,198,.24)}
+
+.ringwrap{position:relative;width:180px;height:180px;margin:8px auto 4px}
+/* v2.5：功率环外圈原来是一整块 196px 的圆盘做 blur(16px)，
+   晕开成一坨没有形状的金光，边界感极强。
+   改成「细一圈的同轴渐变弧」+ 更小的模糊，光只贴着环走。 */
+.ringwrap::before{content:"";position:absolute;top:-6px;right:-6px;bottom:-6px;left:-6px;border-radius:50%;
+  background:conic-gradient(from 0deg,
+    rgba(216,180,106,.30) 0deg,
+    rgba(154,146,184,.14) 110deg,
+    rgba(143,184,196,.16) 220deg,
+    rgba(216,180,106,.30) 360deg);
+  -webkit-mask-image:radial-gradient(circle,transparent 60%,#000 74%,#000 88%,transparent 100%);
+  mask-image:radial-gradient(circle,transparent 60%,#000 74%,#000 88%,transparent 100%);
+  /* ★ v4.4.2：去掉「持续旋转 + filter:blur()」。
+     模糊滤镜 + 无限旋转 = 每一帧都要重新做一次高斯模糊，是 WebUI 常驻掉帧的
+     头号来源（低端 WebView 上体感就是「滑动发涩、面板开合一顿一顿」）。
+     现在用两层静态径向渐变模拟同样的柔光，零滤镜、零动画。 */
+  opacity:.5}
+.ringwrap::after{content:"";position:absolute;top:2px;right:2px;bottom:2px;left:2px;border-radius:50%;
+  background:radial-gradient(circle,
+    rgba(216,180,106,.10) 56%,
+    rgba(216,180,106,.035) 70%,
+    transparent 78%);
+  pointer-events:none}
+.ring{position:relative;width:100%;height:100%;transform:rotate(-90deg)}
+.ring-bg{fill:none;stroke:rgba(255,246,220,.07);stroke-width:9}
+.ring-fg{fill:none;stroke:url(#ringGrad);stroke-width:9;stroke-linecap:round;
+  stroke-dasharray:326.7;stroke-dashoffset:326.7;
+  transition:stroke-dashoffset .28s ease;
+  filter:none}
+.ring-center{position:absolute;top:0;right:0;bottom:0;left:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px}
+.ring-pw{display:flex;align-items:flex-end;gap:2px;line-height:1}
+/* 大数字：v2.5 不再用「象牙→麦金→橙」的三段渐变字（那是很重的 AI 味），
+   改成单色象牙白，只保留极细微的暖调，让数字本身干净利落 */
+.ring-pw b{font-size:42px;font-weight:600;letter-spacing:-1.2px;font-variant-numeric:tabular-nums;
+  color:#f4ecd8}
+.ring-pw i{font-style:normal;font-size:15px;font-weight:700;color:var(--fg3);margin-bottom:6px}
+/* 估算标记：当功率回退到「电池侧」时显示，提示读数含整机负载 */
+.ring-pw .approx{font-style:normal;font-size:13px;font-weight:700;color:var(--warn);
+  margin-bottom:8px;margin-left:1px;opacity:.9}
+.ring-pw .approx[hidden]{display:none}
+.ring-center>span{font-size:11px;color:var(--fg3);letter-spacing:1px}
+
+.statgrid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin-top:8px}
+.stat{background:rgba(16,26,58,.6);border:1px solid var(--line);border-radius:15px;padding:9px 4px 8px;text-align:center;min-width:0}
+.stat b{display:block;font-size:18px;font-weight:700;letter-spacing:-.3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-variant-numeric:tabular-nums;color:#f0e8d4}
+.stat span{display:block;font-size:10px;color:var(--fg3);margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.stat span i{font-style:normal;font-size:9px}
+
+/* 生效条与 chip：v2.5 去掉金色/青色双色渐变底，改成极淡单色，
+   让「正在生效」这条信息靠文字层级表达，而不是靠底色发亮 */
+.hero-foot{margin-top:12px;padding:9px 12px;border-radius:12px;
+  background:rgba(255,246,220,.035);
+  border:1px solid rgba(255,246,220,.07);font-size:12px;color:var(--fg2);text-align:center}
+.hero-foot b{color:var(--accent);font-weight:600;font-size:12.5px}
+.chips{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;margin-top:9px}
+.chip{display:flex;align-items:center;justify-content:space-between;gap:6px;padding:6px 10px;border-radius:10px;
+  background:rgba(255,246,220,.025);border:1px solid rgba(255,246,220,.06);
+  font-size:10.5px;color:var(--fg3);min-width:0}
+.chip i{font-style:normal;color:var(--fg3);white-space:nowrap}
+.chip b{color:var(--fg2);font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+/* 首页三个 chip：最后一项独占一行，避免 2 列网格留一个空格子 */
+.chips .chip:last-child:nth-child(odd){grid-column:span 2}
+.warnbox{margin-top:9px;padding:9px 11px;border-radius:12px;background:rgba(217,162,95,.1);
+  border:1px solid rgba(217,162,95,.26);color:#f6cd8b;font-size:11.5px}
+
+/* ---------- 四个大按钮 ----------
+ * v2.5：去掉「四个不同颜色的渐变方块图标 + 彩色投影」这一套典型 AI 生成风格。
+ * 改为：统一深色玻璃底 + 极淡的同色描边图标，颜色只用来做次要区分（不抢眼）。
+ * 柔光也从「角落圆形光斑」改成「整体斜向光泽」，没有可见边界。
+ */
+.tiles{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:11px;margin-top:14px}
+.tile{position:relative;display:flex;align-items:center;gap:11px;min-height:88px;padding:14px 12px;text-align:left;
+  background:linear-gradient(168deg,rgba(22,32,68,.62),rgba(12,19,44,.58));
+  border:1px solid rgba(255,246,220,.075);border-radius:18px;
+  box-shadow:0 1px 0 rgba(255,246,220,.05) inset,0 6px 16px rgba(0,0,0,.22);
+  -webkit-backdrop-filter:blur(9px);backdrop-filter:blur(9px);
+  cursor:pointer;transition:transform .16s,box-shadow .16s,border-color .16s;overflow:hidden;
+  animation:rise .5s ease-out backwards}
+.tile:nth-child(2){animation-delay:.06s}
+.tile:nth-child(3){animation-delay:.12s}
+.tile:nth-child(4){animation-delay:.18s}
+/* 整块斜向光泽（非圆斑），和 hero 用同一套语言 */
+.tile::after{content:"";position:absolute;top:0;right:0;bottom:0;left:0;pointer-events:none;
+  background:linear-gradient(152deg,rgba(255,246,220,.045) 0%,rgba(255,246,220,0) 46%);
+  -webkit-mask-image:linear-gradient(152deg,#000 0%,rgba(0,0,0,.3) 46%,transparent 76%);
+  mask-image:linear-gradient(152deg,#000 0%,rgba(0,0,0,.3) 46%,transparent 76%)}
+.tile:active{transform:scale(.982);box-shadow:0 1px 0 rgba(255,246,220,.05) inset,0 3px 10px rgba(0,0,0,.26)}
+/* 图标：不再用渐变填充块，改成「深色圆角底 + 细线图标」 */
+.tile-ico{flex:0 0 38px;width:38px;height:38px;border-radius:11px;display:grid;place-items:center;
+  background:rgba(255,246,220,.045);
+  border:1px solid rgba(255,246,220,.10);color:#e8dcc0}
+.tile-ico svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.6;
+  stroke-linecap:round;stroke-linejoin:round}
+/* 每个功能只给图标一丝色相，饱和度压到很低，避免「四色大杂烩」 */
+.t-mode  .tile-ico{color:#e6c98a;border-color:rgba(230,201,138,.18)}
+.t-tp    .tile-ico{color:#b9b0d8;border-color:rgba(185,176,216,.18)}
+.t-chart .tile-ico{color:#93c4cf;border-color:rgba(147,196,207,.18)}
+.t-tools .tile-ico{color:#9ec4ae;border-color:rgba(158,196,174,.18)}
+.tile-txt{min-width:0;flex:1}
+.tile-txt b{display:block;font-size:14px;font-weight:700;letter-spacing:.1px;color:#f2ead6}
+.tile-txt small{display:block;font-size:11px;color:#8b9bc0;margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.chev{color:#6f80a6;font-size:17px;font-weight:400;flex:0 0 auto;opacity:.75}
+
+.release-strip{margin:14px 0 4px;width:100%;padding:14px;border-radius:17px;
+  border:1px solid rgba(154,146,184,.34);
+  background:linear-gradient(180deg,rgba(60,48,116,.55),rgba(34,27,72,.6));
+  color:#cfc4ff;font-size:13px;font-weight:700;cursor:pointer;transition:.16s;
+  animation:rise .5s ease-out backwards;animation-delay:.22s}
+.release-strip:active{transform:scale(.985)}
+.foot{text-align:center;padding:18px 0 8px;color:var(--fg3)}
+.foot p{margin:0;font-size:11.5px}
+.foot .tiny{font-size:10px;margin-top:3px;color:#7f90b8}
+
+/* ---------- 面板 ---------- */
+.sheet-mask{position:fixed;top:0;right:0;bottom:0;left:0;z-index:90;background:rgba(3,7,20,.58);
+  -webkit-backdrop-filter:blur(6px);backdrop-filter:blur(6px);
+  /* v2.4: 遮罩淡入用 opacity，但只跑一次，靠 will-change 提到合成层 */
+  animation:maskIn .18s ease-out}
+@keyframes maskIn{from{opacity:0}to{opacity:1}}
+.sheet-mask[hidden]{display:none}
+.sheet-stack{position:absolute;top:0;right:0;bottom:0;left:0;display:flex;align-items:flex-end;justify-content:center}
+.sheet{position:absolute;left:0;right:0;bottom:0;margin:0 auto;width:100%;max-width:720px;height:auto;max-height:92vh;
+  background:linear-gradient(180deg,rgba(20,31,66,.96),rgba(10,17,42,.97));
+  border-top:1px solid var(--line);border-radius:26px 26px 0 0;box-shadow:0 -18px 54px rgba(0,0,0,.55);
+  display:flex;flex-direction:column;overflow:hidden;
+  /* v2.4: 面板入场只动 transform，不动 opacity。
+     旧写法 sheetUp 里同时改 opacity，浏览器必须走「重绘 + 合成」两条路，
+     每帧都要把整个面板（含 backdrop-filter 磨砂）重新画一遍，
+     这就是打开二级/三级面板时闪一下、还卡的原因。
+     纯 transform 动画可以完全跑在合成线程，主线程哪怕在忙也不掉帧。 */
+  will-change:transform;
+  transform:translate3d(0,100%,0);
+  animation:sheetUp .24s cubic-bezier(.22,.9,.3,1) forwards}
+.sheet.lower{display:none}
+@keyframes sheetUp{from{transform:translate3d(0,100%,0)}to{transform:translate3d(0,0,0)}}
+@keyframes sheetDown{from{transform:translate3d(0,0,0)}to{transform:translate3d(0,100%,0)}}
+/* 退场动画与 app.js 里 260ms 的兜底移除对齐，避免还没画完就被抽掉导致闪白 */
+.sheet.leaving{animation:sheetDown .22s ease forwards}
+.sheet-head{flex:0 0 auto;display:flex;align-items:flex-start;gap:10px;padding:16px 16px 12px;
+  background:rgba(17,27,58,.86);border-bottom:1px solid var(--line);
+  -webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px)}
+.sheet-head .grow{flex:1;min-width:0}
+.sheet-title{margin:0;font-size:19px;font-weight:650;letter-spacing:.2px;color:#f0e8d4}
+.sheet-sub{margin:3px 0 0;font-size:11.5px;color:var(--fg3)}
+.sheet-body{flex:1;min-height:0;max-height:calc(92vh - 150px);overflow-y:auto;-webkit-overflow-scrolling:touch;padding:14px 14px 20px;overscroll-behavior:contain}
+.sheet-foot{flex:0 0 auto;display:flex;gap:9px;padding:12px 14px calc(12px + var(--safe-b));
+  background:rgba(14,23,50,.92);border-top:1px solid var(--line);
+  -webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px)}
+.sheet-foot .btn{flex:1}
+.iconbtn.back{font-size:22px;line-height:1}
+.iconbtn.close{font-size:16px}
+
+/* ---------- 通用块 ---------- */
+.sec{margin:0 0 14px}
+.sec-title{display:flex;align-items:center;gap:8px;margin:2px 2px 8px;font-size:12px;font-weight:700;color:var(--fg2);letter-spacing:.3px}
+.sec-title::before{content:"";width:3px;height:13px;border-radius:2px;background:linear-gradient(180deg,var(--accent),var(--accent2))}
+.note{font-size:11.5px;color:var(--fg3);line-height:1.6;padding:10px 12px;border-radius:13px;
+  background:rgba(16,26,58,.55);border:1px solid var(--line)}
+.note b{color:var(--fg2)}
+.note.warn{background:rgba(217,162,95,.1);border-color:rgba(217,162,95,.24);color:#f4c98a}
+.note.ok{background:rgba(127,191,154,.1);border-color:rgba(127,191,154,.24);color:#a6e7c6}
+
+/* 模式卡 —— v2.5：去掉「左侧彩色竖条 + 彩色外发光」，
+   选中状态改用「描边提亮 + 极淡底色」，靠层次而不是靠光效表达 */
+.modecard{display:flex;align-items:center;gap:12px;width:100%;padding:14px;margin-bottom:10px;border-radius:14px;
+  background:rgba(255,246,220,.028);border:1px solid rgba(255,246,220,.07);
+  box-shadow:none;text-align:left;cursor:pointer;transition:.16s;position:relative;overflow:hidden}
+.modecard:active{transform:scale(.988)}
+.modecard.active{border-color:rgba(216,180,106,.34);background:rgba(216,180,106,.055);
+  box-shadow:0 1px 0 rgba(255,246,220,.05) inset}
+.modecard.active::before{content:"";position:absolute;left:0;top:0;bottom:0;width:3px;background:var(--accent);opacity:.7}
+/* 模式图标：统一深底 + 细描边，不用渐变填充 */
+.mode-ico{flex:0 0 34px;width:34px;height:34px;border-radius:9px;display:grid;place-items:center;
+  background:rgba(255,246,220,.04);
+  border:1px solid rgba(255,246,220,.09);color:var(--accent)}
+.mode-ico svg{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.6;
+  stroke-linecap:round;stroke-linejoin:round}
+.mode-txt{flex:1;min-width:0}
+.mode-txt b{display:block;font-size:14.5px;font-weight:700;color:#f2ead6}
+.mode-txt small{display:block;margin-top:3px;font-size:11px;color:var(--fg3);line-height:1.4}
+.mode-tag{flex:0 0 auto;padding:3px 8px;border-radius:999px;font-size:10px;font-weight:600;
+  background:rgba(216,180,106,.10);color:var(--accent);border:1px solid rgba(216,180,106,.16)}
+.modecard:not(.active) .mode-tag{background:rgba(255,246,220,.05);color:var(--fg3);border-color:rgba(255,246,220,.08)}
+
+/* 详情网格 */
+.detail-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.detail-item{padding:10px 12px;border-radius:14px;background:rgba(16,26,58,.6);border:1px solid var(--line);min-width:0}
+.detail-item .k{display:block;font-size:10.5px;color:var(--fg3)}
+.detail-item .v{display:block;margin-top:3px;font-size:15px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:#f0e8d4}
+.detail-item .v small{font-size:10px;font-weight:600;color:var(--fg3)}
+
+/* 大数值 */
+.bigval{text-align:center;padding:10px 0 6px}
+.bigval>b{font-size:52px;font-weight:600;letter-spacing:-1.6px;line-height:1;font-variant-numeric:tabular-nums;
+  color:#f4ecd8}
+.bigval>i{font-style:normal;font-size:18px;font-weight:700;color:var(--fg3);margin-left:2px}
+.bigval>span{display:block;margin-top:6px;font-size:11.5px;color:var(--fg3)}
+.bigval .from{margin-top:5px;font-size:10.5px;color:#7f90b8}
+.bigval .from b{font-size:12px;font-weight:700;color:var(--fg2);letter-spacing:0}
+
+/* 滑块 */
+.slider-row{display:flex;align-items:center;gap:12px;padding:10px 4px}
+input[type=range]{-webkit-appearance:none;appearance:none;flex:1;height:30px;background:transparent;outline:none}
+input[type=range]::-webkit-slider-runnable-track{height:8px;border-radius:999px;
+  background:linear-gradient(90deg,rgba(216,180,106,.5),rgba(143,184,196,.28))}
+input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:26px;height:26px;border-radius:50%;margin-top:-9px;
+  background:#fff6d8;border:4px solid var(--accent);box-shadow:0 0 0 4px rgba(216,180,106,.16),0 4px 12px rgba(0,0,0,.4);cursor:pointer}
+input[type=range]::-moz-range-track{height:8px;border-radius:999px;background:rgba(216,180,106,.35)}
+input[type=range]::-moz-range-thumb{width:20px;height:20px;border:4px solid var(--accent);background:#fff6d8;border-radius:50%}
+.rangeval{flex:0 0 72px;text-align:right;font-size:17px;font-weight:650;font-variant-numeric:tabular-nums;color:#f0e8d4}
+.rangeval small{font-size:11px;color:var(--fg3);font-weight:600}
+
+/* 开关 */
+.switch{position:relative;display:inline-block;width:50px;height:30px;flex:0 0 50px}
+.switch input{position:absolute;opacity:0;width:0;height:0}
+.switch i{position:absolute;top:0;right:0;bottom:0;left:0;border-radius:999px;background:rgba(120,138,180,.42);transition:.2s;cursor:pointer}
+.switch i::after{content:"";position:absolute;width:24px;height:24px;left:3px;top:3px;border-radius:50%;background:#f4edd8;box-shadow:0 2px 6px rgba(0,0,0,.4);transition:.2s}
+.switch input:checked + i{background:var(--accent);box-shadow:none}
+.switch input:checked + i::after{transform:translateX(20px);background:#fffbe9}
+
+/* 温度行 */
+.tp-top{display:grid;grid-template-columns:repeat(5,1fr);gap:6px}
+.tp-cell{background:rgba(19,29,62,.72);border:1px solid var(--line);border-radius:14px;padding:8px 3px 7px;text-align:center;box-shadow:var(--shadow-sm);min-width:0}
+.tp-cell .n{display:block;font-size:9.5px;color:var(--fg3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tp-cell b{display:inline-block;margin-top:2px;font-size:15px;font-weight:650;color:#f0e8d4;font-variant-numeric:tabular-nums;line-height:1.1}
+.tp-cell b.fake{color:var(--accent)}
+.tp-cell i{font-style:normal;font-size:9px;color:var(--fg3);margin-left:1px}
+.tp-cell small{display:block;margin-top:3px;font-size:9px;color:var(--fg3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tp-card{background:linear-gradient(180deg,rgba(22,33,70,.72),rgba(13,21,48,.66));border:1px solid var(--line);border-radius:19px;padding:13px 14px;margin-bottom:10px;box-shadow:var(--shadow-sm);cursor:pointer;transition:.16s}
+.tp-card:active{transform:scale(.99)}
+.tp-head{display:flex;align-items:center;gap:10px}
+.tp-name{flex:1;min-width:0}
+.tp-name b{display:block;font-size:14.5px;font-weight:700;color:#f0e8d4}
+.tp-name small{display:block;margin-top:2px;font-size:10.5px;color:var(--fg3)}
+.tp-live{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:9px;padding-top:9px;border-top:1px dashed var(--line2)}
+.tp-live .now{font-size:12px;color:var(--fg3)}
+.tp-live .now b{font-size:17px;color:#f0e8d4;font-weight:650;font-variant-numeric:tabular-nums}
+.tp-live .now b.fake{color:var(--accent)}
+.tp-live .target{font-size:11.5px;color:var(--fg3)}
+.tp-live .target b{font-size:13px;color:var(--purple);font-weight:700}
+.tp-status{display:inline-flex;align-items:center;gap:4px;margin-top:7px;font-size:10.5px;color:var(--fg3)}
+.tp-status::before{content:"";width:6px;height:6px;border-radius:50%;background:#7f90b8}
+.tp-status.ok{color:var(--ok)}.tp-status.ok::before{background:var(--ok)}
+.tp-status.part{color:var(--warn)}.tp-status.part::before{background:var(--warn)}
+.tp-status.ro{color:var(--err)}.tp-status.ro::before{background:var(--err)}
+
+/* 行 —— v2.5：与模式卡统一语言，去掉渐变底和彩色图标块 */
+.row{display:flex;align-items:center;gap:12px;width:100%;text-align:left;padding:13px 14px;
+  background:rgba(255,246,220,.028);
+  border:1px solid rgba(255,246,220,.07);border-radius:14px;margin-bottom:8px;cursor:pointer;transition:.14s}
+.row:active{transform:scale(.99);background:rgba(255,246,220,.05)}
+.row-ico{flex:0 0 34px;width:34px;height:34px;border-radius:9px;display:grid;place-items:center;
+  background:rgba(255,246,220,.045);
+  color:var(--accent);font-size:14px;font-weight:600;border:1px solid rgba(255,246,220,.09)}
+.row-main{flex:1;min-width:0}
+.row-title{display:block;font-size:13.5px;font-weight:600;color:#f2ead6}
+.row-sub{display:block;margin-top:2px;font-size:10.5px;color:var(--fg3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.row-right{flex:0 0 auto;font-size:11px;color:var(--fg3);display:flex;align-items:center;gap:6px}
+.row-right b{font-size:12px;color:var(--fg2)}
+/* 按钮 —— v2.5：主按钮从「金色渐变+彩色投影」改成「哑光实色 + 细描边」，
+   避免那种一眼就是 AI 模板的塑料质感 */
+.btn{appearance:none;border:1px solid rgba(255,246,220,.12);background:rgba(255,246,220,.05);
+  color:var(--fg);border-radius:12px;padding:11px 14px;font-size:13px;font-weight:600;cursor:pointer;
+  transition:.14s;text-align:center;box-shadow:none}
+.btn:active{transform:scale(.985);background:rgba(255,246,220,.08)}
+.btn[disabled]{opacity:.42;cursor:default}
+.btn-primary{border-color:rgba(216,180,106,.42);background:rgba(216,180,106,.16);color:#f0dfb8}
+.btn-primary:active{background:rgba(216,180,106,.22)}
+.btn-danger{border-color:rgba(207,127,140,.30);background:rgba(207,127,140,.10);color:#e2a4ad}
+.btn-ghost{background:rgba(255,246,220,.035);border-color:rgba(255,246,220,.09)}
+.btn-wide{width:100%}
+.btn-sm{padding:7px 12px;font-size:11.5px;border-radius:10px}
+.btnrow{display:flex;gap:9px}
+.btnrow .btn{flex:1}
+
+/* 表单 */
+.form{margin-bottom:14px}
+.frow{display:flex;align-items:center;gap:10px;padding:10px 0;border-bottom:1px dashed var(--line)}
+.frow:last-child{border-bottom:0}
+.flabel{flex:1;min-width:0}
+.flabel b{display:block;font-size:13px;font-weight:650;color:#f0e8d4}
+.flabel small{display:block;margin-top:2px;font-size:10px;color:var(--fg3);line-height:1.45}
+.finput{flex:0 0 104px;display:flex;align-items:center;gap:3px;background:rgba(12,20,44,.8);border:1px solid var(--line2);border-radius:12px;padding:4px 8px}
+.finput input{width:100%;min-width:0;border:0;outline:0;background:transparent;text-align:right;font-size:15px;font-weight:700;color:#f0e8d4;font-variant-numeric:tabular-nums}
+.finput span{font-size:10px;color:var(--fg3)}
+
+/* 日志 */
+.logbox{margin:0;background:rgba(4,8,22,.9);color:#cfe0ff;border:1px solid rgba(143,184,196,.16);border-radius:15px;padding:12px;font-size:10.5px;line-height:1.6;
+  white-space:pre-wrap;word-break:break-all;min-height:220px;max-height:52vh;overflow:auto;font-family:ui-monospace,Menlo,Consolas,monospace}
+
+/* 设备 */
+.devhead{display:flex;align-items:center;gap:10px;margin-bottom:10px}
+.devhead h2{margin:0;font-size:17px;font-weight:650;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#f0e8d4}
+.devhead p{margin:2px 0 0;font-size:10.5px;color:var(--fg3)}
+.badge{margin-left:auto;flex:0 0 auto;padding:4px 8px;border-radius:999px;font-size:10px;font-weight:700;background:rgba(216,180,106,.14);color:var(--accent)}
+.devgrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.devitem{padding:9px 11px;border-radius:12px;background:rgba(16,26,58,.6);border:1px solid var(--line)}
+.devitem .k{display:block;font-size:10px;color:var(--fg3)}
+.devitem .v{display:block;margin-top:2px;font-size:12.5px;font-weight:650;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:#f0e8d4}
+.caps{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
+.cap{padding:4px 8px;border-radius:999px;background:rgba(139,157,198,.14);border:1px solid var(--line);font-size:10px;color:var(--fg3)}
+.cap.on{background:rgba(127,191,154,.12);border-color:rgba(127,191,154,.26);color:var(--ok)}
+
+/* 提示 */
+.toast{position:fixed;left:50%;bottom:calc(24px + var(--safe-b));transform:translate(-50%,12px);z-index:200;
+  max-width:86vw;padding:11px 16px;border-radius:14px;background:rgba(20,31,66,.96);color:#f0e8d4;font-size:12.5px;
+  border:1px solid var(--line2);box-shadow:0 10px 30px rgba(0,0,0,.5);opacity:0;pointer-events:none;transition:.22s;text-align:center}
+.toast.show{opacity:1;transform:translate(-50%,0)}
+body.sheet-open .toast{bottom:calc(96px + var(--safe-b))}
+.toast.err{background:rgba(88,26,44,.96);color:#ffd9e1}
+
+/* ---------- 窄屏 ---------- */
+@media (max-width:360px){
+  #app{padding-left:10px;padding-right:10px}
+  .logo{flex-basis:36px;width:36px;height:36px;font-size:16px;border-radius:12px}
+  .brand{gap:8px}
+  .brand h1{font-size:16px}
+  .sub{font-size:10px}
+  .topright{gap:6px}
+  .iconbtn{width:32px;height:32px;border-radius:10px;font-size:14px}
+  .ringwrap{width:170px;height:170px}
+  .ring-pw b{font-size:38px}
+  .stat b{font-size:16px}
+  .stat span{font-size:9px}
+  .tile{min-height:84px;padding:12px 10px;gap:9px;border-radius:18px}
+  .tile-ico{flex-basis:36px;width:36px;height:36px;border-radius:12px}
+  .tile-ico svg{width:19px;height:19px}
+  .tile-txt b{font-size:13px}
+  .tile-txt small{font-size:10px}
+  .chev{font-size:17px}
+  .detail-grid,.devgrid{grid-template-columns:1fr}
+  .bigval b{font-size:48px}
+}
+/* =============================================================
+ * 星月夜 · 动效层 v2.2
+ * 说明：天空背景 v2.8 起改为一张静态油画图（#bgImg → bg.jpg），
+ *       不再由 sky.js 每帧重绘画布。这里的 CSS 只负责 UI 的轻量动效：
+ *       卡片流光、功率环、图标呼吸、窗火式的状态灯等。
+ *       全部是 transform / opacity / filter，走合成层，开销低；
+ *       系统开启「减弱动效」时统一关掉。
+ * ============================================================= */
+/* 1) v2.5：底部「窗火暖光」去掉无限呼吸动画。
+ *    原来是一条 9 秒循环的 40vh 高径向渐变在做 opacity 0.55→1 来回，
+ *    本质是「一块会呼吸的光斑」，边界感和 of 晃动都在干扰阅读。
+ *    现在改成静态、极淡、且用 mask 让它从中部自然淡出，不形成可见边缘。 */
+#app::before{content:"";position:fixed;left:0;right:0;bottom:0;height:30vh;z-index:-1;pointer-events:none;
+  background:linear-gradient(0deg,rgba(216,180,106,.045),rgba(216,180,106,0) 62%);
+  -webkit-mask-image:linear-gradient(0deg,#000 0%,transparent 100%);
+  mask-image:linear-gradient(0deg,#000 0%,transparent 100%)}
+/* 4) v2.5：删掉「卡片边缘流光扫过(sheen)」。
+ *    那条 7.5 秒循环的金色斜光扫过是「AI 生成界面」最典型的手法之一，
+ *    而且每张卡片都在扫，视线一直被拽走。这里整段移除。
+ *    卡片之间靠「内描边 + 贴近的投影」区分层次就够了。 */
+.card,.tile,.tp-card{overflow:hidden}
+
+/* 5) 卡片进入：只做上浮 + 淡入，不做发光。
+ *    旧版 riseGlow 会在 42% 处闪一圈金色 box-shadow，
+ *    和「柔光有边界感」是同一个毛病——光是从盒子边缘硬生生冒出来的。 */
+@keyframes riseGlow{
+  0%{opacity:0;transform:translateY(10px)}
+  100%{opacity:1;transform:translateY(0)}}
+.card{animation:riseGlow .5s cubic-bezier(.22,.9,.3,1) backwards}
+.tile{animation:riseGlow .45s cubic-bezier(.22,.9,.3,1) backwards}
+
+/* 6) 功率环：保留「转动」，去掉「发光」
+ *    旧版充电时 ringwrap::before 会 blur(15px) + saturate(1.18)，
+ *    外层晕开成一团没有形状的金光，边界很明显。
+ *    现在只用很淡的锥形渐变做缓慢旋转，透明度压到 0.5 以下。 */
+.ringwrap::before{animation-duration:14s;opacity:.42}
+body.chg .ringwrap::before{opacity:.62}
+body.chg .ringwrap{animation:none}
+
+/* 7) 功率数字：去掉背景流光，改成静态的暖色渐变（不再来回扫） */
+.ring-pw b{background-size:100% 100%}
+.hero-foot{background-size:100% 100%}
+
+/* 8) 图标：去掉「呼吸发光」，改成静止 */
+.tile-ico{animation:none}
+/* 9) 连接状态小圆点：改为静态（旧版 2.2 秒无限呼吸，常驻合成开销） */
+.pill::before{animation:none;opacity:.85}
+
+@media (prefers-reduced-motion:reduce){
+  *{animation:none!important;transition:none!important}
+}
+
+/* =============================================================
+ * 性能隔离（v2.3）
+ * -------------------------------------------------------------
+ * 面板打开时，卡片背后的「流光扫过(sheen)」「呼吸(icoGlow)」「上浮(riseGlow)」
+ * 这些装饰动画没有意义，却要和面板的磨砂+阴影抢合成器，是二级/三级界面
+ * 闪烁、卡顿的主因之一。这里在 body.sheet-open 时统一关掉它们。
+ * ============================================================= */
+body.sheet-open .card::before,
+body.sheet-open .tile::before,
+body.sheet-open .tp-card::before{animation:none!important;opacity:0!important}
+body.sheet-open .tile-ico{animation:none!important}
+body.sheet-open .hero-foot{animation:none!important}
+body.sheet-open .ring-pw b{animation:none!important}
+body.sheet-open .ringwrap{animation:none!important}
+/* 面板打开时主页面整体不再重绘（离屏），减少合成层数量 */
+body.sheet-open #home{content-visibility:auto;contain:content}
+
+/* =============================================================
+   v2.8 新增：电流策略（FCCC）面板 + 机型选择器
+   沿用上一节的设计变量：暖金强调色 var(--accent)、磨砂玻璃卡面、12px 小圆角。
+   ============================================================= */
+.swline{display:flex;align-items:center;gap:12px;padding:10px 0}
+.swtxt{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
+.swtxt b{font-size:13px;color:var(--fg);font-weight:600}
+.swtxt small{font-size:10.5px;color:var(--fg3);line-height:1.35}
+.seg3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin-top:9px}
+.segbtn{padding:9px 4px;border-radius:12px;background:rgba(255,246,220,.025);
+  border:1px solid var(--line2);color:var(--fg2);font-size:12px;font-family:inherit;
+  cursor:pointer;transition:background .18s,border-color .18s,color .18s;white-space:nowrap}
+.segbtn.on{background:rgba(216,180,106,.16);border-color:rgba(216,180,106,.5);
+  color:#f2dcae;font-weight:600}
+.segbtn:active{transform:scale(.97)}
+.mg-sel-row{display:flex;align-items:center;gap:8px;margin-top:10px}
+.mg-sel{flex:1;min-width:0;background:rgba(12,20,44,.8);border:1px solid var(--line2);
+  border-radius:12px;padding:9px 10px;color:var(--fg);font-size:12px;
+  font-family:inherit;outline:none;max-width:100%}
+.mg-sel:focus{border-color:rgba(216,180,106,.5)}
+.mg-sel option{background:#0a1230;color:#efe7d4}
+.mg-badge{flex:0 0 auto;padding:4px 9px;border-radius:999px;font-size:10.5px;
+  background:rgba(143,184,196,.14);border:1px solid rgba(143,184,196,.3);
+  color:#bcdde6;white-space:nowrap}
+.mg-badge.warn{background:rgba(217,162,95,.14);border-color:rgba(217,162,95,.34);color:#f4c98a}
+
+/* =============================================================
+   v2.9 新增：打开 WebUI 自动检查更新的提示条
+   设计上只占一行、金色描边，不抢首页数据的注意力；同一版本可忽略。
+   ============================================================= */
+.updbar{display:flex;align-items:center;gap:10px;margin:0 0 12px;padding:10px 12px;
+  border-radius:14px;background:linear-gradient(180deg,rgba(216,180,106,.16),rgba(216,180,106,.07));
+  border:1px solid rgba(216,180,106,.38);cursor:pointer;
+  box-shadow:0 1px 0 rgba(255,246,220,.05) inset,0 8px 20px rgba(0,0,0,.20)}
+.updbar[hidden]{display:none}
+.updbar:active{transform:scale(.995)}
+.updbar-ico{flex:0 0 auto;width:26px;height:26px;border-radius:9px;display:flex;align-items:center;justify-content:center;
+  background:rgba(216,180,106,.20);border:1px solid rgba(216,180,106,.42);font-size:14px;font-weight:700;color:#f6e6c3}
+.updbar-txt{flex:1;min-width:0;display:flex;flex-direction:column;gap:1px}
+.updbar-txt b{font-size:12.5px;font-weight:600;color:#f6e6c3}
+.updbar-txt small{font-size:10.5px;color:#c9bb9d;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.updbar-go{flex:0 0 auto;font-size:11.5px;color:#e8cd94}
+.updbar-x{flex:0 0 auto;width:24px;height:24px;border:0;background:transparent;padding:0;
+  color:#c9bb9d;font-size:17px;line-height:1;cursor:pointer}
+.updbar-x:active{color:#f6e6c3}
+.upd-dl{display:inline-block;margin-top:10px;padding:8px 14px;border-radius:11px;
+  background:rgba(216,180,106,.92);color:#1b1408;font-size:12px;font-weight:600;
+  text-decoration:none;border:1px solid rgba(255,246,220,.4)}
+.upd-dl:active{transform:scale(.98)}
+
+/* ---------- v2.9.2 流畅模式（安卓 WebView 自动启用）----------
+ * 大范围 backdrop-filter 会强制每一帧重新采样背后的内容：
+ * 首页 4 张卡片 + 面板头/尾 + 全屏遮罩同时开磨砂时，中端机会明显掉帧、
+ * 开关面板还会闪白。安卓端改用不透明底色（观感接近），并去掉入场位移动画。 */
+body.lite .card,
+body.lite .tile,
+body.lite .iconbtn,
+body.lite .sheet-head,
+body.lite .sheet-foot,
+body.lite .sheet-mask,
+body.lite .tabbar{
+  -webkit-backdrop-filter:none!important;backdrop-filter:none!important}
+body.lite .card{background:linear-gradient(180deg,rgba(20,28,58,.96),rgba(12,18,42,.96))}
+body.lite .tile{background:linear-gradient(168deg,rgba(22,32,68,.96),rgba(12,19,44,.96))}
+body.lite .iconbtn{background:rgba(20,31,66,.96)}
+body.lite .sheet-head{background:rgba(17,27,58,.99)}
+body.lite .sheet-foot{background:rgba(14,23,50,.99)}
+body.lite .sheet-mask{background:rgba(3,7,20,.76)}
+body.lite .tabbar{background:rgba(8,13,32,.98)}
+body.lite .card,body.lite .tile,body.lite .release-strip{animation:none}
+body.lite .pill::before{animation:none}
+/* 窄屏（360px 左右）四格读数不挤成省略号 */
+@media (max-width:380px){
+  .stat b{font-size:16px}
+  .stat span{font-size:9.5px}
+  .stat{padding:8px 3px 7px}
+}
+
+/* =============================================================
+ * v2.9.5：四页底部导航布局
+ * ============================================================= */
+#app{padding-bottom:calc(88px + var(--safe-b))}
+.page{display:none}
+.page.on{display:block;animation:pageIn .22s ease both}
+@keyframes pageIn{from{opacity:.35;transform:translateY(5px)}to{opacity:1;transform:none}}
+.page-head{padding:4px 2px 10px}
+.page-head h2{margin:0;font-size:21px;letter-spacing:.5px;color:#f5edda;font-weight:700}
+.page-head p{margin:3px 0 0;font-size:11.5px;color:var(--fg3)}
+.home-card{margin-top:12px;padding:14px 14px 13px}
+.card-head{display:flex;align-items:baseline;justify-content:space-between;gap:10px;margin-bottom:10px}
+.card-head h2{margin:0;font-size:13px;font-weight:650;letter-spacing:.6px;color:#e9e0ca}
+.card-head span{font-size:10.5px;color:var(--fg3);white-space:nowrap}
+.tempgrid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.tempitem{position:relative;padding:10px 8px 8px;border-radius:12px;background:rgba(8,14,34,.46);border:1px solid rgba(255,246,220,.07);text-align:center}
+.tempitem span{display:block;font-size:10px;color:var(--fg3);margin-bottom:4px;white-space:nowrap}
+.tempitem b{font-size:20px;font-weight:650;font-variant-numeric:tabular-nums;color:#f1e8d3;line-height:1.1}
+.tempitem i{font-size:10px;font-style:normal;color:var(--fg3);margin-left:2px}
+.pwchart{display:block;width:100%;height:200px;border-radius:14px;background:linear-gradient(180deg,rgba(10,17,38,.45),rgba(8,13,30,.20))}
+.pwmeta{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px;margin-top:6px}
+.pwmeta div{padding:7px 8px;border-radius:10px;background:rgba(8,14,34,.38);text-align:center}
+.pwmeta span{display:block;font-size:9.5px;color:var(--fg3)}
+.pwmeta b{display:block;margin-top:2px;font-size:14px;color:#eadfc5;font-variant-numeric:tabular-nums}
+.pwmeta b small{font-size:9.5px;color:var(--fg3);margin-left:1px}
+.pwlegend{display:flex;gap:14px;justify-content:center;margin:6px 0 2px;font-size:10.5px;color:var(--fg3)}
+.pwlegend span{display:inline-flex;align-items:center;gap:5px}
+.pwlegend i{width:16px;height:3px;border-radius:2px;display:inline-block}
+.lg-pw{background:#7fd4e8}
+.lg-tp{background:#ff9f58}
+.lg-soc{background:#55d98a}
+.pwrecbar{display:flex;gap:8px;align-items:center;margin-top:8px;flex-wrap:wrap}
+.pwrecbar .btn{flex:0 0 auto}
+#pwRecNote{font-size:10.5px;color:var(--fg3);flex:1;min-width:130px;line-height:1.4}
+.logbox{max-height:220px;overflow:auto}
+.slider-row{padding:12px 2px 4px}
+.pwr-actions{display:flex;gap:8px;margin-top:8px}
+.pwr-actions .btn{flex:1}
+.modegrid .modecard:last-child{margin-bottom:0}
+.timer-state{text-align:center;padding:8px 0 4px}
+.timer-state #timerCount{display:block;margin:8px 0 2px;font-size:36px;line-height:1;font-weight:650;letter-spacing:1px;color:#f3e7c8;font-variant-numeric:tabular-nums}
+.timer-state small{font-size:11px;color:var(--fg3)}
+.timer-presets{display:grid;grid-template-columns:repeat(4,1fr);gap:7px}
+.timer-presets button{padding:9px 4px;border-radius:10px;border:1px solid rgba(255,246,220,.1);background:rgba(10,17,40,.55);color:var(--fg2);font-size:11px}
+.timer-presets button.on{border-color:rgba(216,180,106,.48);background:rgba(216,180,106,.14);color:#f3e4bd}
+.timer-custom{display:flex;align-items:center;gap:8px;margin-top:9px;font-size:11.5px;color:var(--fg3)}
+.timer-custom input{flex:1;min-width:0;padding:9px 10px;border-radius:10px;border:1px solid rgba(255,246,220,.12);background:rgba(5,10,26,.6);color:#f2e8d1;font-size:14px;text-align:center}
+.select{width:100%;padding:11px 10px;border-radius:11px;border:1px solid rgba(255,246,220,.12);background:rgba(5,10,26,.72);color:#f2e8d1;font-size:13px;appearance:none}
+.timer-btns{display:flex;gap:8px;margin-top:14px}
+.timer-btns .btn{flex:1}
+.setrow{display:flex;align-items:center;justify-content:space-between;gap:10px;width:100%;padding:12px 2px;border:0;border-bottom:1px solid rgba(255,246,220,.06);background:none;color:var(--fg);text-align:left;font-size:13px}
+.setrow:last-child{border-bottom:0}
+.setrow span{font-weight:600;color:#e9e0ca}
+.setrow b{font-size:11px;font-weight:500;color:var(--fg3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:58%}
+.setrow:active{opacity:.7}
+.tabbar{position:fixed;left:0;right:0;bottom:0;z-index:80;display:flex;padding:6px 8px calc(6px + var(--safe-b));background:linear-gradient(180deg,rgba(10,16,38,.74),rgba(6,11,28,.96));border-top:1px solid rgba(255,246,220,.08);-webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px)}
+.tabbar button{flex:1;display:flex;flex-direction:column;align-items:center;gap:3px;padding:6px 2px;border:0;background:none;color:#7d8cb0;font-size:10px;transition:color .15s}
+.tabbar svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+.tabbar button.on{color:#e8c987}
+.tabbar button.on svg{filter:drop-shadow(0 0 5px rgba(216,180,106,.35))}
+body.sheet-open .tabbar{opacity:0;pointer-events:none}
+@media (max-width:380px){
+  .tempitem b{font-size:18px}
+  .timer-state #timerCount{font-size:31px}
+}
+/* 设置/功率等长页面：卡片底色再压深一点，避免星月夜亮部透上来影响读数 */
+.home-card{background:linear-gradient(180deg,rgba(14,22,48,.86),rgba(9,15,34,.84))}
+body.lite .home-card{background:linear-gradient(180deg,rgba(16,24,52,.98),rgba(9,15,34,.98))}
+.setrow span{color:#f0e7d3}
+/* v2.9.6：设置页赞赏码 */
+.reward-card{text-align:center}
+.reward-text{margin:0 0 12px;font-size:12px;line-height:1.75;color:var(--fg2);text-align:left}
+.reward-wrap{display:block;width:190px;max-width:70%;margin:0 auto;padding:8px;border:1px solid rgba(255,246,220,.14);border-radius:16px;background:#fff;box-shadow:0 8px 22px rgba(0,0,0,.28)}
+.reward-wrap:active{transform:scale(.985)}
+.reward-img{display:block;width:100%;height:auto;border-radius:10px}
+.reward-note{margin:10px 0 0;font-size:11px;color:var(--fg3)}
+.reward-big img{display:block;width:100%;height:auto;border-radius:14px;background:#fff}
+
+/* v3.8.8：节点探测不到时，开关/输入框用明显的禁用状态，避免“看起来能开”。 */
+.switch input:disabled + i{opacity:.38;cursor:not-allowed}
+.switch input:disabled + i::after{box-shadow:none}
+.finput input:disabled{opacity:.45;cursor:not-allowed}
+.btn:disabled{opacity:.45;cursor:not-allowed}

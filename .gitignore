@@ -6,6 +6,12 @@ webroot/webui.log
 # 打包产物
 *.zip
 
+# APK 构建中间产物与调试签名（APK 二进制走 Release 附件分发）
+apk/build/
+apk/debug.keystore
+apk/*.apk
+apk/*.idsig
+
 # 系统垃圾
 .DS_Store
 Thumbs.db

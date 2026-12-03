@@ -301,6 +301,16 @@ case "$ACT" in
     ping)
         printf '{"ok":1,"pong":1,"ts":%s}' "$(date +%s 2>/dev/null || echo 0)"
         ;;
+    rootcheck)
+        # 右上角 root 检测：当前进程是否 uid=0、su 是否在 PATH、/data/adb 是否可访问
+        _rid=$(id 2>/dev/null)
+        _rsu=$(command -v su 2>/dev/null || echo none)
+        _radb=no; [ -d /data/adb ] && _radb=ok
+        _rroot=0; case "$_rid" in *uid=0*) _rroot=1 ;; esac
+        printf '{"ok":1,"root":%s,"id":"%s","su":"%s","adb":"%s"}' \
+            "$_rroot" "$(jstr "$_rid")" "$(jstr "$_rsu")" "$_radb"
+        exit 0
+        ;;
     reward)
         # v3.8：赞赏弹窗是否被永久关闭。
         #   标记写到 /data/adb（模块升级会整目录替换，写在模块里会丢），

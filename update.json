@@ -1,6 +1,9 @@
 {
-  "version": "4.4.3",
-  "versionCode": 40403,
-  "zipUrl": "https://github.com/aa1702501963-debug/iQOO-gt/releases/download/module-v4.4.3/iqoo_gt_v4.4.3.zip",
-  "changelog": "v4.4.3：极速快充恢复拉满（最大电流 30000mA、FCCC 目标 30000、冲刺与 SOC 上限 100、额外节点同步），温度墙与硬停温度不变；修复「自己调」保存不了——上版把电流校验收紧到 20000 导致整批保存失败，现恢复 30000，并改为逐字段容错，单个越界项只跳过不影响其它参数落盘。"
+  "version": "4.4.4",
+  "versionCode": 40404,
+  "zipUrl": "https://github.com/aa1702501963-debug/iQOO-gt/releases/download/module-v4.4.4/iqoo_gt_v4.4.4.zip",
+  "changelog": "v4.4.4：右上角新增 root 权限检测（盾牌按钮，点击检查 su / uid=0）；更新面板新增独立 APK 版下载入口（App 常驻后台、不依赖模块容器）；后端透传 APK 版本元数据。充电逻辑、温度阈值与极速档满档规则不变。",
+  "apkUrl": "https://github.com/aa1702501963-debug/iQOO-gt/releases/download/app-v1.0.0/iqoo_gt_app_v1.0.0.apk",
+  "apkVersion": "1.0.0",
+  "apkVersionCode": 10000
 }
