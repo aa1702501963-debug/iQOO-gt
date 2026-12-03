@@ -1,228 +1,406 @@
 package com.iqoogt.app;
 
-import android.annotation.SuppressLint;
 import android.app.Activity;
-import android.content.Intent;
-import android.net.Uri;
-import android.os.Build;
+import android.content.Context;
+import android.content.res.ColorStateList;
+import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
-import android.os.PowerManager;
-import android.provider.Settings;
+import android.view.Gravity;
 import android.view.View;
-import android.webkit.WebSettings;
-import android.webkit.WebView;
-import android.webkit.WebViewClient;
+import android.view.ViewGroup;
+import android.widget.FrameLayout;
+import android.widget.ImageView;
+import android.widget.LinearLayout;
 import android.widget.TextView;
+import android.widget.Toast;
+
+import com.iqoogt.app.ui.Api;
+import com.iqoogt.app.ui.Fmt;
+import com.iqoogt.app.ui.HomePage;
+import com.iqoogt.app.ui.Panels;
+import com.iqoogt.app.ui.ParamPage;
+import com.iqoogt.app.ui.PowerPage;
+import com.iqoogt.app.ui.SettingsPage;
+import com.iqoogt.app.ui.Sheet;
+import com.iqoogt.app.ui.Theme;
+import com.iqoogt.app.ui.TimerPage;
+import com.iqoogt.app.ui.Ui;
+
+import org.json.JSONObject;
+
+import java.lang.ref.WeakReference;
+
+import com.iqoogt.app.R;
 
 /**
- * 独立 App 壳：内嵌现有 WebUI，root 命令经 RootBridge 走 su 执行。
+ * 原生主界面：顶部标题栏 + 五页容器 + 底部五 tab。
+ * 完全不用 WebView —— 页面都是原生 View，滚动/切换走系统的硬件绘制。
  *
- * ★ 1.1.0 起把「启动不崩」当成硬指标：
- *   · onCreate 整体兜底，WebView 起不来就退化成原生文字页，绝不白屏退出
- *   · 前台服务启动失败不再让进程挂掉（Android 12+ 有启动限制）
- *   · 脚本释放全程在后台线程，UI 线程只做视图更新，且判断页面是否已销毁
+ * 刷新策略（卡顿和闪烁的根治点）：
+ *  · 平时只拉 snap（轻量），45 秒才补一次完整 status；
+ *  · 只在前台可见时轮询，退到后台立刻停；
+ *  · 所有控件都是「值变了才改」，避免每 3 秒整体重建导致闪。
  */
 public class MainActivity extends Activity {
 
-    private WebView web;
-    private View bootMask;
-    private TextView bootMsg;
-    private TextView bootVer;
-    private final Handler ui = new Handler(Looper.getMainLooper());
-    private volatile boolean destroyed = false;
+    private static WeakReference<MainActivity> sRef;
 
-    @SuppressLint("SetJavaScriptEnabled")
-    @Override
-    protected void onCreate(Bundle savedInstanceState) {
-        super.onCreate(savedInstanceState);
+    /** 模块版本（meta 拉一次就缓存，标题栏和设置页都用它） */
+    public static String moduleVer = "";
 
+    private static final String[] MODE_NAME = {"", "低温慢充", "极速快充", "自己调", "交给手机", "均衡"};
+
+    private FrameLayout host;
+    private LinearLayout tabbar;
+    private final ImageView[] icons = new ImageView[5];
+    private final TextView[] labels = new TextView[5];
+    private TextView headPill, headSub;
+
+    private HomePage home;
+    private PowerPage power;
+    private ParamPage param;
+    private TimerPage timer;
+    private SettingsPage settings;
+    private final View[] pages = new View[5];
+
+    private final Handler h = new Handler(Looper.getMainLooper());
+    private int cur = 0;
+    private boolean resumed = false;
+    private boolean busy = false;
+    private int tickCount = 0;
+    private JSONObject last;
+    private long lastFullAt = 0;
+    private long lastTpAt = 0;
+    private long lastLogAt = 0;
+
+    @Override protected void onCreate(Bundle b) {
+        super.onCreate(b);
+        sRef = new WeakReference<MainActivity>(this);
         try {
-            setContentView(R.layout.activity_main);
-            bootMask = findViewById(R.id.bootMask);
-            bootMsg = findViewById(R.id.bootMsg);
-            bootVer = findViewById(R.id.bootVer);
-            /* 启动页即「版本界面」：把当前版本直接印出来，省得用户去设置里翻 */
-            if (bootVer != null) {
-                bootVer.setText("v" + BuildConfigLike.VERSION_NAME + " · " + BuildConfigLike.VERSION_CODE);
-            }
-        } catch (Throwable t) {
-            // 布局都挂不上时，至少给个能看的页面，而不是直接退出
-            fallback("界面初始化失败：" + brief(t));
-            return;
-        }
-
-        try {
-            web = findViewById(R.id.web);
-            WebSettings s = web.getSettings();
-            s.setJavaScriptEnabled(true);
-            s.setDomStorageEnabled(true);
-            s.setAllowFileAccess(true);
-            s.setAllowContentAccess(true);
-            s.setDatabaseEnabled(true);
-            s.setCacheMode(WebSettings.LOAD_DEFAULT);
-            s.setLoadWithOverviewMode(true);
-            s.setUseWideViewPort(true);
-            s.setJavaScriptCanOpenWindowsAutomatically(false);
-
-            web.setWebViewClient(new WebViewClient() {
-                @Override
-                public boolean shouldOverrideUrlLoading(WebView view, String url) {
-                    if (url != null && (url.startsWith("http://") || url.startsWith("https://"))) {
-                        try {
-                            startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
-                            return true;
-                        } catch (Throwable ignored) { }
-                    }
-                    return false;
-                }
-            });
-            // 注入与 KSU 同名的桥，前端探测到 window.ksu.exec 即可直接用
-            web.addJavascriptInterface(new RootBridge(this, web), "ksu");
-        } catch (Throwable t) {
-            // 部分 ROM 裁了 WebView：明确告诉用户，而不是闪退
-            fallback("系统 WebView 不可用，无法加载界面。\n\n请安装或更新「Android System WebView」后重试。\n\n" + brief(t));
-            return;
-        }
-
-        // 脚本释放与界面加载都放后台，避免主线程卡在 su 授权上被判 ANR
-        new Thread(new Runnable() {
-            @Override public void run() {
-                boolean ok;
-                try {
-                    ok = AssetInstaller.installIfNeeded(MainActivity.this);
-                } catch (Throwable t) {
-                    ok = false;
-                }
-                final boolean ready = ok;
-                ui.post(new Runnable() {
-                    @Override public void run() {
-                        if (destroyed) return;
-                        if (ready) {
-                            loadUi();
-                        } else {
-                            showBoot("未拿到 root 或脚本释放失败。\n\n请确认已授予 root 权限（KernelSU / APatch / Magisk），\n授权后重新打开本应用。");
-                        }
-                    }
-                });
-            }
-        }).start();
-
-        startGuardSafely();
-        requestBatteryWhitelist();
-
-        // 上次崩溃记录：只在有记录时提示，清掉后不再打扰
-        ui.postDelayed(new Runnable() {
-            @Override public void run() {
-                if (destroyed || bootMsg == null) return;
-                String crash = CrashHandler.readLast(MainActivity.this);
-                if (crash == null) return;
-                CrashHandler.clear(MainActivity.this);
-                bootMsg.setText("上次启动异常，已记录：\n\n" + firstLines(crash, 6)
-                        + "\n\n（完整记录见应用目录 crash_last.txt）");
-            }
-        }, 2200);
-    }
-
-    private void loadUi() {
-        try {
-            web.loadUrl(App.HOME_URL);
-        } catch (Throwable t) {
-            fallback("界面加载失败：" + brief(t));
-            return;
-        }
-        // 给 WebView 一点时间出首帧，再撤掉原生遮罩，避免闪一下黑屏
-        ui.postDelayed(new Runnable() {
-            @Override public void run() {
-                if (!destroyed && bootMask != null) bootMask.setVisibility(View.GONE);
-            }
-        }, 350);
-    }
-
-    private void showBoot(final String msg) {
-        if (destroyed || bootMsg == null) return;
-        bootMsg.setText(msg);
-    }
-
-    /** 前台服务启动失败绝不能让进程崩：Android 12+ 有后台启动限制。 */
-    private void startGuardSafely() {
-        try {
-            Intent svc = new Intent(this, GuardService.class);
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(svc);
-            else startService(svc);
-        } catch (Throwable t) {
-            try {
-                startService(new Intent(this, GuardService.class));
-            } catch (Throwable ignored) {
-                // 服务起不来也不影响界面控制；守护可由用户操作时再拉起
-            }
-        }
-    }
-
-    /** 引导加入电池优化白名单，降低被系统后台杀掉的概率；已在白名单则不打扰。 */
-    private void requestBatteryWhitelist() {
-        try {
-            PowerManager pm = (PowerManager) getSystemService(POWER_SERVICE);
-            if (pm == null || pm.isIgnoringBatteryOptimizations(getPackageName())) return;
-            Intent i = new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
-                    Uri.parse("package:" + getPackageName()));
-            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-            startActivity(i);
+            getWindow().setStatusBarColor(Theme.BG);
+            getWindow().setNavigationBarColor(Theme.CARD);
+            getWindow().getDecorView().setSystemUiVisibility(
+                    View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
         } catch (Throwable ignored) { }
+
+        setContentView(buildRoot());
+        select(0);
     }
 
-    /** 原生兜底页：不依赖 WebView，保证用户能看到原因。 */
-    private void fallback(String msg) {
-        try {
-            TextView tv = new TextView(this);
-            tv.setText(msg);
-            tv.setTextColor(0xFF243052);      /* 浅色底上的深字 */
-            tv.setTextSize(13f);
-            tv.setPadding(48, 96, 48, 48);
-            tv.setBackgroundColor(0xFFF5F7FB);
-            tv.setLineSpacing(6f, 1f);
-            setContentView(tv);
-        } catch (Throwable ignored) { }
+    @Override protected void onResume() {
+        super.onResume();
+        resumed = true;
+        h.removeCallbacks(tick);
+        h.postDelayed(tick, 120);
     }
 
-    private static String brief(Throwable t) {
-        if (t == null) return "未知错误";
-        String m = t.getMessage();
-        return t.getClass().getSimpleName() + (m == null ? "" : "：" + m);
+    @Override protected void onPause() {
+        super.onPause();
+        resumed = false;
+        h.removeCallbacks(tick);
     }
 
-    private static String firstLines(String s, int n) {
-        String[] ls = s.split("\n");
-        StringBuilder sb = new StringBuilder();
-        for (int i = 0; i < ls.length && i < n; i++) {
-            if (i > 0) sb.append('\n');
-            sb.append(ls[i]);
-        }
-        return sb.toString();
-    }
-
-    @Override
-    public void onBackPressed() {
-        try {
-            if (web != null && web.canGoBack()) {
-                web.goBack();
-                return;
-            }
-        } catch (Throwable ignored) { }
+    @Override public void onBackPressed() {
+        if (Sheet.closeTop()) return;
+        if (cur != 0) { select(0); return; }
         super.onBackPressed();
     }
 
-    @Override
-    protected void onDestroy() {
-        destroyed = true;
-        try {
-            if (web != null) {
-                web.removeJavascriptInterface("ksu");
-                web.destroy();
-                web = null;
+    /* ============ 界面骨架 ============ */
+
+    private View buildRoot() {
+        LinearLayout root = Ui.vbox(this);
+        root.setBackgroundColor(Theme.BG);
+
+        /* 顶部 */
+        LinearLayout head = Ui.hbox(this);
+        head.setPadding(Theme.dp(this, Theme.PAD_PAGE), Theme.dp(this, 12),
+                Theme.dp(this, Theme.PAD_PAGE), Theme.dp(this, 8));
+
+        LinearLayout titleBox = Ui.vbox(this);
+        titleBox.addView(Ui.tvb(this, "充电管理", 20f, Theme.FG));
+        headSub = Ui.tv(this, "iQOO · v" + BuildConfigLike.VERSION_NAME, 10.5f, Theme.FG3);
+        headSub.setPadding(0, Theme.dp(this, 2), 0, 0);
+        titleBox.addView(headSub);
+        head.addView(titleBox, new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        headPill = Ui.pill(this, "—", Theme.IDLE, Theme.IDLE_S);
+        head.addView(headPill);
+        root.addView(head);
+
+        /* 页面容器 */
+        host = new FrameLayout(this);
+        root.addView(host, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        home = new HomePage(this);
+        power = new PowerPage(this);
+        param = new ParamPage(this);
+        timer = new TimerPage(this);
+        settings = new SettingsPage(this);
+
+        pages[0] = home.build();
+        pages[1] = power.build();
+        pages[2] = param.build();
+        pages[3] = timer.build();
+        pages[4] = settings.build();
+
+        for (int i = 0; i < pages.length; i++) {
+            host.addView(pages[i], new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+            pages[i].setVisibility(i == 0 ? View.VISIBLE : View.GONE);
+        }
+
+        /* 底部导航 */
+        tabbar = Ui.hbox(this);
+        GradientDrawable nb = new GradientDrawable();
+        nb.setColor(Theme.CARD);
+        tabbar.setBackground(nb);
+        tabbar.setPadding(0, Theme.dp(this, 6), 0, Theme.dp(this, 6));
+
+        String[] names = {"首页", "功率", "参数", "定时", "设置"};
+        int[] ic = {R.drawable.ic_tab_home, R.drawable.ic_tab_power, R.drawable.ic_tab_params,
+                R.drawable.ic_tab_timer, R.drawable.ic_tab_settings};
+        for (int i = 0; i < 5; i++) {
+            final int idx = i;
+            LinearLayout tab = Ui.vbox(this);
+            tab.setGravity(Gravity.CENTER);
+            tab.setPadding(0, Theme.dp(this, 4), 0, Theme.dp(this, 2));
+
+            ImageView iv = new ImageView(this);
+            iv.setImageResource(ic[i]);
+            tab.addView(iv, new LinearLayout.LayoutParams(
+                    Theme.dp(this, 23), Theme.dp(this, 23)));
+            icons[i] = iv;
+
+            TextView tv = Ui.tv(this, names[i], 10f, Theme.FG3);
+            tv.setPadding(0, Theme.dp(this, 3), 0, 0);
+            tab.addView(tv);
+            labels[i] = tv;
+
+            tab.setOnClickListener(new View.OnClickListener() {
+                @Override public void onClick(View v) { select(idx); }
+            });
+            tabbar.addView(tab, new LinearLayout.LayoutParams(0,
+                    ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        }
+        root.addView(tabbar);
+
+        /* 顶部标题下的细分隔线 */
+        View line = new View(this);
+        line.setBackgroundColor(Theme.LINE_SOFT);
+        root.addView(line, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, Theme.dp(this, 0.6f)));
+
+        paintTabs();
+        return root;
+    }
+
+    private void select(int idx) {
+        if (idx < 0 || idx > 4) return;
+        cur = idx;
+        for (int i = 0; i < pages.length; i++) {
+            pages[i].setVisibility(i == idx ? View.VISIBLE : View.GONE);
+        }
+        paintTabs();
+        if (idx == 1) power.loadMeta();
+        if (idx == 0) home.onShow();
+        if (idx == 3) timer.tick();
+        if (last != null) bindAll(last);
+        h.removeCallbacks(tick);
+        if (resumed) h.postDelayed(tick, 60);
+    }
+
+    private void paintTabs() {
+        for (int i = 0; i < 5; i++) {
+            boolean on = i == cur;
+            int c = on ? Theme.PRIMARY : Theme.FG3;
+            try {
+                icons[i].setColorFilter(c);
+            } catch (Throwable ignored) { }
+            labels[i].setTextColor(c);
+        }
+    }
+
+    /* ============ 轮询 ============ */
+
+    private final Runnable tick = new Runnable() {
+        @Override public void run() {
+            if (!resumed) return;
+            poll();
+            h.postDelayed(this, 3000);
+        }
+    };
+
+    private void poll() {
+        if (busy) return;
+        busy = true;
+        tickCount++;
+
+        final boolean full = last == null
+                || System.currentTimeMillis() - lastFullAt > 45000;
+        Api.call(full ? "status" : "snap", new Api.Cb() {
+            @Override public void onResult(JSONObject o, String err) {
+                busy = false;
+                if (err != null) {
+                    if (headPill != null) {
+                        Ui.pillStyle(headPill, Theme.WARN, Theme.WARN_S);
+                        setText(headPill, "未连接");
+                    }
+                    return;
+                }
+                if (full) lastFullAt = System.currentTimeMillis();
+                last = o;
+                Panels.keep(o);
+                bindAll(o);
+                sidePoll();
             }
-        } catch (Throwable ignored) { }
-        super.onDestroy();
+        });
+    }
+
+    /** 温度 / 日志 / 定时：分频拉，别跟主状态抢线程 */
+    private void sidePoll() {
+        long now = System.currentTimeMillis();
+        if (now - lastTpAt > 12000) {
+            lastTpAt = now;
+            Api.call("tpget", new Api.Cb() {
+                @Override public void onResult(JSONObject o, String err) {
+                    if (err == null && cur == 0) home.bindTp(o);
+                }
+            });
+        }
+        if (cur == 0 && now - lastLogAt > 10000) {
+            lastLogAt = now;
+            Api.call("log", "n=40", new Api.Cb() {
+                @Override public void onResult(JSONObject o, String err) {
+                    if (err != null) return;
+                    home.bindLog(Api.s(o, "data", ""));
+                }
+            });
+        }
+        if (cur == 3) {
+            Api.call("timer", new Api.Cb() {
+                @Override public void onResult(JSONObject o, String err) {
+                    if (err == null) timer.bind(o);
+                }
+            });
+        }
+    }
+
+    private void bindAll(JSONObject o) {
+        int mode = Api.i(o, "mode", 4);
+        if (headPill != null) {
+            String name = MODE_NAME[Math.max(1, Math.min(5, mode))];
+            setText(headPill, name);
+            boolean orig = mode == 4;
+            Ui.pillStyle(headPill, orig ? Theme.IDLE : Theme.PRIMARY,
+                    orig ? Theme.IDLE_S : Theme.PRIMARY_S);
+        }
+        if (moduleVer.length() == 0) loadMeta();
+        if (headSub != null && moduleVer.length() > 0) {
+            String t = "iQOO · v" + moduleVer.replaceFirst("^v", "");
+            if (!t.contentEquals(headSub.getText())) headSub.setText(t);
+        }
+        home.bind(o);
+        power.bind(o);
+        param.bind(o);
+        settings.bind(o);
+    }
+
+    private void loadMeta() {
+        Api.call("meta", new Api.Cb() {
+            @Override public void onResult(JSONObject o, String err) {
+                if (err != null) return;
+                String v = Api.s(o, "version", "");
+                if (v.length() > 0) {
+                    moduleVer = v;
+                    bindModuleVer();
+                }
+            }
+        });
+    }
+
+    private void bindModuleVer() {
+        String t = "iQOO · v" + moduleVer.replaceFirst("^v", "");
+        setText(headSub, t);
+        if (settings != null) settings.bindVer(moduleVer);
+        if (power != null) { /* 功率页不显示版本 */ }
+    }
+
+    /** 给设置页/面板用 */
+    public static String ver() {
+        return moduleVer.length() == 0 ? BuildConfigLike.VERSION_NAME : moduleVer;
+    }
+
+    /* ============ 后台任务回调入口 ============ */
+
+    /** 交还手机的进度轮询 */
+    public static void pollRelease() {
+        final MainActivity a = sRef == null ? null : sRef.get();
+        if (a == null) return;
+        final int[] tries = {0};
+        final Runnable[] self = new Runnable[1];
+        Runnable r = new Runnable() {
+            @Override public void run() {
+                MainActivity act = sRef == null ? null : sRef.get();
+                if (act == null) return;
+                Api.call("releasestatus", new Api.Cb() {
+                    @Override public void onResult(JSONObject o, String err) {
+                        if (err != null) {
+                            if (tries[0]++ < 6) act.h.postDelayed(self[0], 1500);
+                            return;
+                        }
+                        String st = Api.s(o, "state", "");
+                        if ("running".equals(st)) {
+                            if (tries[0]++ < 40) act.h.postDelayed(self[0], 1500);
+                            return;
+                        }
+                        if ("done".equals(st)) {
+                            String rc = Api.s(o, "rc", "0");
+                            toast("0".equals(rc) ? "已交还手机，策略回到原厂"
+                                    : "交还完成，但有一步没成功（rc=" + rc + "）");
+                        } else {
+                            toast("交还没有开始，请重试");
+                        }
+                        a.requestRefresh(true);
+                    }
+                });
+            }
+        };
+        self[0] = r;
+        a.h.postDelayed(r, 800);
+    }
+
+    public static void requestRefresh(final boolean full) {
+        final MainActivity a = sRef == null ? null : sRef.get();
+        if (a == null) return;
+        a.h.post(new Runnable() {
+            @Override public void run() {
+                a.lastFullAt = full ? 0 : a.lastFullAt;
+                a.busy = false;
+                a.poll();
+            }
+        });
+    }
+
+    public static void toast(final String msg) {
+        if (msg == null || msg.length() == 0) return;
+        final Context c = AppCtx.get();
+        if (c == null) return;
+        Handler m = new Handler(Looper.getMainLooper());
+        m.post(new Runnable() {
+            @Override public void run() {
+                try {
+                    Toast.makeText(c, msg, Toast.LENGTH_SHORT).show();
+                } catch (Throwable ignored) { }
+            }
+        });
+    }
+
+    private static void setText(TextView t, String s) {
+        if (t != null && s != null && !s.contentEquals(t.getText())) t.setText(s);
     }
 }
