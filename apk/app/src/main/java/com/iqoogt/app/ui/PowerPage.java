@@ -137,8 +137,8 @@ public class PowerPage {
 
     private void pickMode(final int m) {
         if (m == 3) {
-            /* 「自己调」和网页版一致：先打开参数面板，调完保存才真正切过去 */
-            Panels.openParams(act);
+            /* 「自己调」和网页版一致：先打开功率参数面板，调完保存才真正切过去 */
+            Panels.openCustom(act, true);
             return;
         }
         Api.call("mode", "v=" + m, new Api.Cb() {
