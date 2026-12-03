@@ -148,7 +148,7 @@ vcheck() {   # $1=键 $2=值；合法返回 0，非法打印原因并返回 1
         CUS_BOOST_NODES)
             in_list "$2" 0 1 || { echo "同步节点只能填 0 或 1"; return 1; } ;;
         MAX_FCC)
-            [ "$2" -ge 0 ] && [ "$2" -le 20000 ] || { echo "最大电流需在 0~20000mA（更高会超出充电 IC 承受范围）"; return 1; } ;;
+            [ "$2" -ge 0 ] && [ "$2" -le 30000 ] || { echo "最大电流需在 0~30000mA"; return 1; } ;;
         RAMP_STEP_MA)
             [ "$2" -ge 0 ] && [ "$2" -le 3000 ] || { echo "电流爬升需在 0~3000mA"; return 1; } ;;
         SCHED_OFF_DELAY|SCHED_ON_DELAY)
@@ -473,17 +473,28 @@ case "$ACT" in
     setall)
         # 网页「自控参数」一次性保存（一次请求写多个键，避免多次往返）
         _pairs=""
+        _badk=""; _badmsg=""
         for _k in HARD_T CUS_T_UP CUS_T_DOWN CUS_PWR_W CUS_FORCE_MAX CUS_FORCE_W CUS_BOOST_W CUS_BOOST_SOC CUS_BOOST_MARGIN CUS_BOOST_NODES MAX_FCC RAMP_STEP_MA SCHED_OFF_DELAY BOOST_MAX_SOC \
                   FCCC_ENABLE FCCC_MODE FCCC_TARGET_MA FCCC_TEMP_UP FCCC_TEMP_DOWN FCCC_DEADZONE FCCC_MAX_CLAMP; do
             _v=$(qget "$QS" "$_k")
             [ -n "$_v" ] || continue
-            _e=$(vcheck "$_k" "$_v") || { out_err "$_e"; exit 0; }
+            # ★ v4.4.3：单个字段越界只跳过该项，不再让整批保存失败。
+            #   旧实现一项非法就 out_err 直接返回，用户看到的是「保存不了」，
+            #   其余本来合法的参数也一起没写进去。
+            if ! _e=$(vcheck "$_k" "$_v"); then
+                _badk="${_badk}${_badk:+, }$_k"
+                _badmsg="${_badmsg}${_badmsg:+；}${_e:-$_k 超出范围}"
+                continue
+            fi
             _pairs="$_pairs$_k=$_v "
         done
-        [ -n "$_pairs" ] || { out_err "没有要保存的参数"; exit 0; }
+        [ -n "$_pairs" ] || { out_err "没有可保存的参数${_badmsg:+（$_badmsg）}"; exit 0; }
         # 注意：$_pairs 故意不加引号，让 shell 按空格拆成多个 KEY=VALUE 参数；
         # 旧实现前置空格 + 依赖分词，某些 shell 下会把整个串当成一个参数传给 ctl.sh
         _r=$(sh "$CTL" saveparams $_pairs 2>/dev/null)
+        if [ -n "$_badk" ]; then
+            _r="${_r:+$_r；}已跳过越界项：$_badmsg"
+        fi
         write_then_status "${_r:-（无返回）}"; exit 0
         ;;
 

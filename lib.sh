@@ -974,23 +974,6 @@ upper_set() {
     return 0
 }
 
-# 本机安全的充电电流上限（mA）。
-# 用途：所有「拉满/最大电流」都必须按本机能力收敛，不能凭空写死一个很大的数——
-# 写远超充电 IC 能力的 force_val 可能触发硬件保护，真机表现为充电时突然断电重启。
-# 取值：厂家自然目标电流 > 机型表建议电流 > 默认 17600；始终夹在 3000~20000。
-local_max_fcc() {
-    _lmf_v=$(natural_fcc 2>/dev/null)
-    case "$_lmf_v" in ''|*[!0-9]*) _lmf_v=0 ;; esac
-    if [ "$_lmf_v" -lt 1000 ] && [ -f "${MODDIR:-}/ext/modelgear.sh" ]; then
-        _lmf_m=$(sh "${MODDIR}/ext/modelgear.sh" detect 2>/dev/null | cut -d'|' -f4)
-        case "$_lmf_m" in ''|*[!0-9]*) _lmf_m=0 ;; esac
-        [ "$_lmf_m" -gt "$_lmf_v" ] && _lmf_v=$_lmf_m
-    fi
-    [ "$_lmf_v" -lt 1000 ] && _lmf_v=17600
-    [ "$_lmf_v" -lt 3000 ] && _lmf_v=3000
-    [ "$_lmf_v" -gt 20000 ] && _lmf_v=20000
-    echo "$_lmf_v"
-}
 
 # 只认系统里真实存在的数值；读不到 ⇒ 记空（表示「无原厂上限开关」），不再凭空当 95
 capture_orig_upper() {

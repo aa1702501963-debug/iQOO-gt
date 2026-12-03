@@ -1,6 +1,6 @@
 {
-  "version": "4.4.2",
-  "versionCode": 40402,
-  "zipUrl": "https://github.com/aa1702501963-debug/iQOO-gt/releases/download/module-v4.4.2/iqoo_gt_v4.4.2.zip",
-  "changelog": "v4.4.2：WebUI 流畅度优化。移除背景音乐（安装包 3.1MB→约 380KB）；功率环外圈去掉持续旋转与实时模糊；流畅模式常开（全站关闭磨砂玻璃）；去掉无限呼吸动画与常驻合成层；曲线重绘 400→700ms、状态轮询 2→3 秒；背景图与赞赏图重新压缩。"
+  "version": "4.4.3",
+  "versionCode": 40403,
+  "zipUrl": "https://github.com/aa1702501963-debug/iQOO-gt/releases/download/module-v4.4.3/iqoo_gt_v4.4.3.zip",
+  "changelog": "v4.4.3：极速快充恢复拉满（最大电流 30000mA、FCCC 目标 30000、冲刺与 SOC 上限 100、额外节点同步），温度墙与硬停温度不变；修复「自己调」保存不了——上版把电流校验收紧到 20000 导致整批保存失败，现恢复 30000，并改为逐字段容错，单个越界项只跳过不影响其它参数落盘。"
 }

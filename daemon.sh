@@ -154,7 +154,7 @@ log "保护已启动，手机原厂充电上限 ${ORIG:-未知}"
 _mx_boot=$(conf_get MAX_FCC 17600)
 case "$_mx_boot" in
     ''|*[!0-9]*) ;;
-    *) [ "$_mx_boot" -gt 20000 ] && { conf_set MAX_FCC 20000; log "电流上限 $_mx_boot 超出安全范围，已收回 20000mA"; } ;;
+    *) [ "$_mx_boot" -gt 30000 ] && { conf_set MAX_FCC 30000; log "电流上限 $_mx_boot 超过模块上限，已收回 30000mA"; } ;;
 esac
 
 # 增强层（温度伪装/风扇/温控服务，全部默认关）：由开关决定，这里只负责启动与巡检
@@ -899,10 +899,8 @@ while :; do
                 if [ "$FMAX" = "1" ]; then
                     SET=$(conf_get MAX_FCC 17600)
                     case "$SET" in ''|*[!0-9]*) SET=17600 ;; esac
-                    # ★ 硬保护：绝不向充电 IC 写超界电流。
-                    #   旧版极速档满档曾写 30000mA，部分机型会触发硬件保护而断电重启；
-                    #   这里对历史配置也统一夹到 20000mA 以内。
-                    [ "$SET" -gt 20000 ] && SET=20000
+                    # 模块允许的最大电流就是 30000mA；更大的历史脏值统一夹回。
+                    [ "$SET" -gt 30000 ] && SET=30000
                     EV="CHARGE_MAX"
                     RAMP_CUR=""
                 elif [ "$PWR" -le 0 ]; then

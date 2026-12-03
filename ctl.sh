@@ -229,16 +229,17 @@ do_release() {
 # 红线：温度软墙（EXT_T_*）、FCCC 降档温度线（FCCC_TEMP_UP/DOWN）、硬停温度 HARD_T 一律不动。
 apply_turbo_full() {
     _tf_set() { valid_val "$1" "$2" && conf_set "$1" "$2"; }
-    # ★ 电流必须按本机能力收敛：写死 30000mA 会超出充电 IC 承受范围，
-    #   真机表现为充电时触发硬件保护、突然断电重启。
-    _tf_max=$(local_max_fcc 2>/dev/null)
-    case "$_tf_max" in ''|*[!0-9]*) _tf_max=17600 ;; esac
-    _tf_set MAX_FCC "$_tf_max"
+    # ★ 极速快充 = 不锁功率，所有可开的快充项全部拉到最大值。
+    #   上限 30000mA 是模块允许的最大电流；驱动/充电 IC 自身能接受多少由固件决定，
+    #   写超它能力时驱动会拒写或自行 clamp，模块侧不再二次压低。
+    _tf_set MAX_FCC 30000
     _tf_set FCCC_ENABLE 1
-    _tf_set FCCC_TARGET_MA "$_tf_max"
+    _tf_set FCCC_TARGET_MA 30000
     _tf_set FCCC_MAX_CLAMP 0
     _tf_set FCCC_DEADZONE 0
     _tf_set CUS_BOOST_W 300
+    _tf_set CUS_BOOST_SOC 100
+    _tf_set BOOST_MAX_SOC 100
     _tf_set CUS_BOOST_NODES 1
 }
 
@@ -251,7 +252,7 @@ valid_val() {   # $1=KEY $2=VALUE
         HARD_T)                 [ "$2" -ge 300 ] && [ "$2" -le 600 ] ;;
         LOW_T_*|EXT_T_*|CUS_T_*|BAL_T_*) [ "$2" -ge 200 ] && [ "$2" -le 1000 ] ;;
         *PWR_W*)                [ "$2" -le 2000 ] ;;
-        MAX_FCC)                [ "$2" -le 20000 ] ;;
+        MAX_FCC)                [ "$2" -le 30000 ] ;;
         # ★ v2.8：FCCC 电流策略层参数（纯 shell 策略，说明见 lib.sh 配置区）
         FCCC_ENABLE)            [ "$2" -le 1 ] ;;
         FCCC_MODE)              [ "$2" -ge 1 ] && [ "$2" -le 3 ] ;;

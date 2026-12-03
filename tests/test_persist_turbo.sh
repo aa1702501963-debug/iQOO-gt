@@ -49,17 +49,13 @@ run saveparams CUS_PWR_W=35 MAX_FCC=20000 HARD_T=480 CUS_T_UP=420
 run mode 2
 [ "$(cget MODE)" = "2" ] && ok "已切到极速快充档" || ng "切档" "MODE=$(cget MODE)"
 
-# 4. 可拉满项写到本机安全上限（电流不再写死 30000：必须 ≤20000 且与目标一致）
-_turbo="FCCC_ENABLE=1 FCCC_MAX_CLAMP=0 FCCC_DEADZONE=0 CUS_BOOST_W=300 CUS_BOOST_NODES=1"
+# 4. 可拉满项全部写到最大值（极速档就是要拉满）
+_turbo="MAX_FCC=30000 FCCC_ENABLE=1 FCCC_TARGET_MA=30000 FCCC_MAX_CLAMP=0 FCCC_DEADZONE=0 CUS_BOOST_W=300 CUS_BOOST_SOC=100 BOOST_MAX_SOC=100 CUS_BOOST_NODES=1"
 for _kv in $_turbo; do
     _tk=${_kv%%=*}; _tv=${_kv#*=}
     [ "$(cget "$_tk")" = "$_tv" ] || ng "满档 $_tk" "实际=$(cget "$_tk") 期望=$_tv"
 done
-_mf=$(cget MAX_FCC); _mt=$(cget FCCC_TARGET_MA)
-[ "$_mf" = "$_mt" ] && ok "极速档电流上限与 FCCC 目标一致" || ng "电流与目标一致" "MAX_FCC=$_mf 目标=$_mt"
-{ [ "$_mf" -ge 3000 ] && [ "$_mf" -le 20000 ]; } && ok "极速档电流在安全区间 3000~20000mA" || ng "电流安全区间" "$_mf"
-[ "$_mf" != "30000" ] && ok "不再写死 30000mA" || ng "不写死 30000" "$_mf"
-ok "极速快充可拉满项已写到本机安全上限"
+ok "极速快充可拉满项已全部写到最大值"
 
 # 5. 温度保护未被满档改动：硬停温度保留进入极速档前的值（第 2 步写的 480），不被重置
 [ "$(cget HARD_T)" = "480" ]    && ok "硬停温度保留原值未被满档改动" || ng "硬停温度未动" "$(cget HARD_T)"
@@ -68,6 +64,11 @@ ok "极速快充可拉满项已写到本机安全上限"
 [ "$(cget FCCC_TEMP_UP)" = "430" ]   && ok "FCCC 降档温度线未动" || ng "FCCC 降档线未动" "$(cget FCCC_TEMP_UP)"
 [ "$(cget FCCC_TEMP_DOWN)" = "400" ] && ok "FCCC 恢复温度线未动" || ng "FCCC 恢复线未动" "$(cget FCCC_TEMP_DOWN)"
 [ "$(cget FCCC_MODE)" = "3" ]   && ok "FCCC 策略模式未动" || ng "FCCC 模式未动" "$(cget FCCC_MODE)"
+
+# 5.1 同一批里有一项越界时，其余合法项仍要写进去（不能整批保存失败）
+run saveparams CUS_PWR_W=42 MAX_FCC=999999 CUS_T_UP=430 >/dev/null
+[ "$(cget CUS_PWR_W)" = "42" ] && ok "同批非法项不影响合法项落盘" || ng "同批落盘" "CUS_PWR_W=$(cget CUS_PWR_W)"
+[ "$(cget MAX_FCC)" = "30000" ] && ok "越界电流被跳过、未写入脏值" || ng "越界电流" "$(cget MAX_FCC)"
 
 # 6. 切回原厂档，MODE 落盘为 4
 run mode 4
