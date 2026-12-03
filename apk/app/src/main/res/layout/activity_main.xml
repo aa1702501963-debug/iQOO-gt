@@ -8,4 +8,35 @@
         android:id="@+id/web"
         android:layout_width="match_parent"
         android:layout_height="match_parent" />
+
+    <!-- 原生加载层：WebView 起来之前先给个可见反馈，避免黑屏被当成闪退 -->
+    <LinearLayout
+        android:id="@+id/bootMask"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:orientation="vertical"
+        android:gravity="center"
+        android:background="#0a1030"
+        android:padding="32dp">
+
+        <TextView
+            android:id="@+id/bootTitle"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="iQOO 充电管理"
+            android:textColor="#E8DCC0"
+            android:textSize="20sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/bootMsg"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="14dp"
+            android:gravity="center"
+            android:text="正在准备…"
+            android:textColor="#8E9AB8"
+            android:textSize="13sp"
+            android:lineSpacingExtra="4dp" />
+    </LinearLayout>
 </FrameLayout>

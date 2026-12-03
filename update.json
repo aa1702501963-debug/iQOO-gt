@@ -1,9 +1,9 @@
 {
-  "version": "4.4.4",
-  "versionCode": 40404,
-  "zipUrl": "https://github.com/aa1702501963-debug/iQOO-gt/releases/download/module-v4.4.4/iqoo_gt_v4.4.4.zip",
-  "changelog": "v4.4.4：右上角新增 root 权限检测（盾牌按钮，点击检查 su / uid=0）；更新面板新增独立 APK 版下载入口（App 常驻后台、不依赖模块容器）；后端透传 APK 版本元数据。充电逻辑、温度阈值与极速档满档规则不变。",
-  "apkUrl": "https://github.com/aa1702501963-debug/iQOO-gt/releases/download/app-v1.0.0/iqoo_gt_app_v1.0.0.apk",
-  "apkVersion": "1.0.0",
-  "apkVersionCode": 10000
+  "version": "4.4.5",
+  "versionCode": 40405,
+  "zipUrl": "https://github.com/aa1702501963-debug/iQOO-gt/releases/download/module-v4.4.5/iqoo_gt_v4.4.5.zip",
+  "changelog": "v4.4.5：同步 WebUI 前端（新增 APK 专属的「清理旧版残留」入口，模块版自动隐藏）。充电逻辑、温度阈值、极速档满档规则不变。独立 APK 版更新到 v1.1.0：换新图标、修复启动闪退、内置残留清理。",
+  "apkUrl": "https://github.com/aa1702501963-debug/iQOO-gt/releases/download/app-v1.1.0/iqoo_gt_app_v1.1.0.apk",
+  "apkVersion": "1.1.0",
+  "apkVersionCode": 10100
 }

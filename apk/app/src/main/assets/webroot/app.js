@@ -3319,6 +3319,14 @@
     on('setTp', function () { openTpPanel(); });
     on('setAbout', function () { openAbout(); });
     on('setAi', function () { openAiPanel(); });
+    /* 清理旧版残留：只有 APK 壳注入的桥才有 cleanup，模块 WebUI 里整行隐藏 */
+    var cu = $('setCleanup');
+    if (cu) {
+      var hasCleanup = false;
+      try { hasCleanup = !!(window.ksu && typeof window.ksu.cleanup === 'function'); } catch (e) {}
+      cu.hidden = !hasCleanup;
+      if (hasCleanup) { cu.onclick = openCleanupPanel; }
+    }
     var qr = $('quickRelease');
     if (qr) { qr.addEventListener('click', doRelease); }
     on('setReward', function () { openRewardPanel(); });
@@ -3616,6 +3624,65 @@
       }
     }).then(function () {
       if (btn) { btn.disabled = false; }
+    });
+  }
+
+  /* ---------------- 清理旧版残留（APK 版专属） ---------------- */
+  function openCleanupPanel() {
+    var body = '<div class="sec">' +
+      '<div class="note">用于清理旧版 APK 留下的脚本与过期标记。换过好几个版本的，先跑一次这里。</div>' +
+      '<div class="note" style="margin-top:8px"><b>会清理</b><br>' +
+      '· 旧版释放的脚本目录 /data/adb/iqoo_gt_app<br>' +
+      '· 残留的守护进程（校验进程归属后才停）<br>' +
+      '· 过期的 pid / 交还状态 / 动作临时文件</div>' +
+      '<div class="note" style="margin-top:8px"><b>不会动</b><br>' +
+      '· 你的配置：档位、电流上限、温度线、充电上限<br>' +
+      '· 机型识别结果、AI 配置、运行日志</div>' +
+      '<div id="cleanBox" class="note" style="margin-top:10px">点下面的按钮开始，过程约 5~20 秒。</div></div>';
+    var foot = '<button id="cleanGo" class="btn btn-primary">开始清理</button>' +
+      '<button id="cleanDone" class="btn btn-ghost">关闭</button>';
+    openSheet('cleanup', '清理旧版残留', 'APK 专属', body, foot, function (el) {
+      var box = el.querySelector('#cleanBox');
+      var go = el.querySelector('#cleanGo');
+      var dn = el.querySelector('#cleanDone');
+      if (dn) { dn.onclick = closeAll; }
+      if (!go) { return; }
+      go.onclick = function () {
+        if (!window.confirm('开始清理？会停掉当前保护进程并重装脚本，配置不受影响。')) { return; }
+        go.disabled = true;
+        box.className = 'note';
+        box.innerHTML = '正在清理，请不要退出…';
+        /* 桥调用是同步的，先让浏览器把「清理中」画出来再执行 */
+        setTimeout(function () {
+          var r;
+          try {
+            r = JSON.parse(window.ksu.cleanup());
+          } catch (e) {
+            box.className = 'note warn';
+            box.innerHTML = '<b style="color:#e0a0a8">清理失败</b><br><span class="tiny">' +
+              escapeHtml(e.message || String(e)) + '</span>';
+            go.disabled = false;
+            return;
+          }
+          if (!r || r.ok !== 1) {
+            box.className = 'note warn';
+            box.innerHTML = '<b style="color:#e0a0a8">清理失败</b><br><span class="tiny">' +
+              escapeHtml((r && r.err) || '未知错误') + '</span>';
+            go.disabled = false;
+            return;
+          }
+          box.className = 'note';
+          box.innerHTML = '<b style="color:#8fd3ab">清理完成</b>' +
+            '<br><span class="tiny">' + escapeHtml(txt(r.detail, '')) + '</span>' +
+            '<br><span class="tiny">脚本重装：' + (num(r.reinstalled, 0) === 1 ? '成功' : '失败') +
+            ' · 配置保留：' + (num(r.confKept, 0) === 1 ? '是' : '有变化，请检查') + '</span>' +
+            (txt(r.modules, '') ? '<br><span class="tiny">检测到模块目录：' + escapeHtml(r.modules) +
+              '（未删除，模块与 APK 可共存）</span>' : '');
+          toast('残留已清理');
+          go.textContent = '再清一次';
+          go.disabled = false;
+        }, 60);
+      };
     });
   }
 
