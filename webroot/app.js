@@ -51,15 +51,21 @@
   var statusTimer = null;
   var tpTimer = null;
   var tpBusy = false;
+  var tpSince = 0;
   var logTimer = null;
   var logEveryCur = 0;
   var logBusy = false;
+  var logSince = 0;
   var tickTimer = null;
   var chartRaf = null;
   var pwHist = [];
   var PW_MAX = 120;
   /* v4.0.0：手动记录不再限定时长；recHist 单独保存完整一段，直播窗口仍只留 120 点 */
   var recHist = [];
+  /* ★ v4.5.0 性能：记录的统计量改为增量维护。
+     旧实现每 0.7 秒把整段记录遍历两遍（画图一遍、算峰值/平均一遍），
+     记 6 小时就有上万个点，越记越卡。现在 push 时顺手累加，读取是 O(1)。 */
+  var recStat = null;
   var recActive = false;
   var recView = false;
   var recStart = 0;
@@ -69,6 +75,8 @@
   var chargingNow = false;
   var tempFixTried = false;
   var pollBusy = false;
+  var pollSince = 0;   /* 请求开始时间，用于兜底解锁 */
+  var tpEveryCur = 0;
   var sheetStack = [];
   var currentPage = 'home';
   var timerEnd = 0;
@@ -210,7 +218,7 @@
     });
   }
 
-  function call(params) { return get(API, params); }
+  function call(params, ms) { return get(API, params, ms); }
   /* AI 分析等长耗时请求：超时由调用方给（毫秒），默认仍走 12 秒。 */
   function callLong(params, ms) { return get(API, params, ms); }
 
@@ -286,33 +294,6 @@
     if (d.className !== cls) { d.className = cls; }
     var t = state === 1 ? '已连接' : state === 0 ? '连接失败' : '连接中';
     if (d.title !== t) { d.title = t; }
-  }
-
-  /* ---------------- root 权限检测（右上角盾牌） ---------------- */
-  function checkRootPermission() {
-    var btn = $('btnRootCheck');
-    if (btn) { btn.classList.remove('ok', 'err'); btn.classList.add('wait'); }
-    var done = function (res) {
-      var root = !!(res && res.root === 1);
-      if (btn) { btn.classList.remove('wait'); btn.classList.add(root ? 'ok' : 'err'); }
-      if (root) {
-        var id = res.id ? ' · ' + String(res.id) : '';
-        toast('root 可用' + id);
-      } else {
-        toast((res && res.msg) || '未检测到 root 权限', true);
-      }
-    };
-    /* APK 壳注入的桥带同步 checkRoot；模块环境没有该方法，回落后端 rootcheck。 */
-    try {
-      if (window.ksu && typeof window.ksu.checkRoot === 'function') {
-        done(JSON.parse(window.ksu.checkRoot()));
-        return;
-      }
-    } catch (e) { /* 回落后端 */ }
-    call({ act: 'rootcheck' }).then(done)['catch'](function (e) {
-      if (btn) { btn.classList.remove('wait'); btn.classList.add('err'); }
-      toast('检测失败：' + ((e && e.message) || e), true);
-    });
   }
 
   function escapeHtml(s) {
@@ -663,8 +644,41 @@
     pwHist.push(smp);
     while (pwHist.length > PW_MAX) { pwHist.shift(); }
     if (recActive) {
-      recHist.push(smp);
+      recPush(smp);
     }
+  }
+
+  /* ---------------- 记录统计（增量，O(1)） ---------------- */
+  function statReset() { recStat = null; }
+
+  function statAdd(smp) {
+    if (!recStat) {
+      recStat = { max: 0, sum: 0, n: 0, tSum: 0, tN: 0, tMin: null, tMax: null, sStart: null, sEnd: null };
+    }
+    var s = recStat;
+    var p = Number(smp.pw);
+    if (isFinite(p)) {
+      if (p > s.max) { s.max = p; }
+      s.sum += p; s.n++;
+    }
+    var t = smp.temp;
+    if (t !== null && t !== undefined && isFinite(t)) {
+      s.tSum += t; s.tN++;
+      if (s.tMin === null || t < s.tMin) { s.tMin = t; }
+      if (s.tMax === null || t > s.tMax) { s.tMax = t; }
+    }
+    var sc = smp.soc;
+    if (sc !== null && sc !== undefined && isFinite(sc)) {
+      sc = Math.max(0, Math.min(100, sc));
+      if (s.sStart === null) { s.sStart = sc; }
+      s.sEnd = sc;
+    }
+  }
+
+  /* 所有往 recHist 里塞点的路径都走这里，保证统计和数组永远一致 */
+  function recPush(smp) {
+    recHist.push(smp);
+    statAdd(smp);
   }
 
   /* ---------------- 状态请求 ---------------- */
@@ -685,7 +699,7 @@
    * 这样界面拿到的永远是「一份完整的状态对象」，业务代码不用改。
    * ============================================================= */
   var SNAP_EVERY = 1;        /* 每 N 次轮询走快照 */
-  var FULL_EVERY = 15;       /* 每 N 次轮询走一次完整 status（15 × 2s = 30s） */
+  var FULL_EVERY = 15;       /* 每 N 次轮询走一次完整 status（15 × 3s = 45s） */
   var pollTick = 0;
   var snapFail = 0;          /* 连续快照失败次数，超阈值就退回全量 */
   /* v3.8.7：参数页输入保护。轮询每秒把后端旧值写回输入框，
@@ -712,18 +726,29 @@
   }
 
   function refresh(silent, forceFull) {
-    if (pollBusy) { return Promise.resolve(); }
+    if (pollBusy) {
+      /* ★ v4.5.0 兜底：万一某一拍的回调因为 WebView 桥线程卡住而没回来，
+         旧逻辑会让 pollBusy 一直是 true，首页从此再也不刷新（只能杀掉重开）。
+         这里超过 12 秒就强制作废旧请求、放行下一拍。 */
+      if (pollSince && Date.now() - pollSince > 12000) {
+        pollBusy = false; pollSince = 0;
+      } else {
+        return Promise.resolve();
+      }
+    }
     /* v2.9.3：WebUI 在后台时不再发请求，省电也避免回前台瞬间堆积 */
     if (silent && document.hidden) { return Promise.resolve(last); }
     pollBusy = true;
+    pollSince = Date.now();
 
     pollTick++;
     if (skipSnapOnce > 0) { skipSnapOnce--; forceFull = true; }
     var needFull = forceFull || !last || (pollTick % FULL_EVERY === 0) || snapFail >= 3;
     var act = needFull ? 'status' : 'snap';
 
-    return call({ act: act }).then(function (o) {
-      pollBusy = false;
+    /* 快照就是读一个文件，卡 6 秒一定不正常；全量读得多，给 12 秒 */
+    return call({ act: act }, needFull ? 12000 : 6000).then(function (o) {
+      pollBusy = false; pollSince = 0;
       if (!o || o.ok !== 1) { throw new Error((o && o.msg) || '状态接口没有返回 ok'); }
 
       if (needFull) {
@@ -746,7 +771,7 @@
       refreshOpen();
       return last;
     }).catch(function (e) {
-      pollBusy = false;
+      pollBusy = false; pollSince = 0;
       if (act === 'snap') { snapFail++; }
       link(0);
       if (!silent) { toast(e.message || String(e), true); }
@@ -758,14 +783,18 @@
     /* 同一时刻只允许一个 tpget 在飞：0.5 秒定时器 + 状态刷新会叠加，
        旧代码可能同时有 3~4 个 shell 在跑，越积越卡 */
     if (silent && document.hidden) { return Promise.resolve(null); }
-    if (tpBusy) { return Promise.resolve(null); }
+    if (tpBusy) {
+      if (tpSince && Date.now() - tpSince > 12000) { tpBusy = false; tpSince = 0; }
+      else { return Promise.resolve(null); }
+    }
     tpBusy = true;
-    return call({ act: 'tpget' }).then(function (o) {
-      tpBusy = false;
+    tpSince = Date.now();
+    return call({ act: 'tpget' }, 8000).then(function (o) {
+      tpBusy = false; tpSince = 0;
       if (o && o.ok === 1) { renderTp(o); }
       return o;
     }).catch(function (e) {
-      tpBusy = false;
+      tpBusy = false; tpSince = 0;
       if (!silent) { toast('温度状态读取失败：' + (e.message || e), true); }
       return null;
     });
@@ -773,10 +802,14 @@
 
   function loadLog() {
     if (document.hidden) { return Promise.resolve(null); }
-    if (logBusy) { return Promise.resolve(null); }
+    if (logBusy) {
+      if (logSince && Date.now() - logSince > 12000) { logBusy = false; logSince = 0; }
+      else { return Promise.resolve(null); }
+    }
     logBusy = true;
-    return call({ act: 'log', n: 200 }).then(function (o) {
-      logBusy = false;
+    logSince = Date.now();
+    return call({ act: 'log', n: 200 }, 8000).then(function (o) {
+      logBusy = false; logSince = 0;
       if (!o || o.ok !== 1) { return; }
       /* 后端 log 走 write_then_status，真正的文本在 o.data 里（o.log 只是历史兼容） */
       var text = String(o.log !== undefined && o.log !== null ? o.log : (o.data || ''));
@@ -790,7 +823,7 @@
         }
       });
     }).catch(function () {
-      logBusy = false;
+      logBusy = false; logSince = 0;
       /* 日志失败不打扰 */
     });
   }
@@ -915,12 +948,18 @@
   function renderTp(o) {
     if (!o || o.ok !== 1) { return; }
     tpLast = o;
-    setText('tileTpSub', tpSummary());
-    setText('tpHeadState', tpSummary());
+    var tps = tpSummary();
+    setText('tileTpSub', tps);
+    setText('tpHeadState', tps);
     setText('tFake', tpFakeTarget());
-    setText('setTpSub', tpSummary() + ' ›');
+    setText('setTpSub', tps + ' ›');
     renderTpNs(o.ns, o.gk, o.lk, o.uk);
-    for (var i = 0; i < TP_META.length; i++) {
+    /* ★ v4.5.0：首页只借用 tpget 更新「温度伪装」磁贴的一行摘要，
+       页面上根本没有温度分区节点。旧逻辑照样跑 for 循环，
+       每个分区 11 次 document.querySelectorAll —— 一次刷新上百次全文档扫描，
+       元素全都查不到，纯属空转。这里先探一次有没有温度分区 DOM，没有就整段跳过。 */
+    var hasZoneDom = document.querySelector('[data-tp-cur],[data-zcur]');
+    for (var i = 0; hasZoneDom && i < TP_META.length; i++) {
       /* v2.3：用 IIFE 把每次迭代的 k/z/on/cur/si 锁住。
          var 在 for 里是函数级作用域，闭包共享同一份变量；
          一旦有异步或异常中断，就会读到最后一次迭代的值，
@@ -1047,6 +1086,8 @@
     if (sheetStack.length) { sheetStack[sheetStack.length - 1].el.classList.add('lower'); }
     stack.appendChild(el);
     sheetStack.push({ name: name, el: el });
+    /* 面板是新建 DOM，曲线指标节点的缓存作废 */
+    chartMetaCache = null;
     if (typeof onMount === 'function') {
       try { onMount(el); }
       catch (err) {
@@ -1061,6 +1102,7 @@
   function closeTop() {
     var item = sheetStack.pop();
     if (!item) { return; }
+    chartMetaCache = null;
     var el = item.el;
     if (sheetStack.length) { sheetStack[sheetStack.length - 1].el.classList.remove('lower'); }
     el.classList.add('leaving');
@@ -1116,10 +1158,20 @@
     /* 温度伪装面板只在「温度伪装 / 单路详情」里自动刷新。
        tpNodes（节点详情）主键是「重新检测」，不能被 0.5 秒轮询覆盖掉，
        否则刚跑完一次检测又被旧的 tpLast 刷回去，看起来像点了没反应。 */
-    if (hasSheet('tp') || hasSheet('tpZone') || currentPage === 'home') {
+    /* ★ v4.5.0：首页只是借 tpget 更新「温度伪装」磁贴的一行摘要，
+       状态本身变得很慢，没必要跟面板一样 5 秒一次（那等于每分钟白跑 12 次 exec）。
+       面板里要盯着看实时节点，保持 5 秒。 */
+    if (hasSheet('tp') || hasSheet('tpZone')) {
       if (!tpTimer) { tpTimer = setInterval(function () { loadTp(true); }, 5000); }
+      tpEveryCur = 5000;
+    } else if (currentPage === 'home') {
+      if (!tpTimer || tpEveryCur !== 15000) {
+        if (tpTimer) { clearInterval(tpTimer); }
+        tpEveryCur = 15000;
+        tpTimer = setInterval(function () { loadTp(true); }, 15000);
+      }
     } else if (tpTimer) {
-      clearInterval(tpTimer); tpTimer = null;
+      clearInterval(tpTimer); tpTimer = null; tpEveryCur = 0;
     }
     /* v3.9.0：日志不再 1.5 秒拉一次。首页 10 秒，打开日志面板 3 秒；
        日志本身是低频内容，拉这么勤只会白烧 CPU。 */
@@ -1133,10 +1185,12 @@
        这样平移、呼吸、区域渐变都是连贯的，不会一卡一卡 */
     if (hasSheet('chart') || currentPage === 'home') {
       if (!tickTimer) {
+        /* ★ v4.5.0：700ms → 1000ms。曲线是 3 秒一个采样点，1 秒重绘已经完全够顺，
+           从 1.4 次/秒降到 1 次/秒，长时间停留首页时省下的 CPU 是实打实的。 */
         tickTimer = setInterval(function () {
           if (document.hidden) { return; }
           if (hasSheet('chart') || currentPage === 'home') { drawPwChart(); updateChartMeta(); }
-        }, 700);
+        }, 1000);
       }
     } else if (tickTimer) {
       clearInterval(tickTimer); tickTimer = null;
@@ -1159,7 +1213,7 @@
     else if (top.name === 'tp' || top.name === 'tpZone') {
       /* 温度面板自己有 5 秒的 tpTimer，这里不重复触发 */
     }
-    else if (top.name === 'chart') { drawPwChart(); updateChartMeta(); }
+    /* 曲线面板有自己的 1 秒 tickTimer，这里不再重复画一遍，省一次整幅 canvas 重绘 */
     else if (top.name === 'tools') { updateToolsSheet(top.el); }
     else if (top.name === 'fccc') { updateFcccSheet(top.el); }
   }
@@ -2165,6 +2219,29 @@
 
   function chartStats() {
     var d = chartData();
+    /* ★ v4.5.0：记录模式下直接用增量统计，不再每 0.7 秒扫一遍整段记录。
+       记录越长越卡的老问题就出在这里 —— 6 小时记录上万个点，每帧扫两遍。
+       增量值缺失（刚重置/尾点被修正）时退回全量扫一次重建。 */
+    if (d === recHist && d.length) {
+      if (!recStat) {
+        for (var b = 0; b < d.length; b++) { statAdd(d[b]); }
+      }
+      if (recStat) {
+        var s0 = recStat;
+        return {
+          len: d.length,
+          last: d[d.length - 1],
+          max: s0.max,
+          avg: s0.n ? s0.sum / s0.n : 0,
+          tAvg: s0.tN ? s0.tSum / s0.tN : null,
+          tMin: s0.tMin,
+          tMax: s0.tMax,
+          sStart: s0.sStart,
+          sEnd: s0.sEnd,
+          sDelta: (s0.sStart === null || s0.sEnd === null) ? null : s0.sEnd - s0.sStart
+        };
+      }
+    }
     var max = 0, sum = 0, n = 0;
     var tSum = 0, tN = 0, tMin = null, tMax = null;
     var sStart = null, sEnd = null;
@@ -2210,8 +2287,9 @@
     if (live) { live.hidden = !(recView && !recActive); }
     var st = $('pwChartState');
     if (st) {
-      st.textContent = recActive ? '记录中 · 不限时长'
+      var stTxt = recActive ? '记录中 · 不限时长'
         : (recView ? '本次记录 · ' + fmtLen(recEnd - recStart) : '最近 2 分钟 · 0.5 秒一采样');
+      if (st.textContent !== stTxt) { st.textContent = stTxt; }
     }
     var note = $('pwRecNote');
     if (note) {
@@ -2239,6 +2317,7 @@
       return;
     }
     recHist = [];
+    statReset();
     recStart = Date.now();
     recEnd = 0;
     recLastCharge = recStart;
@@ -2249,7 +2328,7 @@
     var startSoc = (s.soc !== null && s.soc !== undefined && isFinite(s.soc))
       ? Math.max(0, Math.min(100, s.soc))
       : num(last && last.soc, null);
-    recHist.push({ t: recStart, pw: s.pw, temp: s.temp, soc: startSoc });
+    recPush({ t: recStart, pw: s.pw, temp: s.temp, soc: startSoc });
     updateRecUI();
     drawPwChart();
     updateChartMeta();
@@ -2266,6 +2345,7 @@
       var endSoc = num(last && last.soc, endSample.soc);
       if (endSoc !== null && endSoc !== undefined && isFinite(endSoc)) {
         endSample.soc = Math.max(0, Math.min(100, endSoc));
+        statReset();   /* 尾点电量被修正，增量统计作废，下次读时重建一次 */
       }
     }
     if (!recHist.length) { recView = false; }
@@ -2282,6 +2362,7 @@
     recActive = false;
     recView = false;
     recHist = [];
+    statReset();
     recStart = 0;
     recEnd = 0;
     recLastCharge = 0;
@@ -2314,6 +2395,36 @@
     updateRecUI();
   }
 
+  /* ★ v4.5.0：曲线指标节点的引用缓存。
+     旧版每 0.7 秒做 1 次全文档 querySelectorAll + 每个面板 5 次 querySelector，
+     首页一个面板、二级面板再叠一个，等于每秒几十次 DOM 查询，白白吃 CPU。
+     DOM 是稳定结构（面板新建时才变），缓存引用后每轮只做 innerHTML 比较。 */
+  var chartMetaCache = null;
+
+  function chartMetaNodes() {
+    if (chartMetaCache && chartMetaCache.length) {
+      var alive = true;
+      for (var k = 0; k < chartMetaCache.length; k++) {
+        if (!chartMetaCache[k].el.isConnected) { alive = false; break; }
+      }
+      if (alive) { return chartMetaCache; }
+    }
+    var metas = document.querySelectorAll('#pwMeta,#pwMetaSheet');
+    var out = [];
+    for (var mi = 0; mi < metas.length; mi++) {
+      out.push({
+        el: metas[mi],
+        pin: metas[mi].querySelector('[data-pwm="pin"]'),
+        max: metas[mi].querySelector('[data-pwm="max"]'),
+        avg: metas[mi].querySelector('[data-pwm="avg"]'),
+        socStart: metas[mi].querySelector('[data-pwm="socStart"]'),
+        socEnd: metas[mi].querySelector('[data-pwm="socEnd"]')
+      });
+    }
+    chartMetaCache = out;
+    return out;
+  }
+
   function updateChartMeta() {
     /* 记录结束后即使已经拔线，也保留曲线让用户回看完整一段 */
     var off = isDischarging() && !recActive && !recView;
@@ -2328,22 +2439,23 @@
     var avgTxt = s.avg > 0 ? f1(s.avg) + '<small>W</small>' : '—';
     var socStartTxt = s.sStart !== null ? Math.round(s.sStart) + '<small>%</small>' : '—';
     var socEndTxt = s.sEnd !== null ? Math.round(s.sEnd) + '<small>%</small>' : '—';
-    var metas = document.querySelectorAll('#pwMeta,#pwMetaSheet');
+    var metas = chartMetaNodes();
     for (var mi = 0; mi < metas.length; mi++) {
-      var meta = metas[mi];
-      var a = meta.querySelector('[data-pwm="pin"]');
-      var c = meta.querySelector('[data-pwm="max"]');
-      var g = meta.querySelector('[data-pwm="avg"]');
-      var ss = meta.querySelector('[data-pwm="socStart"]');
-      var se = meta.querySelector('[data-pwm="socEnd"]');
-      if (a && a.innerHTML !== pinTxt) { a.innerHTML = pinTxt; }
-      if (c && c.innerHTML !== maxTxt) { c.innerHTML = maxTxt; }
-      if (g && g.innerHTML !== avgTxt) { g.innerHTML = avgTxt; }
-      if (ss && ss.innerHTML !== socStartTxt) { ss.innerHTML = socStartTxt; }
-      if (se && se.innerHTML !== socEndTxt) { se.innerHTML = socEndTxt; }
+      var m = metas[mi];
+      if (m.pin && m.pin.innerHTML !== pinTxt) { m.pin.innerHTML = pinTxt; }
+      if (m.max && m.max.innerHTML !== maxTxt) { m.max.innerHTML = maxTxt; }
+      if (m.avg && m.avg.innerHTML !== avgTxt) { m.avg.innerHTML = avgTxt; }
+      if (m.socStart && m.socStart.innerHTML !== socStartTxt) { m.socStart.innerHTML = socStartTxt; }
+      if (m.socEnd && m.socEnd.innerHTML !== socEndTxt) { m.socEnd.innerHTML = socEndTxt; }
     }
     updateRecUI();
   }
+
+  /* ★ v4.5.0：canvas 纵向渐变缓存。
+     渐变只跟图表高度有关，尺寸不变就可以一直复用；
+     旧版每帧都 createLinearGradient + 三次 addColorStop，
+     等于每秒造几个新对象，白白增加 GC 次数。 */
+  var gradCache = { key: '', soc: null, pw: null, now: null };
 
   function drawPwChart() {
     var c = $('pwChart');
@@ -2355,6 +2467,10 @@
     if (c.width !== Math.round(w * dpr) || c.height !== Math.round(h * dpr)) {
       c.width = Math.round(w * dpr);
       c.height = Math.round(h * dpr);
+      /* 画布尺寸变了，缓存渐变的坐标就错了，必须重建 */
+      gradCache.soc = null;
+      gradCache.pw = null;
+      gradCache.now = null;
     }
     var ctx = cx0;
     if (!ctx) { return; }
@@ -2384,24 +2500,29 @@
 
     var draw = raw;
     if (raw.length > 720) {
-      /* 长记录先抽稀再画，避免几千个点每秒重绘拖慢手机 */
+      /* ★ v4.5.0：按索引直接取点，循环次数固定 720 次。
+         旧写法 `di += step` 看起来是抽稀，实际循环次数还是 raw.length，
+         记满 12 小时就是每帧空转 1.4 万次。改成乘法取下标后，
+         记录再长，每帧的取点成本也不变。首尾点必须保留，最新读数才在曲线上。 */
       var step = Math.ceil(raw.length / 720);
       draw = [];
-      for (var di = 0; di < raw.length; di += step) { draw.push(raw[di]); }
+      for (var k = 0; k * step < raw.length; k++) { draw.push(raw[k * step]); }
       if (draw[draw.length - 1] !== raw[raw.length - 1]) { draw.push(raw[raw.length - 1]); }
     }
 
     var hasTemp = false;
     var hasSoc = false;
     var tempMin = 999, tempMax = -999;
-    for (var ti = 0; ti < raw.length; ti++) {
-      var tv = raw[ti].temp;
+    /* ★ v4.5.0：温度轴范围只看抽稀后的点（≤722 个），不再扫整段记录。
+       温度范围是拿来定刻度的，抽稀点完全够用，画面上看不出差别。 */
+    for (var ti = 0; ti < draw.length; ti++) {
+      var tv = draw[ti].temp;
       if (tv !== null && tv !== undefined && isFinite(tv)) {
         hasTemp = true;
         if (tv < tempMin) { tempMin = tv; }
         if (tv > tempMax) { tempMax = tv; }
       }
-      var sv0 = raw[ti].soc;
+      var sv0 = draw[ti].soc;
       if (sv0 !== null && sv0 !== undefined && isFinite(sv0)) { hasSoc = true; }
     }
     if (hasTemp) {
@@ -2423,10 +2544,11 @@
     var iw = Math.max(10, w - padL - padR);
     var ih = Math.max(10, h - padT - padB);
 
+    /* ★ v4.5.0：功率轴上限用统计里的精确峰值（O(1)），不再为了找最大值扫一遍全部点。
+       用抽稀点取最大值会漏掉尖峰，导致曲线被裁顶，所以这里用增量统计的 max。 */
     var maxV = 60;
-    for (var i = 0; i < raw.length; i++) {
-      if (raw[i].pw > maxV) { maxV = raw[i].pw; }
-    }
+    var peak = chartStats().max;
+    if (isFinite(peak) && peak > maxV) { maxV = peak; }
     maxV = Math.ceil(maxV / 20) * 20;
     if (maxV < 40) { maxV = 40; }
 
@@ -2531,11 +2653,14 @@
         var sRun = socRuns[sr];
         if (sRun.length < 2) { continue; }
         areaSmooth(sRun);
-        var sg = ctx.createLinearGradient(0, padT, 0, padT + ih);
-        sg.addColorStop(0, 'rgba(85,217,138,0.15)');
-        sg.addColorStop(0.6, 'rgba(85,217,138,0.05)');
-        sg.addColorStop(1, 'rgba(85,217,138,0.01)');
-        ctx.fillStyle = sg;
+        if (!gradCache.soc) {
+          var sg = ctx.createLinearGradient(0, padT, 0, padT + ih);
+          sg.addColorStop(0, 'rgba(85,217,138,0.15)');
+          sg.addColorStop(0.6, 'rgba(85,217,138,0.05)');
+          sg.addColorStop(1, 'rgba(85,217,138,0.01)');
+          gradCache.soc = sg;
+        }
+        ctx.fillStyle = gradCache.soc;
         ctx.fill();
 
         pathSmooth(sRun);
@@ -2584,11 +2709,14 @@
       var pRun = pwRuns[pr];
       if (pRun.length < 2) { continue; }
       areaSmooth(pRun);
-      var pg = ctx.createLinearGradient(0, padT, 0, padT + ih);
-      pg.addColorStop(0, 'rgba(127,212,232,0.30)');
-      pg.addColorStop(0.55, 'rgba(127,212,232,0.09)');
-      pg.addColorStop(1, 'rgba(127,212,232,0.01)');
-      ctx.fillStyle = pg;
+      if (!gradCache.pw) {
+        var pg = ctx.createLinearGradient(0, padT, 0, padT + ih);
+        pg.addColorStop(0, 'rgba(127,212,232,0.30)');
+        pg.addColorStop(0.55, 'rgba(127,212,232,0.09)');
+        pg.addColorStop(1, 'rgba(127,212,232,0.01)');
+        gradCache.pw = pg;
+      }
+      ctx.fillStyle = gradCache.pw;
       ctx.fill();
 
       ctx.save();
@@ -2621,10 +2749,13 @@
 
     /* 实时模式：最右侧一条淡竖线，表示「现在」 */
     if (!recMode) {
-      var nl = ctx.createLinearGradient(padL + iw - 1, padT, padL + iw, padT + ih);
-      nl.addColorStop(0, 'rgba(127,212,232,0.28)');
-      nl.addColorStop(1, 'rgba(127,212,232,0.02)');
-      ctx.strokeStyle = nl;
+      if (!gradCache.now) {
+        var nl = ctx.createLinearGradient(padL + iw - 1, padT, padL + iw, padT + ih);
+        nl.addColorStop(0, 'rgba(127,212,232,0.28)');
+        nl.addColorStop(1, 'rgba(127,212,232,0.02)');
+        gradCache.now = nl;
+      }
+      ctx.strokeStyle = gradCache.now;
       ctx.lineWidth = 1;
       ctx.beginPath();
       ctx.moveTo(padL + iw, padT);
@@ -3788,8 +3919,6 @@
     document.querySelectorAll('#tabbar button').forEach(function (b) {
       b.addEventListener('click', function () { showPage(b.getAttribute('data-page')); });
     });
-    var _rb = $('btnRootCheck');
-    if (_rb) { _rb.addEventListener('click', checkRootPermission); }
     initSocLimit();
     initChart();
     initPowerPage();

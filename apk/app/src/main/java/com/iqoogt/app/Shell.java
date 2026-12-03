@@ -7,8 +7,10 @@ import java.util.concurrent.TimeUnit;
 /**
  * 最小 shell 执行封装：优先 su（root），没有 su 退回普通 sh。
  *
- * ★ su 可用性做短时缓存：checkRoot / exec 每次都要判断一次，
- *   每次都 fork 一个 su 进程既慢又可能重复弹授权框。缓存 5 秒。
+ * ★ su 可用性做缓存：判断本身要 fork 一个 sh 去 command -v，
+ *   缓存太短会让 3 秒一轮的刷新周期性重跑。缓存 60 秒。
+ *   注意：WebView 的 exec 现在走 ShellSession 常驻会话，本类只服务
+ *   常驻会话建立失败时的退路，以及守护/清理这类低频一次性调用。
  *
  * 所有命令同步执行，调用方必须在后台线程（GuardService 用 HandlerThread，
  * MainActivity 用 Thread，JS 桥本身在 binder 线程）。
@@ -31,11 +33,11 @@ public final class Shell {
 
     private static volatile boolean suCached = false;
     private static volatile long suCheckedAt = 0L;
-    private static final long SU_TTL_MS = 5000L;
+    private static final long SU_TTL_MS = 60000L;
 
     private Shell() {}
 
-    /** 设备上是否存在可用 su（结果缓存 5 秒）。 */
+    /** 设备上是否存在可用 su（结果缓存 60 秒）。 */
     public static boolean hasSu() {
         long now = System.currentTimeMillis();
         if (suCheckedAt != 0 && (now - suCheckedAt) < SU_TTL_MS) return suCached;

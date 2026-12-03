@@ -1,9 +1,9 @@
 {
-  "version": "4.4.5",
-  "versionCode": 40405,
-  "zipUrl": "https://github.com/aa1702501963-debug/iQOO-gt/releases/download/module-v4.4.5/iqoo_gt_v4.4.5.zip",
-  "changelog": "v4.4.5：同步 WebUI 前端（新增 APK 专属的「清理旧版残留」入口，模块版自动隐藏）。充电逻辑、温度阈值、极速档满档规则不变。独立 APK 版更新到 v1.1.0：换新图标、修复启动闪退、内置残留清理。",
-  "apkUrl": "https://github.com/aa1702501963-debug/iQOO-gt/releases/download/app-v1.1.0/iqoo_gt_app_v1.1.0.apk",
-  "apkVersion": "1.1.0",
-  "apkVersionCode": 10100
+  "version": "4.4.6",
+  "versionCode": 40406,
+  "zipUrl": "https://github.com/aa1702501963-debug/iQOO-gt/releases/download/module-v4.4.6/iqoo_gt_v4.4.6.zip",
+  "changelog": "v4.4.6：WebUI 移除主页右上角的 root 检测按钮（没 root 也进不来，这个入口没用）；修复功率曲线越记越卡的问题（统计改为增量计算、绘制只处理抽稀点、指标节点不再每帧重查）；曲线重绘 0.7s→1s。充电逻辑、温度阈值、极速档满档规则均未改动。独立 APK 版同步更新到 v1.2.0：常驻 su 会话彻底解决界面卡顿，启动/版本页改浅色并显示版本号。",
+  "apkUrl": "https://github.com/aa1702501963-debug/iQOO-gt/releases/download/app-v1.2.0/iqoo_gt_app_v1.2.0.apk",
+  "apkVersion": "1.2.0",
+  "apkVersionCode": 10120
 }

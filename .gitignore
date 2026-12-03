@@ -1,5 +1,6 @@
 # 运行时生成
 ext/run/
+apk/app/src/main/assets/module/ext/run/
 webroot/webui.log
 *.log
 

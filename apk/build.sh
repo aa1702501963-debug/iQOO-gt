@@ -15,8 +15,8 @@ BT="$ANDROID_HOME/build-tools/34.0.0"
 ANDROID_JAR="$ANDROID_HOME/platforms/android-34/android.jar"
 
 # 版本号必须与 BuildConfigLike.java、AndroidManifest.xml 三处一致
-VERSION_NAME="1.1.0"
-VERSION_CODE="10100"
+VERSION_NAME="1.2.0"
+VERSION_CODE="10120"
 MIN_SDK="26"
 TARGET_SDK="33"
 OUT="$HERE/iqoo_gt_app_v${VERSION_NAME}.apk"

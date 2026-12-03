@@ -12,8 +12,11 @@ import java.lang.ref.WeakReference;
  * 它提供与 KernelSU WebUI 一致的 exec(cmd, args, ref) 回调签名，
  * 所以现有界面脚本一行不用改就能跑在独立 App 里。
  *
- * 除 exec 外额外提供三个 App 专属能力：
- *   checkRoot()   —— 右上角盾牌同步检测 su / uid=0
+ * 执行通道走 {@link ShellSession} 的常驻 su 会话，
+ * 不再为每一拍轮询都重新 fork 一个 su 进程 —— 这是 App 版界面卡顿的主因。
+ *
+ * 除 exec 外额外提供：
+ *   checkRoot()   —— 同步检测 su / uid=0（界面上已无入口，保留给内部与兼容用）
  *   cleanup()     —— 清理旧版残留（停旧守护 + 清脚本目录 + 清过期标记，保留配置）
  *   crashInfo()   —— 读取上次崩溃记录
  */
@@ -30,7 +33,7 @@ public class RootBridge {
     /** 与 KSU exec 对齐：命令执行完通过 window['ksu_<ref>'](rc, stdout, stderr) 回调。 */
     @JavascriptInterface
     public void exec(String cmd, String args, final String ref) {
-        final Shell.Result r = Shell.run(cmd, 15000);
+        final Shell.Result r = ShellSession.exec(cmd, 15000);
         final String cbRef = Json.esc(ref);
         post(new Runnable() {
             @Override public void run() {
@@ -45,7 +48,7 @@ public class RootBridge {
         });
     }
 
-    /** 右上角 root 检测：同步返回 JSON 给前端。 */
+    /** 同步返回 root 状态 JSON（界面已无入口，保留内部判断与外部调用）。 */
     @JavascriptInterface
     public String checkRoot() {
         try {

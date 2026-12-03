@@ -29,6 +29,7 @@ public class MainActivity extends Activity {
     private WebView web;
     private View bootMask;
     private TextView bootMsg;
+    private TextView bootVer;
     private final Handler ui = new Handler(Looper.getMainLooper());
     private volatile boolean destroyed = false;
 
@@ -41,6 +42,11 @@ public class MainActivity extends Activity {
             setContentView(R.layout.activity_main);
             bootMask = findViewById(R.id.bootMask);
             bootMsg = findViewById(R.id.bootMsg);
+            bootVer = findViewById(R.id.bootVer);
+            /* 启动页即「版本界面」：把当前版本直接印出来，省得用户去设置里翻 */
+            if (bootVer != null) {
+                bootVer.setText("v" + BuildConfigLike.VERSION_NAME + " · " + BuildConfigLike.VERSION_CODE);
+            }
         } catch (Throwable t) {
             // 布局都挂不上时，至少给个能看的页面，而不是直接退出
             fallback("界面初始化失败：" + brief(t));
@@ -171,10 +177,11 @@ public class MainActivity extends Activity {
         try {
             TextView tv = new TextView(this);
             tv.setText(msg);
-            tv.setTextColor(0xFFE8DCC0);
+            tv.setTextColor(0xFF243052);      /* 浅色底上的深字 */
             tv.setTextSize(13f);
             tv.setPadding(48, 96, 48, 48);
-            tv.setBackgroundColor(0xFF0A1030);
+            tv.setBackgroundColor(0xFFF5F7FB);
+            tv.setLineSpacing(6f, 1f);
             setContentView(tv);
         } catch (Throwable ignored) { }
     }
