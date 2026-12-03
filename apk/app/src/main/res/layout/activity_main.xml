@@ -34,12 +34,15 @@
             android:paddingTop="30dp"
             android:paddingBottom="26dp">
 
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="⚡"
-                android:textSize="44sp"
-                android:includeFontPadding="false" />
+            <!-- 直接用应用自己的图标：启动页就是品牌页，比 emoji 闪电更像回事 -->
+            <ImageView
+                android:layout_width="66dp"
+                android:layout_height="66dp"
+                android:src="@mipmap/ic_launcher_round"
+                android:background="@drawable/boot_icon_bg"
+                android:clipToOutline="true"
+                android:scaleType="fitCenter"
+                android:contentDescription="@string/app_name" />
 
             <TextView
                 android:id="@+id/bootTitle"
