@@ -25,7 +25,7 @@ public class ParamPage {
 
         LinearLayout root = Ui.vbox(act);
         int pad = Theme.dp(act, Theme.PAD_PAGE);
-        root.setPadding(pad, Theme.dp(act, 4), pad, Theme.dp(act, 24));
+        root.setPadding(pad, Theme.dp(act, 4), pad, Theme.dp(act, 92));
         sv.addView(root, new ScrollView.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 

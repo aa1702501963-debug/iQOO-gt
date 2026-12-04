@@ -54,6 +54,7 @@ public class MainActivity extends Activity {
 
     private FrameLayout host;
     private LinearLayout tabbar;
+    private final LinearLayout[] tabs = new LinearLayout[5];
     private final ImageView[] icons = new ImageView[5];
     private final TextView[] labels = new TextView[5];
     private TextView headPill, headSub;
@@ -131,10 +132,14 @@ public class MainActivity extends Activity {
         head.addView(headPill);
         root.addView(head);
 
-        /* 页面容器 */
-        host = new FrameLayout(this);
-        root.addView(host, new LinearLayout.LayoutParams(
+        /* 内容区：页面 + 悬浮底栏叠在一起 */
+        FrameLayout content = new FrameLayout(this);
+        root.addView(content, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        host = new FrameLayout(this);
+        content.addView(host, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
         home = new HomePage(this);
         power = new PowerPage(this);
@@ -154,12 +159,18 @@ public class MainActivity extends Activity {
             pages[i].setVisibility(i == 0 ? View.VISIBLE : View.GONE);
         }
 
-        /* 底部导航 */
+        /* 悬浮底部导航：圆角胶囊，浮在内容上方 */
         tabbar = Ui.hbox(this);
         GradientDrawable nb = new GradientDrawable();
         nb.setColor(Theme.CARD);
+        nb.setCornerRadius(Theme.dp(this, 26));
+        nb.setStroke(Math.max(1, Theme.dp(this, 1)), Theme.LINE);
         tabbar.setBackground(nb);
-        tabbar.setPadding(0, Theme.dp(this, 6), 0, Theme.dp(this, 6));
+        try {
+            tabbar.setElevation(Theme.dp(this, 10));
+        } catch (Throwable ignored) { }
+        tabbar.setPadding(Theme.dp(this, 5), Theme.dp(this, 6),
+                Theme.dp(this, 5), Theme.dp(this, 6));
 
         String[] names = {"首页", "功率", "参数", "定时", "设置"};
         int[] ic = {R.drawable.ic_tab_home, R.drawable.ic_tab_power, R.drawable.ic_tab_params,
@@ -168,16 +179,18 @@ public class MainActivity extends Activity {
             final int idx = i;
             LinearLayout tab = Ui.vbox(this);
             tab.setGravity(Gravity.CENTER);
-            tab.setPadding(0, Theme.dp(this, 4), 0, Theme.dp(this, 2));
+            tabs[i] = tab;
+            tab.setPadding(0, Theme.dp(this, 7), 0, Theme.dp(this, 6));
 
             ImageView iv = new ImageView(this);
             iv.setImageResource(ic[i]);
             tab.addView(iv, new LinearLayout.LayoutParams(
-                    Theme.dp(this, 23), Theme.dp(this, 23)));
+                    Theme.dp(this, 22), Theme.dp(this, 22)));
             icons[i] = iv;
 
-            TextView tv = Ui.tv(this, names[i], 10f, Theme.FG3);
-            tv.setPadding(0, Theme.dp(this, 3), 0, 0);
+            TextView tv = Ui.tv(this, names[i], 9.5f, Theme.FG3);
+            tv.setIncludeFontPadding(false);
+            tv.setPadding(0, Theme.dp(this, 4), 0, 0);
             tab.addView(tv);
             labels[i] = tv;
 
@@ -187,13 +200,14 @@ public class MainActivity extends Activity {
             tabbar.addView(tab, new LinearLayout.LayoutParams(0,
                     ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         }
-        root.addView(tabbar);
 
-        /* 顶部标题下的细分隔线 */
-        View line = new View(this);
-        line.setBackgroundColor(Theme.LINE_SOFT);
-        root.addView(line, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, Theme.dp(this, 0.6f)));
+        FrameLayout.LayoutParams tlp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        tlp.gravity = Gravity.BOTTOM;
+        tlp.leftMargin = Theme.dp(this, 12);
+        tlp.rightMargin = Theme.dp(this, 12);
+        tlp.bottomMargin = Theme.dp(this, 12);
+        content.addView(tabbar, tlp);
 
         paintTabs();
         return root;
@@ -222,6 +236,11 @@ public class MainActivity extends Activity {
                 icons[i].setColorFilter(c);
             } catch (Throwable ignored) { }
             labels[i].setTextColor(c);
+            if (tabs[i] != null) {
+                tabs[i].setBackground(on
+                        ? Ui.roundRect(Theme.PRIMARY_S, 18)
+                        : null);
+            }
         }
     }
 

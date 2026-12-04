@@ -62,7 +62,7 @@ public class HomePage {
 
         root = Ui.vbox(act);
         int pad = Theme.dp(act, Theme.PAD_PAGE);
-        root.setPadding(pad, Theme.dp(act, 4), pad, Theme.dp(act, 20));
+        root.setPadding(pad, Theme.dp(act, 4), pad, Theme.dp(act, 92));
         sv.addView(root, new ScrollView.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
@@ -294,6 +294,10 @@ public class HomePage {
         LinearLayout.LayoutParams mlp = Ui.matchWrap();
         mlp.topMargin = Theme.dp(act, 7);
         card.addView(tpMount, mlp);
+
+        LinearLayout.LayoutParams clp = Ui.matchWrap();
+        clp.bottomMargin = Theme.dp(act, 12);
+        root.addView(card, clp);
     }
 
     private TextView addTempCell(LinearLayout parent, String label, int idx) {
@@ -364,6 +368,10 @@ public class HomePage {
         mAvg = addMetric(meta, "平均", 2);
         mSoc0 = addMetric(meta, "开始电量", 3);
         mSoc1 = addMetric(meta, "结束电量", 4);
+
+        LinearLayout.LayoutParams chartLp = Ui.matchWrap();
+        chartLp.bottomMargin = Theme.dp(act, 12);
+        root.addView(card, chartLp);
     }
 
     private void addLegend(LinearLayout parent, int color, String text, int idx) {
@@ -429,6 +437,10 @@ public class HomePage {
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         clp.topMargin = Theme.dp(act, 8);
         card.addView(clear, clp);
+
+        LinearLayout.LayoutParams blp = Ui.matchWrap();
+        blp.bottomMargin = Theme.dp(act, 8);
+        root.addView(card, blp);
     }
 
     /* ================= 记录逻辑 ================= */

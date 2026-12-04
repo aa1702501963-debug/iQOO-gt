@@ -2,64 +2,71 @@ package com.iqoogt.app.ui;
 
 import android.app.Activity;
 import android.graphics.Color;
+import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.GradientDrawable;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
-import android.view.animation.DecelerateInterpolator;
+import android.view.ViewTreeObserver;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
+import android.widget.PopupWindow;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
 import java.util.ArrayList;
-import java.util.List;
 
 /**
- * 底部弹出面板，对应 WebUI 的 sheet：半透明遮罩 + 白底圆角面板 + 标题行 + 内容 + 底部按钮。
- * 简单栈式管理，返回键优先关面板。
+ * 底部抽屉面板。
+ *
+ * ★ 1.3.0 重构：改用 PopupWindow 承载。
+ *   旧实现把遮罩 addView 到 android.R.id.content 再手写 measure + translationY 动画，
+ *   在部分机型上动画不执行（窗口不可见时 ViewPropertyAnimator 会被丢弃），
+ *   结果就是「点了没反应」——面板其实在，但整体 alpha=0 看不见。
+ *   现在：PopupWindow 直接挂到 DecorView 上，入场动画只做 24dp 的轻微位移，
+ *   即使动画完全不跑，面板也照样在屏幕底部可见、可点。
  */
 public final class Sheet {
 
-    private static final List<Sheet> STACK = new ArrayList<>();
+    private static final ArrayList<Sheet> STACK = new ArrayList<Sheet>();
 
     private final Activity act;
-    private final FrameLayout root;
+    private final PopupWindow pw;
     private final LinearLayout panel;
-    private final ScrollView scroll;
+    private final LinearLayout box;
 
-    private Sheet(Activity a, FrameLayout root, LinearLayout panel, ScrollView scroll) {
+    private Sheet(Activity a, PopupWindow w, LinearLayout panel, LinearLayout box) {
         this.act = a;
-        this.root = root;
+        this.pw = w;
         this.panel = panel;
-        this.scroll = scroll;
+        this.box = box;
     }
+
+    /** 面板里可继续追加内容的容器 */
+    public LinearLayout content() { return box; }
+
+    public Activity activity() { return act; }
 
     public static boolean closeTop() {
         if (STACK.isEmpty()) return false;
         Sheet s = STACK.remove(STACK.size() - 1);
-        s.dismiss();
+        s.close();
         return true;
     }
 
-    public static boolean anyOpen() {
-        return !STACK.isEmpty();
-    }
+    public static boolean anyOpen() { return !STACK.isEmpty(); }
 
     public static void closeAll() {
         while (!STACK.isEmpty()) {
-            STACK.remove(STACK.size() - 1).dismiss();
+            Sheet s = STACK.remove(STACK.size() - 1);
+            s.close();
         }
     }
 
-    /** 当前面板里的内容容器（往里加控件） */
-    public LinearLayout content() {
-        LinearLayout box = Ui.vbox(act);
-        int pad = Theme.dp(act, Theme.PAD_CARD);
-        box.setPadding(pad, 0, pad, Theme.dp(act, 8));
-        scroll.addView(box, new ScrollView.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        return box;
+    private void close() {
+        try {
+            if (pw != null && pw.isShowing()) pw.dismiss();
+        } catch (Throwable ignored) { }
     }
 
     public static class Opt {
@@ -78,33 +85,21 @@ public final class Sheet {
     }
 
     /**
-     * @param fill 可选：直接塞一个已经建好的内容 View（例如曲线面板）
+     * @param fill 可选：已经建好的内容 View，直接塞进面板的滚动区
      */
     public static Sheet show(Activity a, final Opt opt, View fill) {
-        ViewGroup host = a.findViewById(android.R.id.content);
-        if (host == null) return null;
+        if (a == null || a.isFinishing()) return null;
 
-        final FrameLayout root = new FrameLayout(a);
-        root.setLayoutParams(new ViewGroup.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-        root.setBackgroundColor(0x660B1226);
-        root.setClickable(true);
-        root.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) { closeTop(); }
-        });
+        final LinearLayout box = Ui.vbox(a);
 
-        LinearLayout panel = Ui.vbox(a);
+        /* ---------- 面板容器 ---------- */
+        final LinearLayout panel = Ui.vbox(a);
         GradientDrawable bg = new GradientDrawable();
         bg.setColor(Theme.CARD);
         float r = Theme.dp(a, 22);
         bg.setCornerRadii(new float[]{r, r, r, r, 0, 0, 0, 0});
         panel.setBackground(bg);
         panel.setClickable(true);
-
-        FrameLayout.LayoutParams plp = new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        plp.gravity = Gravity.BOTTOM;
-        panel.setLayoutParams(plp);
 
         /* 抓手 */
         View grip = new View(a);
@@ -123,8 +118,7 @@ public final class Sheet {
         int hp = Theme.dp(a, Theme.PAD_CARD);
         head.setPadding(hp, Theme.dp(a, 10), hp, Theme.dp(a, 6));
         LinearLayout titleBox = Ui.vbox(a);
-        TextView t = Ui.tvb(a, opt.title, 17f, Theme.FG);
-        titleBox.addView(t);
+        titleBox.addView(Ui.tvb(a, opt.title, 17f, Theme.FG));
         if (opt.sub != null && opt.sub.length() > 0) {
             TextView s = Ui.tv(a, opt.sub, Theme.FS_TINY, Theme.FG3);
             s.setPadding(0, Theme.dp(a, 3), 0, 0);
@@ -133,31 +127,42 @@ public final class Sheet {
         head.addView(titleBox, new LinearLayout.LayoutParams(0,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-        TextView close = Ui.tv(a, "×", 20f, Theme.FG3);
-        close.setGravity(Gravity.CENTER);
-        close.setPadding(Theme.dp(a, 10), Theme.dp(a, 2), Theme.dp(a, 4), Theme.dp(a, 6));
-        close.setOnClickListener(new View.OnClickListener() {
+        TextView closeBtn = Ui.tv(a, "×", 20f, Theme.FG3);
+        closeBtn.setGravity(Gravity.CENTER);
+        closeBtn.setPadding(Theme.dp(a, 12), Theme.dp(a, 2), Theme.dp(a, 4), Theme.dp(a, 6));
+        closeBtn.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { closeTop(); }
         });
-        head.addView(close);
+        head.addView(closeBtn);
         panel.addView(head);
 
+        /* 滚动区 */
         ScrollView scroll = new ScrollView(a);
-        scroll.setFillViewport(true);
         scroll.setVerticalScrollBarEnabled(false);
+        scroll.setFillViewport(false);
+        /* 高度先按内容撑开；超过屏幕 86% 时再由 preDraw 压回并让内部滚动 */
         LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         panel.addView(scroll, slp);
 
-        final Sheet sh = new Sheet(a, root, panel, scroll);
+        LinearLayout wrap = Ui.vbox(a);
+        int pad = Theme.dp(a, Theme.PAD_CARD);
+        wrap.setPadding(pad, 0, pad, pad);
+        scroll.addView(wrap, new ScrollView.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        wrap.addView(box, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         if (fill != null) {
-            LinearLayout wrap = Ui.vbox(a);
-            int pad = Theme.dp(a, Theme.PAD_CARD);
-            wrap.setPadding(pad, 0, pad, 0);
-            wrap.addView(fill, new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-            scroll.addView(wrap, new ScrollView.LayoutParams(
+            /* 兼容调用方传进来的 ScrollView：面板本身已经能滚动，
+               再套一层 ScrollView 会让内容高度测量成 0（就是「面板空白、打不开」的原因） */
+            View real = fill;
+            if (fill instanceof ScrollView && ((ScrollView) fill).getChildCount() == 1) {
+                View inner = ((ScrollView) fill).getChildAt(0);
+                ((ScrollView) fill).removeAllViews();
+                real = inner;
+            }
+            box.addView(real, new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         }
 
@@ -177,7 +182,7 @@ public final class Sheet {
                 foot.addView(l, lp);
             }
             if (opt.footRight != null) {
-                final TextView rr = Ui.btnPrimary(a, opt.footRight);
+                TextView rr = Ui.btnPrimary(a, opt.footRight);
                 rr.setOnClickListener(new View.OnClickListener() {
                     @Override public void onClick(View v) {
                         if (opt.onFootRight != null) opt.onFootRight.onClick(v);
@@ -190,38 +195,66 @@ public final class Sheet {
             panel.addView(foot);
         }
 
-        host.addView(root, new ViewGroup.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        /* ---------- 遮罩 + PopupWindow ---------- */
+        final FrameLayout mask = new FrameLayout(a);
+        mask.setBackgroundColor(0x660B1226);
+        FrameLayout.LayoutParams plp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        plp.gravity = Gravity.BOTTOM;
+        mask.addView(panel, plp);
+        mask.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { closeTop(); }
+        });
 
-        /* 面板最大高度 88%，内容多了内部滚动 */
-        int maxH = (int) (a.getResources().getDisplayMetrics().heightPixels * 0.88f);
-        panel.measure(View.MeasureSpec.makeMeasureSpec(
-                        a.getResources().getDisplayMetrics().widthPixels, View.MeasureSpec.EXACTLY),
-                View.MeasureSpec.makeMeasureSpec(maxH, View.MeasureSpec.AT_MOST));
+        final PopupWindow pw = new PopupWindow(mask,
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT, true);
+        pw.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+        pw.setOutsideTouchable(false);
+        pw.setFocusable(true);
 
-        panel.setTranslationY(panel.getMeasuredHeight() + Theme.dp(a, 20));
-        panel.animate().translationY(0).setDuration(220)
-                .setInterpolator(new DecelerateInterpolator()).start();
-        root.setAlpha(0f);
-        root.animate().alpha(1f).setDuration(180).start();
+        final Sheet sh = new Sheet(a, pw, panel, box);
+        pw.setOnDismissListener(new PopupWindow.OnDismissListener() {
+            @Override public void onDismiss() { STACK.remove(sh); }
+        });
+
+        try {
+            pw.showAtLocation(a.getWindow().getDecorView(), Gravity.BOTTOM, 0, 0);
+        } catch (Throwable t) {
+            try {
+                android.widget.Toast.makeText(a, "面板打开失败：" + t,
+                        android.widget.Toast.LENGTH_SHORT).show();
+            } catch (Throwable ignored) { }
+            return null;
+        }
+
+        /* 面板最高 86%，内容多了内部滚动 */
+        panel.getViewTreeObserver().addOnPreDrawListener(
+                new ViewTreeObserver.OnPreDrawListener() {
+                    @Override public boolean onPreDraw() {
+                        try {
+                            panel.getViewTreeObserver().removeOnPreDrawListener(this);
+                        } catch (Throwable ignored) { }
+                        int maxH = (int) (a.getResources().getDisplayMetrics().heightPixels * 0.86f);
+                        if (panel.getHeight() > maxH) {
+                            int others = panel.getHeight() - scroll.getHeight();
+                            int h = maxH - others;
+                            if (h < Theme.dp(a, 120)) h = Theme.dp(a, 120);
+                            scroll.getLayoutParams().height = h;
+                            scroll.requestLayout();
+                        }
+                        return true;
+                    }
+                });
+
+        /* 入场：只做 22dp 的位移，动画不跑也看得见 */
+        panel.setTranslationY(Theme.dp(a, 22));
+        panel.setAlpha(0.9f);
+        panel.animate().translationY(0f).alpha(1f).setDuration(150).start();
 
         STACK.add(sh);
-        if (opt.onMount != null) opt.onMount.run();
+        if (opt.onMount != null) {
+            try { opt.onMount.run(); } catch (Throwable ignored) { }
+        }
         return sh;
     }
-
-    private void dismiss() {
-        final View rootV = root;
-        final LinearLayout panelV = panel;
-        panelV.animate().translationY(panelV.getHeight() + Theme.dp(act, 20)).setDuration(180)
-                .setInterpolator(new DecelerateInterpolator()).start();
-        rootV.animate().alpha(0f).setDuration(170).withEndAction(new Runnable() {
-            @Override public void run() {
-                ViewGroup host = act.findViewById(android.R.id.content);
-                if (host != null) host.removeView(rootV);
-            }
-        }).start();
-    }
-
-    public Activity activity() { return act; }
 }

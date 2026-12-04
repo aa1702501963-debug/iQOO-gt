@@ -2,8 +2,8 @@
   "version": "4.4.6",
   "versionCode": 40406,
   "zipUrl": "https://github.com/aa1702501963-debug/iQOO-gt/releases/download/module-v4.4.6/iqoo_gt_v4.4.6.zip",
-  "changelog": "v4.4.6：WebUI 移除主页右上角的 root 检测按钮（没 root 也进不来，这个入口没用）；修复功率曲线越记越卡的问题（统计改为增量计算、绘制只处理抽稀点、指标节点不再每帧重查）；曲线重绘 0.7s→1s。充电逻辑、温度阈值、极速档满档规则均未改动。独立 APK 版 v1.3.0 改为纯原生界面：不再加载 WebView，五个页面按网页版 1:1 重做、整体浅色，彻底解决卡顿和闪烁。",
-  "apkUrl": "https://github.com/aa1702501963-debug/iQOO-gt/releases/download/app-v1.3.0/iqoo_gt_app_v1.3.0.apk",
-  "apkVersion": "1.3.0",
-  "apkVersionCode": 10130
+  "changelog": "v4.4.6：WebUI 移除主页右上角的 root 检测按钮（没 root 也进不来，这个入口没用）；修复功率曲线越记越卡的问题（统计改为增量计算、绘制只处理抽稀点、指标节点不再每帧重查）；曲线重绘 0.7s→1s。充电逻辑、温度阈值、极速档满档规则均未改动。独立 APK 版 v1.3.1：改为纯原生界面，不再加载 WebView，五个页面按网页版 1:1 重做、整体浅色；修复首页温度卡/曲线卡/日志卡未显示、二级面板打不开的问题，底栏改为悬浮胶囊。",
+  "apkUrl": "https://github.com/aa1702501963-debug/iQOO-gt/releases/download/app-v1.3.1/iqoo_gt_app_v1.3.1.apk",
+  "apkVersion": "1.3.1",
+  "apkVersionCode": 10131
 }
