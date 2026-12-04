@@ -2,5 +2,5 @@
 <!-- 启动页图标底座：圆形裁切用，配合 ImageView 的 clipToOutline -->
 <shape xmlns:android="http://schemas.android.com/apk/res/android"
     android:shape="oval">
-    <solid android:color="#0C1440" />
+    <solid android:color="#F2F6FF" />
 </shape>
