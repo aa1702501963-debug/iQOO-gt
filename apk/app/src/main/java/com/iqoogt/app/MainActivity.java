@@ -86,12 +86,15 @@ public class MainActivity extends Activity {
                     View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
         } catch (Throwable ignored) { }
 
-        setContentView(buildRoot());
-        select(0);
+        setContentView(buildGate());
     }
 
     @Override protected void onResume() {
         super.onResume();
+        if (!gatePassed) {
+            checkRoot();
+            return;
+        }
         resumed = true;
         h.removeCallbacks(tick);
         h.postDelayed(tick, 120);
@@ -107,6 +110,108 @@ public class MainActivity extends Activity {
         if (Sheet.closeTop()) return;
         if (cur != 0) { select(0); return; }
         super.onBackPressed();
+    }
+
+    /* ============ root 门 ============ */
+
+    private TextView gateStatus;
+    private boolean gatePassed = false;
+    private final java.util.concurrent.atomic.AtomicBoolean checking =
+            new java.util.concurrent.atomic.AtomicBoolean(false);
+
+    /** 首屏：没有 root 不让进。第一版就是这个逻辑，原生版做回来。 */
+    private View buildGate() {
+        LinearLayout root = Ui.vbox(this);
+        root.setBackgroundColor(Theme.BG);
+        root.setGravity(Gravity.CENTER);
+        root.setPadding(Theme.dp(this, 26), 0, Theme.dp(this, 26), 0);
+
+        LinearLayout card = Ui.card(this);
+        card.setGravity(Gravity.CENTER_HORIZONTAL);
+        card.setPadding(Theme.dp(this, 20), Theme.dp(this, 24),
+                Theme.dp(this, 20), Theme.dp(this, 22));
+
+        ImageView icon = new ImageView(this);
+        icon.setImageResource(R.mipmap.ic_launcher_round);
+        card.addView(icon, new LinearLayout.LayoutParams(
+                Theme.dp(this, 76), Theme.dp(this, 76)));
+
+        TextView title = Ui.tvb(this, "需要 root 权限", 18f, Theme.FG);
+        title.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams tlp = Ui.matchWrap();
+        tlp.topMargin = Theme.dp(this, 14);
+        card.addView(title, tlp);
+
+        TextView desc = Ui.tv(this,
+                "这个应用要通过 root 读写充电节点、启动保护进程。\n请在 KernelSU / Magisk 里给本应用授权后再进来。",
+                Theme.FS_SMALL, Theme.FG3);
+        desc.setGravity(Gravity.CENTER);
+        desc.setLineSpacing(Theme.dp(this, 4), 1f);
+        LinearLayout.LayoutParams dlp = Ui.matchWrap();
+        dlp.topMargin = Theme.dp(this, 8);
+        card.addView(desc, dlp);
+
+        gateStatus = Ui.tv(this, "正在检测 root 权限…", Theme.FS_TINY, Theme.FG3);
+        gateStatus.setGravity(Gravity.CENTER);
+        gateStatus.setLineSpacing(Theme.dp(this, 3), 1f);
+        LinearLayout.LayoutParams slp = Ui.matchWrap();
+        slp.topMargin = Theme.dp(this, 14);
+        card.addView(gateStatus, slp);
+
+        TextView retry = Ui.btnPrimary(this, "重新检测");
+        retry.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { checkRoot(); }
+        });
+        LinearLayout.LayoutParams rlp = Ui.matchWrap();
+        rlp.topMargin = Theme.dp(this, 16);
+        card.addView(retry, rlp);
+
+        root.addView(card);
+        return root;
+    }
+
+    private void checkRoot() {
+        if (gatePassed) return;
+        if (!checking.compareAndSet(false, true)) return;
+        if (gateStatus != null) gateStatus.setText("正在检测 root 权限…\n如果弹出授权框，请点允许");
+        new Thread(new Runnable() {
+            @Override public void run() {
+                boolean ok = false;
+                String detail = "";
+                try {
+                    Shell.Result r = ShellSession.exec("id -u", 9000);
+                    String out = r.out == null ? "" : r.out.trim();
+                    ok = r.root && "0".equals(out);
+                    if (!ok) detail = r.root ? ("当前 uid=" + out) : "su 不可用";
+                } catch (Throwable t) {
+                    detail = String.valueOf(t);
+                }
+                final boolean fok = ok;
+                final String fd = detail;
+                runOnUiThread(new Runnable() {
+                    @Override public void run() {
+                        checking.set(false);
+                        if (fok) {
+                            enterMain();
+                        } else if (gateStatus != null) {
+                            gateStatus.setText("没有拿到 root 权限"
+                                    + (fd.length() > 0 ? "（" + fd + "）" : "")
+                                    + "\n在管理器里授权后点「重新检测」");
+                        }
+                    }
+                });
+            }
+        }, "root-check").start();
+    }
+
+    private void enterMain() {
+        if (gatePassed) return;
+        gatePassed = true;
+        resumed = true;
+        setContentView(buildRoot());
+        select(0);
+        h.removeCallbacks(tick);
+        h.postDelayed(tick, 120);
     }
 
     /* ============ 界面骨架 ============ */
@@ -179,8 +284,8 @@ public class MainActivity extends Activity {
             final int idx = i;
             LinearLayout tab = Ui.vbox(this);
             tab.setGravity(Gravity.CENTER);
+            tab.setPadding(0, 0, 0, 0);
             tabs[i] = tab;
-            tab.setPadding(0, Theme.dp(this, 7), 0, Theme.dp(this, 6));
 
             ImageView iv = new ImageView(this);
             iv.setImageResource(ic[i]);
@@ -188,21 +293,24 @@ public class MainActivity extends Activity {
                     Theme.dp(this, 22), Theme.dp(this, 22)));
             icons[i] = iv;
 
-            TextView tv = Ui.tv(this, names[i], 9.5f, Theme.FG3);
-            tv.setIncludeFontPadding(false);
-            tv.setPadding(0, Theme.dp(this, 4), 0, 0);
-            tab.addView(tv);
+            TextView tv = Ui.tv(this, names[i], 10f, Theme.FG3);
+            tv.setGravity(Gravity.CENTER);
+            LinearLayout.LayoutParams tlp2 = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            tlp2.topMargin = Theme.dp(this, 2);
+            tab.addView(tv, tlp2);
             labels[i] = tv;
 
             tab.setOnClickListener(new View.OnClickListener() {
                 @Override public void onClick(View v) { select(idx); }
             });
+            /* 高度撑满底栏：选中背景才会和底栏等高、内容永远垂直居中 */
             tabbar.addView(tab, new LinearLayout.LayoutParams(0,
-                    ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+                    ViewGroup.LayoutParams.MATCH_PARENT, 1f));
         }
 
         FrameLayout.LayoutParams tlp = new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                ViewGroup.LayoutParams.MATCH_PARENT, Theme.dp(this, 64));
         tlp.gravity = Gravity.BOTTOM;
         tlp.leftMargin = Theme.dp(this, 12);
         tlp.rightMargin = Theme.dp(this, 12);

@@ -183,37 +183,68 @@ public final class Panels {
         final LinearLayout body = Ui.vbox(a);
         ScrollView sv = scrollWrap(a, body);
 
+        body.addView(Ui.sectionTitle(a, "功率与电流（自己调档）"));
+
         final Param pwr = new Param(a, body, "自定义功率上限", "填 0 表示不锁功率",
                 "W", 0, 300, 1, n("cusPwr", 45) > 0 ? n("cusPwr", 45) : 45, false);
-        final Param fcc = new Param(a, body, "最大充电电流", "直接限流，优先级高于功率上限",
-                "mA", 0, 30000, 100, n("maxFcc", 5000), false);
-        final Param boost = new Param(a, body, "冲刺功率", "0 表示不冲刺",
-                "W", 0, 300, 1, n("cusBoostW", 0), false);
-        final Param boostSoc = new Param(a, body, "冲刺截止电量", "到这个电量停止冲刺",
-                "%", 0, 100, 1, n("cusBoostSoc", 80) > 0 ? n("cusBoostSoc", 80) : 80, false);
-        final Param ramp = new Param(a, body, "电流爬升步进", "每次上调多少 mA，0 表示不限",
-                "mA", 0, 3000, 50, n("rampStepMa", 300), false);
-        final Param offDelay = new Param(a, body, "停充延迟", "到点后再等几秒才真的停",
-                "s", 0, 3600, 10, n("schedOffDelay", 0), false);
+        final SwitchRow forceMax = new SwitchRow(a, body, "强制最大电流",
+                "打开后忽略上面的功率上限，直接按「最大充电电流」跑", n("cusForceMax", 0) == 1);
+        final Param fcc = new Param(a, body, "最大充电电流", "0 表示不改；太小会充得很慢",
+                "mA", 0, 30000, 100, n("maxFcc", 0), false);
+        final Param ramp = new Param(a, body, "电流爬升步长", "每次调整的幅度，越小越稳",
+                "mA", 0, 3000, 50, n("rampStep", 300), false);
+        final Param sched = new Param(a, body, "熄屏后延迟", "熄屏多久开始接管",
+                "秒", 0, 3600, 10, n("schedOffDelay", 60), false);
 
-        body.addView(Ui.note(a, "保存后会切到「自己调」档，模块按你填的功率和电流执行；温度到停充线会先降流，到硬停线立即停充。"));
+        body.addView(Ui.sectionTitle(a, "实验：强制功率 / 温度冲刺"));
+        body.addView(Ui.note(a, "平时建议关闭；只有想一直满电流充时才打开。温度保护仍然有效。"));
+
+        final Param forceW = new Param(a, body, "强制功率（实验）", "按瓦数直接设电流；0 = 关闭",
+                "W", 0, 300, 1, n("cusForceW", 0), false);
+        final Param boostW = new Param(a, body, "温度余量冲刺（实验）",
+                "电量低于截止值、温度还凉时临时提高功率；0 = 关闭",
+                "W", 0, 300, 1, n("cusBoostW", 0), false);
+        final Param boostSoc = new Param(a, body, "冲刺截止电量", "电量超过这个值就不再冲刺",
+                "%", 1, 100, 1, n("cusBoostSoc", 80) > 0 ? n("cusBoostSoc", 80) : 80, false);
+        final Param boostMargin = new Param(a, body, "冲刺温度余量", "离停充线还剩多少度就不冲刺了",
+                "℃", 0, 50, 5, n("cusBoostMargin", 0), true);
+        final SwitchRow boostNodes = new SwitchRow(a, body, "同步额外快充节点",
+                "主电流节点被限制时再开；只写本机存在的额外节点", n("cusBoostNodes", 0) == 1);
+
+        body.addView(Ui.sectionTitle(a, "其它电流工具"));
+        body.addView(Ui.setrow(a, "电流策略 FCCC", "按温度分档自动降电流 ›",
+                new View.OnClickListener() {
+                    @Override public void onClick(View v) { openFccc(a); }
+                }));
+
+        body.addView(Ui.note(a, switchAfter
+                ? "先在这里调参数，点底部按钮保存成功后才切换到「自己调」档；不保存就不会切档。"
+                : "这些参数只在「自己调」档生效；保存后档位不变。不确定就点「恢复当前值」。"));
 
         Sheet.Opt opt = new Sheet.Opt();
-        opt.title = "自己调";
-        opt.sub = switchAfter ? "调完保存后切到自控档" : "功率与温度都按你的设置";
-        opt.footLeft = "取消";
-        opt.footRight = switchAfter ? "保存并切换" : "保存";
+        opt.title = switchAfter ? "自己调 · 参数" : "功率参数";
+        opt.sub = switchAfter ? "先调参数，保存后切档" : "只在「自己调」档生效";
+        opt.footLeft = "恢复当前值";
+        opt.footRight = switchAfter ? "保存并切到「自己调」" : "保存功率";
         opt.onFootLeft = new View.OnClickListener() {
-            @Override public void onClick(View v) { Sheet.closeTop(); }
+            @Override public void onClick(View v) {
+                Sheet.closeTop();
+                openCustom(a, switchAfter);
+            }
         };
         opt.onFootRight = new View.OnClickListener() {
             @Override public void onClick(View v) {
+                boolean fm = forceMax.isChecked();
                 String q = "CUS_PWR_W=" + pwr.value()
+                        + "&CUS_FORCE_MAX=" + (fm ? 1 : 0)
                         + "&MAX_FCC=" + fcc.value()
-                        + "&CUS_BOOST_W=" + boost.value()
-                        + "&CUS_BOOST_SOC=" + boostSoc.value()
                         + "&RAMP_STEP_MA=" + ramp.value()
-                        + "&SCHED_OFF_DELAY=" + offDelay.value();
+                        + "&SCHED_OFF_DELAY=" + sched.value()
+                        + "&CUS_FORCE_W=" + (fm ? 0 : forceW.value())
+                        + "&CUS_BOOST_W=" + boostW.value()
+                        + "&CUS_BOOST_SOC=" + boostSoc.value()
+                        + "&CUS_BOOST_MARGIN=" + boostMargin.value()
+                        + "&CUS_BOOST_NODES=" + (boostNodes.isChecked() ? 1 : 0);
                 Api.call("setall", q, new Api.Cb() {
                     @Override public void onResult(JSONObject o, String err) {
                         if (err != null) { MainActivity.toast(err); return; }
@@ -236,6 +267,127 @@ public final class Panels {
             }
         };
         Sheet.show(a, opt, sv);
+    }
+
+    /* =========================================================
+       电流策略 FCCC
+       ========================================================= */
+
+    private static final String[][] FCCC_MODES = {
+            {"1", "恒流优先", "不因温度降档：只要不超封顶就一直按目标电流走，手机不烫时最省心。"},
+            {"2", "温度优先", "越线就往下让一档（100%→70%→45%→30%），跌回恢复线再一档一档加回来，降温最快。"},
+            {"3", "均衡阶梯", "越线按 85%/65%/45% 三段让，跌回恢复线才回满，电流和温度兼顾（默认推荐）。"},
+    };
+
+    public static void openFccc(final Activity a) {
+        final LinearLayout body = Ui.vbox(a);
+        ScrollView sv = scrollWrap(a, body);
+
+        body.addView(Ui.sectionTitle(a, "策略开关"));
+        final SwitchRow enable = new SwitchRow(a, body, "按温度自动调充电电流",
+                "关掉就完全回到旧行为（只有最大电流上限）", n("fcccCfg", n("fcccOn", 0)) == 1);
+
+        body.addView(Ui.sectionTitle(a, "目标与温度线"));
+        final Param target = new Param(a, body, "目标电流", "想要的电池侧充电电流",
+                "mA", 0, 30000, 100, n("fcccTarget", 12000), false);
+        final Param up = new Param(a, body, "降档温度", "到这条线开始往下让电流",
+                "℃", 200, 1000, 5, n("fcccTempUp", 430) > 0 ? n("fcccTempUp", 430) : 430, true);
+        final Param dn = new Param(a, body, "恢复温度", "跌回这条线以下才加回来（要低于降档温度）",
+                "℃", 200, 1000, 5, n("fcccTempDown", 400) > 0 ? n("fcccTempDown", 400) : 400, true);
+        final Param dz = new Param(a, body, "死区", "变化小于它就保持不动，防止来回抖",
+                "mA", 0, 3000, 50, n("fcccDeadzone", 200), false);
+        final Param clamp = new Param(a, body, "本层封顶", "0 = 用最大充电电流；只会更小，不会更大",
+                "mA", 0, 30000, 100, n("fcccClamp", 0), false);
+
+        body.addView(Ui.sectionTitle(a, "策略模式"));
+        final int[] mode = {n("fcccMode", 3)};
+        if (mode[0] < 1 || mode[0] > 3) mode[0] = 3;
+
+        final LinearLayout chips = Ui.hbox(a);
+        final TextView[] chipViews = new TextView[3];
+        for (int i = 0; i < 3; i++) {
+            final int idx = i;
+            TextView chip = Ui.tv(a, FCCC_MODES[i][1], 12f, Theme.FG2);
+            chip.setGravity(Gravity.CENTER);
+            chip.setPadding(0, Theme.dp(a, 9), 0, Theme.dp(a, 9));
+            chip.setOnClickListener(new View.OnClickListener() {
+                @Override public void onClick(View v) {
+                    mode[0] = Integer.parseInt(FCCC_MODES[idx][0]);
+                    paintChips(mode[0], chipViews, Theme.CARD);
+                }
+            });
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0,
+                    ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            if (i > 0) lp.leftMargin = Theme.dp(a, 7);
+            chips.addView(chip, lp);
+            chipViews[i] = chip;
+        }
+        body.addView(chips);
+        paintChips(mode[0], chipViews, Theme.CARD);
+
+        final TextView modeNote = Ui.note(a, fcccNote(mode[0]));
+        LinearLayout.LayoutParams mlp = Ui.matchWrap();
+        mlp.topMargin = Theme.dp(a, 8);
+        body.addView(modeNote, mlp);
+
+        body.addView(Ui.note(a, "只在「极速快充」「均衡」「自己调」档位生效；低温档（刻意压功率）和原厂档不参与，免得互相打架。\n开启后，本档原来的「到线停充」会改由这里的「降档温度」接管——先降电流，只有硬停温度才会真的停充。"));
+
+        Sheet.Opt opt = new Sheet.Opt();
+        opt.title = "电流策略（FCCC）";
+        opt.sub = "目标电流 + 温度分档 · 纯脚本实现";
+        opt.footLeft = "关闭策略";
+        opt.footRight = "保存并生效";
+        opt.onFootLeft = new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                Api.call("set", "k=FCCC_ENABLE&v=0", new Api.Cb() {
+                    @Override public void onResult(JSONObject o, String err) {
+                        if (err != null) { MainActivity.toast(err); return; }
+                        Sheet.closeTop();
+                        MainActivity.toast("电流策略已关闭");
+                        MainActivity.requestRefresh(true);
+                    }
+                });
+            }
+        };
+        opt.onFootRight = new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                if (dn.value() >= up.value()) {
+                    MainActivity.toast("恢复温度要低于降档温度");
+                    return;
+                }
+                String q = "FCCC_ENABLE=" + (enable.isChecked() ? 1 : 0)
+                        + "&FCCC_MODE=" + mode[0]
+                        + "&FCCC_TARGET_MA=" + target.value()
+                        + "&FCCC_TEMP_UP=" + up.value()
+                        + "&FCCC_TEMP_DOWN=" + dn.value()
+                        + "&FCCC_DEADZONE=" + dz.value()
+                        + "&FCCC_MAX_CLAMP=" + clamp.value();
+                Api.call("setall", q, new Api.Cb() {
+                    @Override public void onResult(JSONObject o, String err) {
+                        if (err != null) { MainActivity.toast(err); return; }
+                        Sheet.closeTop();
+                        MainActivity.toast(Api.s(o, "msg", "电流策略已保存"));
+                        MainActivity.requestRefresh(true);
+                    }
+                });
+            }
+        };
+        Sheet.show(a, opt, sv);
+    }
+
+    private static void paintChips(int mode, TextView[] chips, int normalBg) {
+        for (int i = 0; i < chips.length; i++) {
+            boolean on = Integer.parseInt(FCCC_MODES[i][0]) == mode;
+            chips[i].setTextColor(on ? Theme.PRIMARY : Theme.FG2);
+            chips[i].setBackground(Ui.roundRect(on ? Theme.PRIMARY_S : normalBg, Theme.R_SMALL));
+        }
+    }
+
+    private static String fcccNote(int mode) {
+        for (String[] m : FCCC_MODES) {
+            if (Integer.parseInt(m[0]) == mode) return m[2];
+        }
+        return "";
     }
 
     /* =========================================================
@@ -533,6 +685,43 @@ public final class Panels {
     /* =========================================================
        参数滑块
        ========================================================= */
+
+    /** 一行开关：左边标题+说明，右边原生 Switch */
+    static class SwitchRow {
+        private final android.widget.Switch sw;
+
+        SwitchRow(Activity a, LinearLayout parent, String title, String desc, boolean checked) {
+            LinearLayout row = Ui.hbox(a);
+            row.setBackground(Ui.roundRect(Theme.CARD_SUB, Theme.R_SMALL));
+            row.setPadding(Theme.dp(a, 12), Theme.dp(a, 10),
+                    Theme.dp(a, 10), Theme.dp(a, 10));
+
+            LinearLayout txt = Ui.vbox(a);
+            txt.addView(Ui.tv(a, title, Theme.FS_BODY, Theme.FG));
+            TextView d = Ui.tv(a, desc, Theme.FS_TINY, Theme.FG3);
+            d.setPadding(0, Theme.dp(a, 2), 0, 0);
+            d.setLineSpacing(Theme.dp(a, 2), 1f);
+            txt.addView(d);
+            row.addView(txt, new LinearLayout.LayoutParams(0,
+                    ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+            sw = new android.widget.Switch(a);
+            sw.setChecked(checked);
+            sw.setShowText(false);
+            sw.setText("");
+            try {
+                sw.setThumbTintList(android.content.res.ColorStateList.valueOf(Theme.PRIMARY));
+                sw.setTrackTintList(android.content.res.ColorStateList.valueOf(Theme.PRIMARY_S));
+            } catch (Throwable ignored) { }
+            row.addView(sw);
+
+            LinearLayout.LayoutParams lp = Ui.matchWrap();
+            lp.bottomMargin = Theme.dp(a, 9);
+            parent.addView(row, lp);
+        }
+
+        boolean isChecked() { return sw.isChecked(); }
+    }
 
     static class Param {
         private final SeekBar bar;
