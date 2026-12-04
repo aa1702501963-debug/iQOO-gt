@@ -103,7 +103,7 @@ public class ManagePage {
                     12f, Theme.FG2);
             b.setGravity(Gravity.CENTER);
             b.setPadding(0, Theme.dp(act, 9), 0, Theme.dp(act, 9));
-            b.setBackground(Ui.roundRect(Theme.CARD_SUB, Theme.R_SMALL));
+            b.setBackground(Ui.glassRect(Theme.CARD_SUB, Theme.R_SMALL));
             b.setOnClickListener(new View.OnClickListener() {
                 @Override public void onClick(View v) {
                     chosenMin = presetMin[idx];
@@ -129,7 +129,7 @@ public class ManagePage {
         customMin.setTextColor(Theme.FG);
         customMin.setInputType(InputType.TYPE_CLASS_NUMBER);
         customMin.setGravity(Gravity.CENTER);
-        customMin.setBackground(Ui.roundRect(Theme.CARD_SUB, Theme.R_SMALL));
+        customMin.setBackground(Ui.glassRect(Theme.CARD_SUB, Theme.R_SMALL));
         customMin.setPadding(0, Theme.dp(act, 7), 0, Theme.dp(act, 7));
         LinearLayout.LayoutParams elp = new LinearLayout.LayoutParams(
                 Theme.dp(act, 74), ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -143,7 +143,7 @@ public class ManagePage {
         modeRow = Ui.setrow(act, MODE_NAME[0], "›", new View.OnClickListener() {
             @Override public void onClick(View v) { pickMode(); }
         });
-        modeRow.setBackground(Ui.roundRect(Theme.CARD_SUB, Theme.R_SMALL));
+        modeRow.setBackground(Ui.glassRect(Theme.CARD_SUB, Theme.R_SMALL));
         modeRow.setPadding(Theme.dp(act, 12), Theme.dp(act, 11),
                 Theme.dp(act, 12), Theme.dp(act, 11));
         card.addView(modeRow);

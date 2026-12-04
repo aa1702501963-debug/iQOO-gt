@@ -45,6 +45,7 @@ public class ChartView extends View {
     private final Paint tpLine = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint socLine = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint dot = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint glow = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Path path = new Path();
     private final RectF plot = new RectF();
 
@@ -83,6 +84,10 @@ public class ChartView extends View {
 
         fillPaint.setStyle(Paint.Style.FILL);
         dot.setStyle(Paint.Style.FILL);
+        glow.setStyle(Paint.Style.STROKE);
+        glow.setStrokeWidth(dp(5f));
+        glow.setStrokeCap(Paint.Cap.ROUND);
+        glow.setStrokeJoin(Paint.Join.ROUND);
         setMinimumHeight((int) dp(140));
     }
 
@@ -203,7 +208,7 @@ public class ChartView extends View {
         if (pwShader == null || shaderH != h) {
             shaderH = h;
             pwShader = new LinearGradient(0, plot.top, 0, plot.bottom,
-                    new int[]{Theme.alpha(Theme.CYAN, 0.26f), Theme.alpha(Theme.CYAN, 0.015f)},
+                    new int[]{Theme.alpha(Theme.CYAN, 0.34f), Theme.alpha(Theme.CYAN, 0.02f)},
                     new float[]{0f, 1f}, Shader.TileMode.CLAMP);
             socShader = new LinearGradient(0, plot.top, 0, plot.bottom,
                     new int[]{Theme.alpha(Theme.GREEN, 0.15f), Theme.alpha(Theme.GREEN, 0.015f)},
@@ -230,6 +235,12 @@ public class ChartView extends View {
         buildArea(d, xs, false, fMaxV, fTMin, fTMax);
         cv.drawPath(path, fillPaint);
         buildLine(d, xs, false, fMaxV, fTMin, fTMax);
+        // 先画一层加宽模糊的光晕，功率线像在玻璃上发亮
+        glow.setColor(Theme.alpha(Theme.CYAN, 0.30f));
+        glow.setMaskFilter(new android.graphics.BlurMaskFilter(
+                dp(3.2f), android.graphics.BlurMaskFilter.Blur.NORMAL));
+        cv.drawPath(path, glow);
+        glow.setMaskFilter(null);
         cv.drawPath(path, pwLine);
 
         /* ---------- 当前点 ---------- */
@@ -237,7 +248,11 @@ public class ChartView extends View {
         float px = xs[xs.length - 1];
         float py = yPw((float) lastS.pw, fMaxV);
         dot.setStyle(Paint.Style.FILL);
-        dot.setColor(Theme.alpha(Theme.CYAN, 0.16f));
+        dot.setColor(Theme.alpha(Theme.CYAN, 0.26f));
+        dot.setMaskFilter(new android.graphics.BlurMaskFilter(
+                dp(4f), android.graphics.BlurMaskFilter.Blur.NORMAL));
+        cv.drawCircle(px, py, dp(8), dot);
+        dot.setMaskFilter(null);
         cv.drawCircle(px, py, dp(7), dot);
         dot.setColor(0xFFFFFFFF);
         cv.drawCircle(px, py, dp(3), dot);

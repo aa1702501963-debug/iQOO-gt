@@ -26,6 +26,10 @@ import com.iqoogt.app.ui.SettingsPage;
 import com.iqoogt.app.ui.Sheet;
 import com.iqoogt.app.ui.Theme;
 import com.iqoogt.app.ui.ManagePage;
+import com.iqoogt.app.ui.GlassBg;
+import com.iqoogt.app.ui.GlassCard;
+import com.iqoogt.app.ui.GlassEnv;
+import com.iqoogt.app.ui.Fx;
 import com.iqoogt.app.ui.Ui;
 
 import org.json.JSONObject;
@@ -79,6 +83,7 @@ public class MainActivity extends Activity {
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
         sRef = new WeakReference<MainActivity>(this);
+        com.iqoogt.app.ui.FxSettings.load(this);
         try {
             getWindow().setStatusBarColor(Theme.BG);
             getWindow().setNavigationBarColor(Theme.CARD);
@@ -91,6 +96,7 @@ public class MainActivity extends Activity {
 
     @Override protected void onResume() {
         super.onResume();
+        GlassEnv.get().start(this);
         if (!gatePassed) {
             checkRoot();
             return;
@@ -102,6 +108,7 @@ public class MainActivity extends Activity {
 
     @Override protected void onPause() {
         super.onPause();
+        GlassEnv.get().stop();
         resumed = false;
         h.removeCallbacks(tick);
     }
@@ -121,10 +128,15 @@ public class MainActivity extends Activity {
 
     /** 首屏：没有 root 不让进。第一版就是这个逻辑，原生版做回来。 */
     private View buildGate() {
+        FrameLayout wrap = new FrameLayout(this);
+        wrap.addView(new GlassBg(this), new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
         LinearLayout root = Ui.vbox(this);
-        root.setBackgroundColor(Theme.BG);
         root.setGravity(Gravity.CENTER);
         root.setPadding(Theme.dp(this, 26), 0, Theme.dp(this, 26), 0);
+        wrap.addView(root, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
         LinearLayout card = Ui.card(this);
         card.setGravity(Gravity.CENTER_HORIZONTAL);
@@ -167,7 +179,7 @@ public class MainActivity extends Activity {
         card.addView(retry, rlp);
 
         root.addView(card);
-        return root;
+        return wrap;
     }
 
     private void checkRoot() {
@@ -208,7 +220,9 @@ public class MainActivity extends Activity {
         if (gatePassed) return;
         gatePassed = true;
         resumed = true;
-        setContentView(buildRoot());
+        View main = buildRoot();
+        setContentView(main);
+        Fx.bindTree(main);
         select(0);
         h.removeCallbacks(tick);
         h.postDelayed(tick, 120);
@@ -245,8 +259,13 @@ public class MainActivity extends Activity {
     /* ============ 界面骨架 ============ */
 
     private View buildRoot() {
+        FrameLayout shell = new FrameLayout(this);
+        shell.addView(new GlassBg(this), new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
         LinearLayout root = Ui.vbox(this);
-        root.setBackgroundColor(Theme.BG);
+        shell.addView(root, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
         /* 顶部 */
         LinearLayout head = Ui.hbox(this);
@@ -293,17 +312,14 @@ public class MainActivity extends Activity {
         }
 
         /* 悬浮底部导航：圆角胶囊，浮在内容上方 */
-        tabbar = Ui.hbox(this);
-        GradientDrawable nb = new GradientDrawable();
-        nb.setColor(Theme.CARD);
-        nb.setCornerRadius(Theme.dp(this, 26));
-        nb.setStroke(Math.max(1, Theme.dp(this, 1)), Theme.LINE);
-        tabbar.setBackground(nb);
+        GlassCard nb = new GlassCard(this, LinearLayout.HORIZONTAL);
+        nb.body(Theme.alpha(0xFFFFFF, 0.58f)).specular(1.15f).shadow(1.3f).radiusDp(26);
         try {
-            tabbar.setElevation(Theme.dp(this, 10));
+            nb.setElevation(Theme.dp(this, 6));
         } catch (Throwable ignored) { }
-        tabbar.setPadding(Theme.dp(this, 5), Theme.dp(this, 6),
+        nb.setPadding(Theme.dp(this, 5), Theme.dp(this, 6),
                 Theme.dp(this, 5), Theme.dp(this, 6));
+        tabbar = nb;
 
         String[] names = {"首页", "功率", "参数", "管理", "设置"};
         int[] ic = {R.drawable.ic_tab_home, R.drawable.ic_tab_power, R.drawable.ic_tab_params,
@@ -346,7 +362,7 @@ public class MainActivity extends Activity {
         content.addView(tabbar, tlp);
 
         paintTabs();
-        return root;
+        return shell;
     }
 
     private void select(int idx) {
@@ -373,9 +389,7 @@ public class MainActivity extends Activity {
             } catch (Throwable ignored) { }
             labels[i].setTextColor(c);
             if (tabs[i] != null) {
-                tabs[i].setBackground(on
-                        ? Ui.roundRect(Theme.PRIMARY_S, 18)
-                        : null);
+                tabs[i].setBackground(on ? Ui.glassPill(Theme.alpha(Theme.PRIMARY, 0.14f)) : null);
             }
         }
     }

@@ -37,6 +37,20 @@ public class SettingsPage {
         sub.setPadding(0, Theme.dp(act, 3), 0, Theme.dp(act, 12));
         root.addView(sub);
 
+        /* 界面：光效与触感 */
+        TextView[] is = new TextView[1];
+        LinearLayout c0 = Ui.cardTitled(act, "界面", is);
+        is[0].setText("光效与触感");
+        LinearLayout.LayoutParams l0 = Ui.matchWrap();
+        l0.bottomMargin = Theme.dp(act, 12);
+        root.addView(c0, l0);
+        c0.addView(switchRow("触感反馈", "点击、切页时的震动",
+                FxSettings.haptic, "haptic"));
+        c0.addView(switchRow("光效", "镜面高光随手机倾斜滑动、按钮流光、功率环呼吸",
+                FxSettings.light, "light"));
+        c0.addView(switchRow("动态背景", "背景光团缓慢漂移",
+                FxSettings.motion, "motion"));
+
         /* 模块 */
         TextView[] ms = new TextView[1];
         LinearLayout c1 = Ui.cardTitled(act, "模块", ms);
@@ -105,6 +119,37 @@ public class SettingsPage {
         root.addView(foot, flp);
 
         return sv;
+    }
+
+    /** 一行开关：左标题 + 说明，右原生 Switch */
+    private LinearLayout switchRow(String title, String desc, boolean on, final String key) {
+        LinearLayout row = Ui.hbox(act);
+        row.setPadding(0, Theme.dp(act, 10), 0, Theme.dp(act, 10));
+
+        LinearLayout txt = Ui.vbox(act);
+        txt.addView(Ui.tv(act, title, Theme.FS_BODY, Theme.FG));
+        TextView d = Ui.tv(act, desc, Theme.FS_TINY, Theme.FG3);
+        d.setPadding(0, Theme.dp(act, 2), 0, 0);
+        txt.addView(d);
+        row.addView(txt, new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        final android.widget.Switch sw = new android.widget.Switch(act);
+        sw.setChecked(on);
+        sw.setShowText(false);
+        try {
+            sw.setThumbTintList(android.content.res.ColorStateList.valueOf(Theme.PRIMARY));
+            sw.setTrackTintList(android.content.res.ColorStateList.valueOf(Theme.PRIMARY_S));
+        } catch (Throwable ignored) { }
+        sw.setOnCheckedChangeListener(new android.widget.CompoundButton.OnCheckedChangeListener() {
+            @Override public void onCheckedChanged(android.widget.CompoundButton b, boolean v) {
+                FxSettings.set(act, key, v);
+                Haptics.click(b);
+                MainActivity.toast(v ? "已开启" : "已关闭");
+            }
+        });
+        row.addView(sw);
+        return row;
     }
 
     public void bind(JSONObject o) {

@@ -176,7 +176,7 @@ public class HomePage {
 
         /* 策略行 */
         effLine = Ui.tv(act, "正在读取当前策略…", Theme.FS_TINY, Theme.FG2);
-        effLine.setBackground(Ui.roundRect(Theme.CARD_SUB, Theme.R_SMALL));
+        effLine.setBackground(Ui.glassRect(Theme.CARD_SUB, Theme.R_SMALL));
         Ui.pad(effLine, act, 11, 9, 11, 9);
         LinearLayout.LayoutParams elp = Ui.matchWrap();
         elp.topMargin = Theme.dp(act, 10);
@@ -204,7 +204,7 @@ public class HomePage {
     private TextView addStat(LinearLayout parent, String label, String unit, int idx) {
         LinearLayout box = Ui.vbox(act);
         box.setGravity(Gravity.CENTER);
-        box.setBackground(Ui.roundRect(Theme.CARD_SUB, Theme.R_SMALL));
+        box.setBackground(Ui.glassRect(Theme.CARD_SUB, Theme.R_SMALL));
         Ui.pad(box, act, 2, 9, 2, 8);
 
         TextView v = Ui.num(act, "—", 18f, Theme.FG);
@@ -228,7 +228,7 @@ public class HomePage {
 
     private TextView addChip(LinearLayout parent, String label, int idx) {
         LinearLayout box = Ui.hbox(act);
-        box.setBackground(Ui.roundRect(Theme.CARD_SUB, Theme.R_SMALL));
+        box.setBackground(Ui.glassRect(Theme.CARD_SUB, Theme.R_SMALL));
         Ui.pad(box, act, 9, 7, 9, 7);
         TextView l = Ui.tv(act, label, 10.5f, Theme.FG3);
         box.addView(l);
@@ -414,7 +414,7 @@ public class HomePage {
         LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, Theme.dp(act, 132));
         slp.topMargin = Theme.dp(act, 8);
-        sc.setBackground(Ui.roundRect(Theme.CARD_SUB, Theme.R_SMALL));
+        sc.setBackground(Ui.glassRect(Theme.CARD_SUB, Theme.R_SMALL));
         Ui.pad(sc, act, 10, 8, 10, 8);
         logBox = Ui.tv(act, "读取中…", 10.5f, Theme.FG2);
         logBox.setTypeface(Typeface.MONOSPACE);
@@ -513,6 +513,7 @@ public class HomePage {
         double pw = Fmt.chgPower(o);
         setTextIf(ringPw, pw > 0.05 ? Fmt.f1(pw) : "0.0");
         ring.setPower(pw);
+        ring.setBreathing(pw > 0.2);   // 有功率才呼吸，没在充就停掉动画
         ringApprox.setVisibility(Fmt.powerApprox(o) && pw > 0.2 ? View.VISIBLE : View.GONE);
 
         setTextIf(sSoc, Api.i(o, "soc", -1) >= 0 ? String.valueOf(Api.i(o, "soc", 0)) : "—");

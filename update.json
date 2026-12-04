@@ -2,8 +2,8 @@
   "version": "4.4.7",
   "versionCode": 40407,
   "zipUrl": "https://github.com/aa1702501963-debug/iQOO-gt/releases/download/module-v4.4.7/iqoo_gt_v4.4.7.zip",
-  "changelog": "v4.4.7：充电定时改为「只在真正充电时计时」——拔掉充电器、或充到充电上限已停充时，倒计时自动暂停，剩余时间停在原地，插回继续走。APK v1.3.6：修「管理页看不到充电上限」——卡片建好了没挂到页面上，已补；状态胶囊不再被拉成整条；进主界面后自动校验 /data/adb/iqoo_gt_app 里的脚本版本，发现旧版就重刷并重启正在跑的定时，避免「装了新版还在跑旧逻辑」。",
-  "apkUrl": "https://github.com/aa1702501963-debug/iQOO-gt/releases/download/app-v1.3.6/iqoo_gt_app_v1.3.6.apk",
-  "apkVersion": "1.3.6",
-  "apkVersionCode": 10136
+  "changelog": "APK v1.4.0：界面升级为液态玻璃。卡片、底栏、二级面板全部换成半透明玻璃体，带投影、顶部镜面高光、对角光带、上亮下暗的菲涅尔描边；高光位置由重力传感器驱动，倾斜手机时所有卡片的高光朝同一方向滑动；背景铺五团缓慢漂移的柔光（Android 12 以上再叠一层模糊）。新增触感反馈分级（轻/中/重/成功/拒绝）与光效反馈：手指按到哪里哪里亮一块光斑、按钮按下内缩并提亮、主按钮每 3.4 秒扫一次流光、功率环带光晕并在充电时呼吸、曲线带发光。设置页新增「界面」卡，可单独关闭触感、光效、动态背景。充电逻辑、参数与温度阈值均未改动。模块 v4.4.7：充电定时改为只在真正充电时计时，拔掉充电器自动暂停。",
+  "apkUrl": "https://github.com/aa1702501963-debug/iQOO-gt/releases/download/app-v1.4.0/iqoo_gt_app_v1.4.0.apk",
+  "apkVersion": "1.4.0",
+  "apkVersionCode": 10140
 }

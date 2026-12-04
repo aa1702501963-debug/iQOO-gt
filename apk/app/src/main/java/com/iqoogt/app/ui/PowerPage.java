@@ -105,7 +105,7 @@ public class PowerPage {
             row.addView(txt, tlp);
 
             TextView tag = Ui.tv(act, MODE_TAG[m], 10.5f, Theme.FG3);
-            tag.setBackground(Ui.roundRect(Theme.CARD_SUB, Theme.R_PILL));
+            tag.setBackground(Ui.glassRect(Theme.CARD_SUB, Theme.R_PILL));
             tag.setPadding(Theme.dp(act, 8), Theme.dp(act, 3),
                     Theme.dp(act, 8), Theme.dp(act, 3));
             row.addView(tag);

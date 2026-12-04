@@ -93,12 +93,9 @@ public final class Sheet {
         final LinearLayout box = Ui.vbox(a);
 
         /* ---------- 面板容器 ---------- */
-        final LinearLayout panel = Ui.vbox(a);
-        GradientDrawable bg = new GradientDrawable();
-        bg.setColor(Theme.CARD);
-        float r = Theme.dp(a, 22);
-        bg.setCornerRadii(new float[]{r, r, r, r, 0, 0, 0, 0});
-        panel.setBackground(bg);
+        /* 面板本体也是一块玻璃：更厚一点（body 更实），顶部镜面高光随倾角滑 */
+        final GlassCard panel = new GlassCard(a, LinearLayout.VERTICAL);
+        panel.body(Theme.alpha(0xFFFFFF, 0.80f)).specular(1.2f).shadow(1.4f).radiusDp(22);
         panel.setClickable(true);
 
         /* 抓手 */
@@ -251,7 +248,11 @@ public final class Sheet {
         panel.setAlpha(0.9f);
         panel.animate().translationY(0f).alpha(1f).setDuration(150).start();
 
+        /* 面板内容是后建的，这里补挂一次触感与按压动效 */
+        try { Fx.bindTree(panel); } catch (Throwable ignored) { }
+
         STACK.add(sh);
+        try { Haptics.tick(panel); } catch (Throwable ignored) { }
         if (opt.onMount != null) {
             try { opt.onMount.run(); } catch (Throwable ignored) { }
         }

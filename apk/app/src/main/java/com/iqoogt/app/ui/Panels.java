@@ -692,7 +692,7 @@ public final class Panels {
 
         SwitchRow(Activity a, LinearLayout parent, String title, String desc, boolean checked) {
             LinearLayout row = Ui.hbox(a);
-            row.setBackground(Ui.roundRect(Theme.CARD_SUB, Theme.R_SMALL));
+            row.setBackground(Ui.glassRect(Theme.CARD_SUB, Theme.R_SMALL));
             row.setPadding(Theme.dp(a, 12), Theme.dp(a, 10),
                     Theme.dp(a, 10), Theme.dp(a, 10));
 
@@ -736,7 +736,7 @@ public final class Panels {
             this.deci = deci;
 
             LinearLayout box = Ui.vbox(a);
-            box.setBackground(Ui.roundRect(Theme.CARD_SUB, Theme.R_SMALL));
+            box.setBackground(Ui.glassRect(Theme.CARD_SUB, Theme.R_SMALL));
             box.setPadding(Theme.dp(a, 12), Theme.dp(a, 10),
                     Theme.dp(a, 12), Theme.dp(a, 8));
 

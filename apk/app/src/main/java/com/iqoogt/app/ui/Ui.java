@@ -105,13 +105,21 @@ public final class Ui {
 
     /* ================= 卡片 ================= */
 
-    /** 白卡：圆角 + 1px 描边（不用投影，滚动更轻） */
+    /** 液态玻璃卡：半透明体 + 镜面高光 + 菲涅尔描边 + 柔和投影 */
     public static LinearLayout card(Context c) {
-        LinearLayout l = vbox(c);
-        l.setBackground(roundRect(Theme.CARD, Theme.R_CARD, Theme.LINE));
-        l.setPadding(Theme.dp(c, Theme.PAD_CARD), Theme.dp(c, 14),
+        GlassCard g = new GlassCard(c, LinearLayout.VERTICAL);
+        g.body(Theme.alpha(0xFFFFFF, 0.66f)).specular(1f).shadow(1f);
+        g.setPadding(Theme.dp(c, Theme.PAD_CARD), Theme.dp(c, 14),
                 Theme.dp(c, Theme.PAD_CARD), Theme.dp(c, 14));
-        return l;
+        return g;
+    }
+
+    /** 卡内的小玻璃块（滑轨槽、说明块）：不投影、高光弱 */
+    public static LinearLayout subCard(Context c) {
+        GlassCard g = new GlassCard(c, LinearLayout.VERTICAL);
+        g.body(Theme.alpha(0xFFFFFF, 0.52f)).specular(0.55f).shadow(0f)
+                .radiusDp(Theme.R_SMALL);
+        return g;
     }
 
     /** 带标题的卡：返回卡容器，sub 文本通过 out 拿引用后续更新 */
@@ -145,33 +153,44 @@ public final class Ui {
 
     public static TextView pill(Context c, String text, int fg, int bg) {
         TextView t = tvb(c, text, Theme.FS_TINY, fg);
-        t.setBackground(roundRect(bg, Theme.R_PILL, 0));
-        t.setPadding(Theme.dp(c, 9), Theme.dp(c, 4), Theme.dp(c, 9), Theme.dp(c, 4));
+        t.setBackground(glassPill(bg));
+        t.setPadding(Theme.dp(c, 10), Theme.dp(c, 5), Theme.dp(c, 10), Theme.dp(c, 5));
         return t;
     }
 
     public static void pillStyle(TextView t, int fg, int bg) {
         t.setTextColor(fg);
-        t.setBackground(roundRect(bg, Theme.R_PILL, 0));
+        t.setBackground(glassPill(bg));
+    }
+
+    /** 小胶囊：半透明体 + 上亮下暗的 1px 描边，和玻璃卡同一套语言 */
+    public static android.graphics.drawable.Drawable glassPill(int bg) {
+        android.graphics.drawable.GradientDrawable d = roundRect(bg, Theme.R_PILL, 0);
+        try {
+            d.setStroke(1, Theme.alpha(0xFFFFFF, 0.75f));
+        } catch (Throwable ignored) { }
+        return d;
     }
 
     /* ================= 按钮 ================= */
 
-    /** 主按钮：蓝底白字 */
+    /** 主按钮：渐变蓝底 + 镜面高光 + 周期流光 */
     public static TextView btnPrimary(Context c, String text) {
-        TextView t = tvb(c, text, Theme.FS_SMALL, Theme.ON_PRIMARY);
-        t.setGravity(Gravity.CENTER);
+        FxButton t = new FxButton(c, FxButton.PRIMARY);
+        t.setText(text);
+        t.setTypeface(Theme.bold());
+        t.setTextSize(Theme.FS_SMALL);
         t.setPadding(Theme.dp(c, 14), Theme.dp(c, 11), Theme.dp(c, 14), Theme.dp(c, 11));
-        t.setBackground(ripple(Theme.PRIMARY, Theme.R_SMALL));
         return t;
     }
 
-    /** 次按钮：浅底描边 */
+    /** 次按钮：玻璃质感 */
     public static TextView btnGhost(Context c, String text) {
-        TextView t = tvb(c, text, Theme.FS_SMALL, Theme.FG2);
-        t.setGravity(Gravity.CENTER);
+        FxButton t = new FxButton(c, FxButton.GHOST);
+        t.setText(text);
+        t.setTypeface(Theme.bold());
+        t.setTextSize(Theme.FS_SMALL);
         t.setPadding(Theme.dp(c, 14), Theme.dp(c, 11), Theme.dp(c, 14), Theme.dp(c, 11));
-        t.setBackground(ripple(Theme.CARD_SUB, Theme.R_SMALL));
         return t;
     }
 
@@ -185,10 +204,11 @@ public final class Ui {
 
     /** 危险按钮（结束记录 / 取消） */
     public static TextView btnDanger(Context c, String text) {
-        TextView t = tvb(c, text, Theme.FS_SMALL, Theme.ERR);
-        t.setGravity(Gravity.CENTER);
+        FxButton t = new FxButton(c, FxButton.DANGER);
+        t.setText(text);
+        t.setTypeface(Theme.bold());
+        t.setTextSize(Theme.FS_SMALL);
         t.setPadding(Theme.dp(c, 14), Theme.dp(c, 11), Theme.dp(c, 14), Theme.dp(c, 11));
-        t.setBackground(ripple(Theme.ERR_S, Theme.R_SMALL));
         return t;
     }
 
@@ -197,7 +217,9 @@ public final class Ui {
     public static LinearLayout setrow(Context c, String title, String sub, View.OnClickListener click) {
         LinearLayout row = hbox(c);
         row.setPadding(0, Theme.dp(c, 12), 0, Theme.dp(c, 12));
-        row.setBackground(rippleTransparent());
+        row.setBackground(new RippleDrawable(
+                android.content.res.ColorStateList.valueOf(Theme.alpha(Theme.PRIMARY, 0.10f)),
+                null, null));
 
         TextView t = tv(c, title, Theme.FS_BODY, Theme.FG);
         row.addView(t, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
@@ -233,6 +255,16 @@ public final class Ui {
 
     public static GradientDrawable roundRect(int fill, float radiusDp) {
         return roundRect(fill, radiusDp, 0);
+    }
+
+    /** 卡内浅底块：半透明 + 上亮下暗的 1px 描边，和玻璃卡同一套语言 */
+    public static GradientDrawable glassRect(int fill, float radiusDp) {
+        GradientDrawable d = roundRect(fill, radiusDp, 0);
+        try {
+            d.setStroke(1, Theme.alpha(0xFFFFFF, 0.85f));
+            d.setColor(Theme.alpha(fill, 0.72f));
+        } catch (Throwable ignored) { }
+        return d;
     }
 
     /** drawable 的圆角单位是像素，用系统 density 换算，避免各机型圆角不一致 */
