@@ -3,6 +3,7 @@ package com.iqoogt.app;
 import android.app.Activity;
 import android.content.Context;
 import android.content.res.ColorStateList;
+import android.graphics.Canvas;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
 import android.os.Handler;
@@ -30,6 +31,7 @@ import com.iqoogt.app.ui.GlassBg;
 import com.iqoogt.app.ui.GlassCard;
 import com.iqoogt.app.ui.GlassEnv;
 import com.iqoogt.app.ui.Fx;
+import com.iqoogt.app.ui.LiquidBar;
 import com.iqoogt.app.ui.Ui;
 
 import org.json.JSONObject;
@@ -58,6 +60,12 @@ public class MainActivity extends Activity {
 
     private FrameLayout host;
     private LinearLayout tabbar;
+    private LiquidBar liquidBar;
+    private GlassBg glassBg;
+    private final int[] tabIcons = {R.drawable.ic_tab_home, R.drawable.ic_tab_power,
+            R.drawable.ic_tab_params, R.drawable.ic_tab_manage, R.drawable.ic_tab_settings};
+    private final String[] tabNames = {"首页", "功率", "参数", "管理", "设置"};
+    private int statusInset = 0, navInset = 0;
     private final LinearLayout[] tabs = new LinearLayout[5];
     private final ImageView[] icons = new ImageView[5];
     private final TextView[] labels = new TextView[5];
@@ -84,14 +92,39 @@ public class MainActivity extends Activity {
         super.onCreate(b);
         sRef = new WeakReference<MainActivity>(this);
         com.iqoogt.app.ui.FxSettings.load(this);
-        try {
-            getWindow().setStatusBarColor(Theme.BG);
-            getWindow().setNavigationBarColor(Theme.CARD);
-            getWindow().getDecorView().setSystemUiVisibility(
-                    View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
-        } catch (Throwable ignored) { }
+        applyImmersive();
 
         setContentView(buildGate());
+    }
+
+    /**
+     * 沉浸状态栏：内容铺到状态栏和手势条下面，图标保持深色（浅色界面）。
+     * 页面自己在顶部和底部留出安全距离，不会被系统条盖住。
+     */
+    private void applyImmersive() {
+        try {
+            getWindow().setStatusBarColor(android.graphics.Color.TRANSPARENT);
+            getWindow().setNavigationBarColor(android.graphics.Color.TRANSPARENT);
+            int flags = View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                    | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                    | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+                    | View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
+                    | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+            getWindow().getDecorView().setSystemUiVisibility(flags);
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+                getWindow().setNavigationBarContrastEnforced(false);
+                getWindow().setStatusBarContrastEnforced(false);
+            }
+        } catch (Throwable ignored) { }
+        statusInset = sysInset("status_bar_height");
+        navInset = sysInset("navigation_bar_height");
+    }
+
+    private int sysInset(String name) {
+        try {
+            int id = getResources().getIdentifier(name, "dimen", "android");
+            return id > 0 ? getResources().getDimensionPixelSize(id) : 0;
+        } catch (Throwable ignored) { return 0; }
     }
 
     @Override protected void onResume() {
@@ -223,6 +256,7 @@ public class MainActivity extends Activity {
         View main = buildRoot();
         setContentView(main);
         Fx.bindTree(main);
+        applyInsetsToPages();
         select(0);
         h.removeCallbacks(tick);
         h.postDelayed(tick, 120);
@@ -260,7 +294,8 @@ public class MainActivity extends Activity {
 
     private View buildRoot() {
         FrameLayout shell = new FrameLayout(this);
-        shell.addView(new GlassBg(this), new FrameLayout.LayoutParams(
+        glassBg = new GlassBg(this);
+        shell.addView(glassBg, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
         LinearLayout root = Ui.vbox(this);
@@ -269,7 +304,8 @@ public class MainActivity extends Activity {
 
         /* 顶部 */
         LinearLayout head = Ui.hbox(this);
-        head.setPadding(Theme.dp(this, Theme.PAD_PAGE), Theme.dp(this, 12),
+        head.setPadding(Theme.dp(this, Theme.PAD_PAGE),
+                statusInset + Theme.dp(this, 12),
                 Theme.dp(this, Theme.PAD_PAGE), Theme.dp(this, 8));
 
         LinearLayout titleBox = Ui.vbox(this);
@@ -284,8 +320,8 @@ public class MainActivity extends Activity {
         head.addView(headPill);
         root.addView(head);
 
-        /* 内容区：页面 + 悬浮底栏叠在一起 */
-        FrameLayout content = new FrameLayout(this);
+        /* 内容区：页面 + 悬浮底栏叠在一起；左右滑动切换页面 */
+        SwipeFrame content = new SwipeFrame(this);
         root.addView(content, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
@@ -311,58 +347,130 @@ public class MainActivity extends Activity {
             pages[i].setVisibility(i == 0 ? View.VISIBLE : View.GONE);
         }
 
-        /* 悬浮底部导航：圆角胶囊，浮在内容上方 */
-        GlassCard nb = new GlassCard(this, LinearLayout.HORIZONTAL);
-        nb.body(Theme.alpha(0xFFFFFF, 0.58f)).specular(1.15f).shadow(1.3f).radiusDp(26);
-        try {
-            nb.setElevation(Theme.dp(this, 6));
-        } catch (Throwable ignored) { }
-        nb.setPadding(Theme.dp(this, 5), Theme.dp(this, 6),
-                Theme.dp(this, 5), Theme.dp(this, 6));
-        tabbar = nb;
-
-        String[] names = {"首页", "功率", "参数", "管理", "设置"};
-        int[] ic = {R.drawable.ic_tab_home, R.drawable.ic_tab_power, R.drawable.ic_tab_params,
-                R.drawable.ic_tab_manage, R.drawable.ic_tab_settings};
-        for (int i = 0; i < 5; i++) {
-            final int idx = i;
-            LinearLayout tab = Ui.vbox(this);
-            tab.setGravity(Gravity.CENTER);
-            tab.setPadding(0, 0, 0, 0);
-            tabs[i] = tab;
-
-            ImageView iv = new ImageView(this);
-            iv.setImageResource(ic[i]);
-            tab.addView(iv, new LinearLayout.LayoutParams(
-                    Theme.dp(this, 22), Theme.dp(this, 22)));
-            icons[i] = iv;
-
-            TextView tv = Ui.tv(this, names[i], 10f, Theme.FG3);
-            tv.setGravity(Gravity.CENTER);
-            LinearLayout.LayoutParams tlp2 = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            tlp2.topMargin = Theme.dp(this, 2);
-            tab.addView(tv, tlp2);
-            labels[i] = tv;
-
-            tab.setOnClickListener(new View.OnClickListener() {
-                @Override public void onClick(View v) { select(idx); }
-            });
-            /* 高度撑满底栏：选中背景才会和底栏等高、内容永远垂直居中 */
-            tabbar.addView(tab, new LinearLayout.LayoutParams(0,
-                    ViewGroup.LayoutParams.MATCH_PARENT, 1f));
-        }
+        /* 悬浮底部导航：可拖动的液态玻璃 */
+        liquidBar = new LiquidBar(this);
+        liquidBar.setHost(new LiquidBar.Host() {
+            @Override public void drawBackdrop(Canvas c) {
+                if (liquidBar == null) return;
+                int[] pos = new int[2];
+                liquidBar.getLocationInWindow(pos);
+                c.save();
+                c.translate(-pos[0], -pos[1]);
+                try {
+                    if (glassBg != null) glassBg.draw(c);
+                    if (host != null) host.draw(c);
+                } catch (Throwable ignored) { }
+                c.restore();
+            }
+            @Override public int tabCount() { return 5; }
+            @Override public String label(int i) { return tabNames[i]; }
+            @Override public android.graphics.drawable.Drawable icon(int i) {
+                return getResources().getDrawable(tabIcons[i]);
+            }
+            @Override public int current() { return cur; }
+            @Override public void onSelect(int i) { select(i); }
+        });
 
         FrameLayout.LayoutParams tlp = new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, Theme.dp(this, 64));
         tlp.gravity = Gravity.BOTTOM;
         tlp.leftMargin = Theme.dp(this, 12);
         tlp.rightMargin = Theme.dp(this, 12);
-        tlp.bottomMargin = Theme.dp(this, 12);
-        content.addView(tabbar, tlp);
+        tlp.bottomMargin = Theme.dp(this, 12) + navInset;
+        content.addView(liquidBar, tlp);
+
+        /* 页面滚动时告诉底栏：背后的内容变了，折射要重算 */
+        for (int i = 0; i < pages.length; i++) {
+            final View pg = pages[i];
+            if (pg instanceof android.widget.ScrollView) {
+                ((android.widget.ScrollView) pg).setOnScrollChangeListener(
+                        new View.OnScrollChangeListener() {
+                            @Override public void onScrollChange(View v, int x, int y, int ox, int oy) {
+                                if (liquidBar != null) liquidBar.markBackdropChanged();
+                            }
+                        });
+            }
+        }
+
+        /* 内容区左右滑动切换页面 */
+        attachSwipe(content);
 
         paintTabs();
         return shell;
+    }
+
+    /* ============ 左右滑动切页 ============ */
+
+    private void attachSwipe(View v) { /* 逻辑在 SwipeFrame 里，onSwipe 回调到这里 */ }
+
+    private void onSwipe(int dir) {
+        int to = cur + dir;
+        if (to < 0 || to > 4) return;
+        select(to);
+    }
+
+    /** 内容区：只在"横向位移明显大于纵向"时拦截，子页的上下滚动不受影响 */
+    private final class SwipeFrame extends FrameLayout {
+        private float downX, downY;
+        private boolean dragging;
+
+        SwipeFrame(android.content.Context c) { super(c); }
+
+        @Override
+        public boolean onInterceptTouchEvent(android.view.MotionEvent e) {
+            int act = e.getActionMasked();
+            if (act == android.view.MotionEvent.ACTION_DOWN) {
+                downX = e.getX();
+                downY = e.getY();
+                dragging = false;
+            } else if (act == android.view.MotionEvent.ACTION_MOVE) {
+                if (!dragging) {
+                    float dx = e.getX() - downX, dy = e.getY() - downY;
+                    int slop = android.view.ViewConfiguration.get(this.getContext())
+                            .getScaledTouchSlop();
+                    if (Math.abs(dx) > slop * 2 && Math.abs(dx) > Math.abs(dy) * 1.6f) {
+                        dragging = true;
+                        return true;
+                    }
+                }
+            }
+            return super.onInterceptTouchEvent(e);
+        }
+
+        @Override
+        public boolean onTouchEvent(android.view.MotionEvent e) {
+            int act = e.getActionMasked();
+            if (act == android.view.MotionEvent.ACTION_UP) {
+                if (dragging) {
+                    dragging = false;
+                    float dx = e.getX() - downX;
+                    int slop = android.view.ViewConfiguration.get(this.getContext())
+                            .getScaledTouchSlop();
+                    if (Math.abs(dx) > Theme.dp(this.getContext(), 56)) {
+                        onSwipe(dx < 0 ? 1 : -1);
+                    }
+                    return true;
+                }
+            } else if (act == android.view.MotionEvent.ACTION_CANCEL) {
+                dragging = false;
+            }
+            return super.onTouchEvent(e);
+        }
+    }
+
+    /** 沉浸后页面底部要让出手势条那一条 */
+    private void applyInsetsToPages() {
+        if (navInset <= 0) return;
+        for (int i = 0; i < pages.length; i++) {
+            View pg = pages[i];
+            if (pg == null) continue;
+            View target = pg;
+            if (pg instanceof android.widget.ScrollView && ((android.widget.ScrollView) pg).getChildCount() > 0) {
+                target = ((android.widget.ScrollView) pg).getChildAt(0);
+            }
+            target.setPadding(target.getPaddingLeft(), target.getPaddingTop(),
+                    target.getPaddingRight(), target.getPaddingBottom() + navInset);
+        }
     }
 
     private void select(int idx) {
@@ -381,7 +489,9 @@ public class MainActivity extends Activity {
     }
 
     private void paintTabs() {
+        if (liquidBar != null) liquidBar.setCurrent(cur, true);
         for (int i = 0; i < 5; i++) {
+            if (tabs[i] == null) continue;
             boolean on = i == cur;
             int c = on ? Theme.PRIMARY : Theme.FG3;
             try {
@@ -400,6 +510,7 @@ public class MainActivity extends Activity {
         @Override public void run() {
             if (!resumed) return;
             poll();
+            if (liquidBar != null) liquidBar.pokeLens();   // 背景光团在动，折射要跟上
             h.postDelayed(this, 3000);
         }
     };
