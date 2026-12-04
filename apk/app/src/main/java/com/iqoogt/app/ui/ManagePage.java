@@ -48,6 +48,8 @@ public class ManagePage {
     private TextView limitNow, limitVal;
     private SeekBar limitBar;
     private boolean limitDragging = false;
+    private int lastLim = -1;                 // 上次从服务端读到的上限
+    private long limitTouchedAt = 0;          // 用户最后一次动滑块的时间
 
     public ManagePage(Activity a) { this.act = a; }
 
@@ -218,7 +220,10 @@ public class ManagePage {
                 limitVal.setText(String.valueOf(50 + p));
             }
             @Override public void onStartTrackingTouch(SeekBar sb) { limitDragging = true; }
-            @Override public void onStopTrackingTouch(SeekBar sb) { limitDragging = false; }
+            @Override public void onStopTrackingTouch(SeekBar sb) {
+                limitDragging = false;
+                limitTouchedAt = System.currentTimeMillis();
+            }
         });
 
         LinearLayout actions = Ui.hbox(act);
@@ -281,12 +286,17 @@ public class ManagePage {
         if (o == null || limitBar == null) return;
         int lim = Api.i(o, "socLimit", 0);
         if (lim != 0 && (lim < 50 || lim > 100)) lim = 0;
-        if (!limitDragging) {
+        /* 只有服务端真的变了、或者用户已经很久没碰滑块，才把滑块同步过去；
+           否则刚拖完就被旧值弹回去（回闪） */
+        boolean changed = lim != lastLim;
+        boolean idle = System.currentTimeMillis() - limitTouchedAt > 10000;
+        if (!limitDragging && (changed || idle)) {
             int want = lim > 0 ? lim : 80;
             int p = want - 50;
             if (limitBar.getProgress() != p) limitBar.setProgress(p);
             HomePage.setTextIf(limitVal, String.valueOf(want));
         }
+        lastLim = lim;
         if (lim > 0) {
             if (Api.i(o, "socHold", 0) == 1) HomePage.setTextIf(limitNow, "已到 " + lim + "%，已停充");
             else if (Api.i(o, "mode", 4) == 4) HomePage.setTextIf(limitNow, "原厂档不生效");

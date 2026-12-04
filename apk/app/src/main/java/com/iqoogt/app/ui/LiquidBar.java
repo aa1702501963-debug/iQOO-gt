@@ -67,7 +67,11 @@ public class LiquidBar extends View {
     private float radius, pillRadius;
     private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint bmp = new Paint(Paint.FILTER_BITMAP_FLAG);   // 放大位图时做双线性过滤，磨砂才柔
-    private static final float S = 4f;                               // 折射贴图缩放：1/4 分辨率
+    private static final float S = 4f;
+    private int snapY0 = 0;                             // 采样贴图里"底栏顶边"对应的行
+    /* 采样范围比底栏本身高出一截：底栏上方的内容也会被折叠进玻璃里，
+       这样即使页面滚到底、底栏背后是空白，玻璃里仍然有东西可折射 */
+    private static final int EXTRA_DP = 44;                               // 折射贴图缩放：1/4 分辨率
     private final RectF rect = new RectF();
     private final RectF pill = new RectF();
     private final Rect src = new Rect();
@@ -222,7 +226,9 @@ public class LiquidBar extends View {
     private void buildSnap() {
         int w = getWidth(), hgt = getHeight();
         if (w <= 0 || hgt <= 0 || host == null) return;
-        int sw = Math.max(1, (int) (w / S)), sh = Math.max(1, (int) (hgt / S));
+        int ex = Theme.dp(getContext(), EXTRA_DP);
+        int sw = Math.max(1, (int) (w / S)), sh = Math.max(1, (int) ((hgt + ex) / S));
+        snapY0 = (int) (ex / S);
         if (snap == null || snap.getWidth() != sw || snap.getHeight() != sh) {
             if (snap != null) snap.recycle();
             snap = Bitmap.createBitmap(sw, sh, Bitmap.Config.ARGB_8888);
@@ -236,6 +242,7 @@ public class LiquidBar extends View {
         Canvas c = snapCanvas;
         c.save();
         c.scale(1f / S, 1f / S);
+        c.translate(0, ex);
         try {
             host.drawBackdrop(c);
         } catch (Throwable ignored) { }
@@ -258,7 +265,7 @@ public class LiquidBar extends View {
             // 采样点向中心靠拢，边缘内容被压缩折叠
             float sampleX = x + (w * 0.5f - (x + step * 0.5f)) * k * 0.62f;
             float sx = sampleX / S;
-            src.set((int) sx, 0, (int) Math.max(sx + 1, sx + step / S + 0.6f), sh);
+            src.set((int) sx, snapY0, (int) Math.max(sx + 1, sx + step / S + 0.6f), sh);
             dst.set(x, 0, x + step + 0.4f, hgt);
             lc.drawBitmap(snap, src, dst, bmp);
         }
@@ -266,13 +273,13 @@ public class LiquidBar extends View {
         float band = Theme.dp(getContext(), 12f);
         for (float y = 0; y < band; y += 2f) {
             float t = 1f - y / band;
-            float sy = (y + band * t * 0.8f) / S;
-            src.set(0, (int) sy, sw, (int) Math.max(sy + 1, sy + 1.2f));
+            float sy = snapY0 + (y + band * t * 0.8f) / S;
+            src.set(0, (int) sy, sw, (int) Math.min(sh, Math.max(sy + 1, sy + 1.2f)));
             dst.set(0, y, w, y + 2.4f);
             lc.drawBitmap(snap, src, dst, bmp);
             float y2 = hgt - y - 2f;
-            float sy2 = (hgt - (y + band * t * 0.8f)) / S;
-            src.set(0, (int) Math.max(0, sy2 - 1), sw, (int) Math.max(sy2, 1));
+            float sy2 = snapY0 + (hgt - (y + band * t * 0.8f)) / S;
+            src.set(0, (int) Math.max(0, sy2 - 1), sw, (int) Math.min(sh, Math.max(sy2, 1)));
             dst.set(0, y2, w, y2 + 2.4f);
             lc.drawBitmap(snap, src, dst, bmp);
         }
@@ -313,6 +320,39 @@ public class LiquidBar extends View {
         p.reset();
         p.setAntiAlias(true);
         p.setColor(Theme.alpha(0xFFFFFF, 0.26f));
+        cv.drawRect(rect, p);
+
+        /* 3d. 玻璃自带的体积：上亮下暗的整片渐变 + 两团缓慢流动的柔光。
+               这些不依赖背后有没有内容，任何时候都看得出是一块活的玻璃。 */
+        p.reset();
+        p.setAntiAlias(true);
+        p.setShader(new LinearGradient(0, 0, 0, hgt,
+                new int[]{
+                        Theme.alpha(0xFFFFFF, 0.34f),
+                        Theme.alpha(0xFFFFFF, 0.04f),
+                        Theme.alpha(0x2B3F7A, 0.13f)},
+                new float[]{0f, 0.5f, 1f}, Shader.TileMode.CLAMP));
+        cv.drawRect(rect, p);
+
+        long ms = System.currentTimeMillis();
+        float ph = (ms % 9000L) / 9000f * 6.2832f;
+        p.reset();
+        p.setAntiAlias(true);
+        p.setShader(new RadialGradient(
+                w * (0.24f + 0.16f * (float) Math.sin(ph)),
+                hgt * (0.30f + 0.10f * (float) Math.cos(ph)),
+                Math.max(w, hgt) * 0.42f,
+                new int[]{Theme.alpha(0xFFFFFF, 0.40f), Theme.alpha(0xFFFFFF, 0f)},
+                null, Shader.TileMode.CLAMP));
+        cv.drawRect(rect, p);
+        p.reset();
+        p.setAntiAlias(true);
+        p.setShader(new RadialGradient(
+                w * (0.74f + 0.16f * (float) Math.cos(ph * 0.8f)),
+                hgt * (0.72f + 0.10f * (float) Math.sin(ph * 0.8f)),
+                Math.max(w, hgt) * 0.40f,
+                new int[]{Theme.alpha(0x35D6FF, 0.22f), Theme.alpha(0x35D6FF, 0f)},
+                null, Shader.TileMode.CLAMP));
         cv.drawRect(rect, p);
 
         /* 4. 镜面高光 + 对角光带（随倾角滑） */
@@ -367,9 +407,9 @@ public class LiquidBar extends View {
             path.addRoundRect(pill, pillRadius, pillRadius, Path.Direction.CW);
             cv.clipPath(path);
             float zoom = 1.4f + 0.25f * stretch;
-            float scx = pill.centerX() / S, scy = pill.centerY() / S;
+            float scx = pill.centerX() / S, scy = snapY0 + pill.centerY() / S;
             float halfW = pill.width() / S / zoom * 0.5f, halfH = pill.height() / S / zoom * 0.5f;
-            src.set(Math.max(0, (int) (scx - halfW)), Math.max(0, (int) (scy - halfH)),
+            src.set(Math.max(0, (int) (scx - halfW)), Math.max(snapY0, (int) (scy - halfH)),
                     Math.min(snap.getWidth(), (int) (scx + halfW) + 1),
                     Math.min(snap.getHeight(), (int) (scy + halfH) + 1));
             cv.drawBitmap(snap, src, pill, bmp);
@@ -453,8 +493,10 @@ public class LiquidBar extends View {
             cv.drawText(s, tx - tw * 0.5f, ty, p);
         }
 
-        /* 拖动时把当前格高亮交给胶囊 */
-        if (cur < 0) return;
+        /* 光在慢慢流：只要窗口可见且光效开着，就继续下一帧 */
+        if (FxSettings.light && getWindowVisibility() == View.VISIBLE) {
+            postInvalidateDelayed(60);
+        }
     }
 
     @Override

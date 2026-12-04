@@ -38,7 +38,11 @@ public class HomePage {
 
     /* 曲线卡 */
     private ChartView chart;
-    private TextView chartState, recBtn, recNote;
+    private TextView chartState, recBtn, recNote, recViewBtn, recZoomBtn;
+    private LinearLayout recWinRow;
+    private android.widget.SeekBar recWinBar;
+    private long recZoomSpan = 0;      // 0 = 看整段记录；>0 = 只看这么多毫秒的窗口
+    private float recWinPos = 0f;       // 窗口在整段里的位置 0..1
     private TextView mPin, mMax, mAvg, mSoc0, mSoc1;
 
     /* 日志卡 */
@@ -352,11 +356,63 @@ public class HomePage {
             @Override public void onClick(View v) { toggleRec(); }
         });
         recRow.addView(recBtn);
+
+        recViewBtn = Ui.btnSmall(act, "回到实时");
+        recViewBtn.setVisibility(View.GONE);
+        recViewBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                if (rec.isEmpty()) return;
+                recView = !recView;
+                refreshRecUi();
+                redrawChart();
+            }
+        });
+        LinearLayout.LayoutParams vlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        vlp.leftMargin = Theme.dp(act, 8);
+        recRow.addView(recViewBtn, vlp);
+
         recNote = Ui.tv(act, "点「开始记录」，手动结束，不限时长", Theme.FS_TINY, Theme.FG3);
         LinearLayout.LayoutParams nlp = new LinearLayout.LayoutParams(0,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
         nlp.leftMargin = Theme.dp(act, 9);
         recRow.addView(recNote, nlp);
+
+        /* 记录窗口：整段太长时，可以只看局部并左右平移 */
+        recWinRow = Ui.hbox(act);
+        recWinRow.setVisibility(View.GONE);
+        LinearLayout.LayoutParams wlp = Ui.matchWrap();
+        wlp.topMargin = Theme.dp(act, 6);
+        card.addView(recWinRow, wlp);
+        recZoomBtn = Ui.btnSmall(act, "看局部");
+        recZoomBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                recZoomSpan = recZoomSpan > 0 ? 0 : 180_000L;
+                refreshRecUi();
+                redrawChart();
+            }
+        });
+        recWinRow.addView(recZoomBtn);
+        recWinBar = new android.widget.SeekBar(act);
+        recWinBar.setMax(1000);
+        recWinBar.setProgress(1000);
+        try {
+            recWinBar.setProgressTintList(android.content.res.ColorStateList.valueOf(Theme.PRIMARY));
+            recWinBar.setThumbTintList(android.content.res.ColorStateList.valueOf(Theme.PRIMARY));
+        } catch (Throwable ignored) { }
+        recWinBar.setOnSeekBarChangeListener(new android.widget.SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(android.widget.SeekBar sb, int p, boolean u) {
+                if (!u) return;
+                recWinPos = p / 1000f;
+                redrawChart();
+            }
+            @Override public void onStartTrackingTouch(android.widget.SeekBar sb) { }
+            @Override public void onStopTrackingTouch(android.widget.SeekBar sb) { }
+        });
+        LinearLayout.LayoutParams wblp = new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        wblp.leftMargin = Theme.dp(act, 8);
+        recWinRow.addView(recWinBar, wblp);
 
         /* 5 个指标 */
         LinearLayout meta = Ui.hbox(act);
@@ -473,14 +529,44 @@ public class HomePage {
     }
 
     private void redrawChart() {
-        if (recActive || recView) {
-            chart.setRecord(rec, recStart, recActive ? System.currentTimeMillis() : recEnd);
-            setTextIf(chartState, recActive ? "记录中 · 不限时长" : "本次记录 · " + Fmt.dur(recEnd - recStart));
+        boolean showRec = (recActive || recView) && !rec.isEmpty();
+        if (showRec) {
+            long t0 = recStart;
+            long t1 = recActive ? System.currentTimeMillis() : recEnd;
+            if (t1 <= t0) t1 = t0 + 1000;
+            long span = t1 - t0;
+            if (recZoomSpan > 0 && span > recZoomSpan) {
+                long start = t0 + (long) ((span - recZoomSpan) * recWinPos);
+                t0 = start;
+                t1 = start + recZoomSpan;
+            }
+            chart.setRecord(rec, t0, t1);
+            String base = recActive ? "记录中 · 不限时长" : "本次记录 · " + Fmt.dur(recEnd - recStart);
+            setTextIf(chartState, recZoomSpan > 0 ? base + " · 局部" : base + " · 全部");
             updateMetrics(rec);
         } else {
             chart.setLive(live);
             setTextIf(chartState, "最近 2 分钟");
             updateMetrics(live);
+        }
+        refreshRecUi();
+    }
+
+    /** 「查看记录 / 回到实时」与窗口控件的可见性和文案 */
+    private void refreshRecUi() {
+        if (recViewBtn != null) {
+            boolean has = !rec.isEmpty();
+            recViewBtn.setVisibility(has ? View.VISIBLE : View.GONE);
+            setTextIf(recViewBtn, recView ? "回到实时" : "查看记录");
+        }
+        if (recWinRow != null) {
+            boolean show = recView && rec.size() > 40;
+            recWinRow.setVisibility(show ? View.VISIBLE : View.GONE);
+            if (recZoomBtn != null) setTextIf(recZoomBtn, recZoomSpan > 0 ? "看全部" : "看局部");
+            if (recWinBar != null) {
+                int want = Math.round(recWinPos * 1000f);
+                if (recWinBar.getProgress() != want) recWinBar.setProgress(want);
+            }
         }
     }
 
