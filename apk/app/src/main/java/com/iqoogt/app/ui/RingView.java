@@ -116,14 +116,12 @@ public class RingView extends View {
         if (size <= 0) return;
 
         float stroke = size * SW_RATIO;
-        float inset = stroke / 2f + size * 0.02f;
+        float inset = stroke / 2f + size * 0.075f;   // 给外圈柔光留位置，避免被 View 边界裁成方边
         arcRect.set((w - size) / 2f + inset, (h - size) / 2f + inset,
                 (w + size) / 2f - inset, (h + size) / 2f - inset);
 
         bgPaint.setStrokeWidth(stroke);
-        bgPaint.setColor(Theme.alpha(0xFFFFFF, 0.85f));   // 玻璃上的底环：亮一点
-        cv.drawArc(arcRect, 0, 360, false, bgPaint);
-        bgPaint.setColor(Theme.LINE);
+        bgPaint.setColor(Theme.alpha(Theme.LINE, 0.85f));
         cv.drawArc(arcRect, 0, 360, false, bgPaint);
 
         if (progress <= 0.001f) return;
@@ -134,13 +132,19 @@ public class RingView extends View {
                     new int[]{0xFF5B8DFF, 0xFF2F6BFF, 0xFF1FA9C9},
                     new float[]{0f, 0.55f, 1f}, Shader.TileMode.CLAMP);
         }
-        /* 光晕：同一段弧加宽 + 模糊，透明度随呼吸起伏 */
-        glowPaint.setStrokeWidth(stroke * 1.9f);
+        /* 光晕：三层由宽到窄的柔边弧，透明度随呼吸起伏。
+           外扩量被限制在 inset 以内，不会被 View 边界切出方形硬边。 */
+        float k = FxSettings.light ? (0.75f + 0.55f * breath) : 0.45f;
         glowPaint.setShader(shader);
-        glowPaint.setAlpha(Math.round(255 * (FxSettings.light ? 0.22f + 0.20f * breath : 0.12f)));
         glowPaint.setMaskFilter(new android.graphics.BlurMaskFilter(
-                stroke * 0.75f, android.graphics.BlurMaskFilter.Blur.NORMAL));
-        cv.drawArc(arcRect, -90f, 360f * progress, false, glowPaint);
+                stroke * 0.26f, android.graphics.BlurMaskFilter.Blur.NORMAL));
+        float[] gw = {1.85f, 1.5f, 1.2f};
+        float[] ga = {0.07f, 0.11f, 0.16f};
+        for (int i = 0; i < 3; i++) {
+            glowPaint.setStrokeWidth(stroke * gw[i]);
+            glowPaint.setAlpha(Math.round(255 * ga[i] * k));
+            cv.drawArc(arcRect, -90f, 360f * progress, false, glowPaint);
+        }
         glowPaint.setMaskFilter(null);
 
         fgPaint.setStrokeWidth(stroke);

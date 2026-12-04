@@ -126,7 +126,7 @@ public class HomePage {
 
         ring = new RingView(act);
         FrameLayout.LayoutParams ringLp = new FrameLayout.LayoutParams(
-                Theme.dp(act, 176), Theme.dp(act, 176));
+                Theme.dp(act, 190), Theme.dp(act, 190));
         ringLp.gravity = Gravity.CENTER;
         ringBox.addView(ring, ringLp);
 

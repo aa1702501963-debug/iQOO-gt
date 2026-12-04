@@ -241,7 +241,7 @@ public class LiquidBar extends View {
         /* 逐条重采样：边缘采样点往中心收，形成凸透镜的折叠感 */
         Canvas lc = new Canvas(lens);
         lc.drawColor(Color.TRANSPARENT, PorterDuff.Mode.CLEAR);
-        float edge = Theme.dp(getContext(), 13f);
+        float edge = Theme.dp(getContext(), 17f);
         float step = 2f;
         Rect src = new Rect();
         RectF dst = new RectF();
@@ -253,14 +253,14 @@ public class LiquidBar extends View {
                 k = t * t;
             }
             // 采样点向中心靠拢，边缘内容被压缩折叠
-            float sampleX = x + (w * 0.5f - (x + step * 0.5f)) * k * 0.42f;
+            float sampleX = x + (w * 0.5f - (x + step * 0.5f)) * k * 0.62f;
             float sx = sampleX / 3f;
             src.set((int) sx, 0, (int) Math.max(sx + 1, sx + step / 3f + 0.6f), sh);
             dst.set(x, 0, x + step + 0.4f, hgt);
             lc.drawBitmap(snap, src, dst, null);
         }
         /* 上下两条边：再压一层上下镜像带，让上下缘也有折射 */
-        float band = Theme.dp(getContext(), 9f);
+        float band = Theme.dp(getContext(), 12f);
         for (float y = 0; y < band; y += 2f) {
             float t = 1f - y / band;
             float sy = (y + band * t * 0.8f) / 3f;
@@ -291,10 +291,10 @@ public class LiquidBar extends View {
         /* 1. 投影 */
         p.reset();
         p.setAntiAlias(true);
-        p.setColor(Theme.alpha(0x1B3A8C, 0.16f));
+        p.setColor(Theme.alpha(0x1B3A8C, 0.22f));
         p.setMaskFilter(new android.graphics.BlurMaskFilter(
-                Theme.dp(getContext(), 9f), android.graphics.BlurMaskFilter.Blur.NORMAL));
-        cv.drawRoundRect(new RectF(Theme.dp(getContext(), 2f), Theme.dp(getContext(), 7f),
+                Theme.dp(getContext(), 12f), android.graphics.BlurMaskFilter.Blur.NORMAL));
+        cv.drawRoundRect(new RectF(Theme.dp(getContext(), 3f), Theme.dp(getContext(), 9f),
                 w - Theme.dp(getContext(), 2f), hgt), radius, radius, p);
         p.setMaskFilter(null);
 
@@ -306,11 +306,48 @@ public class LiquidBar extends View {
         cv.clipPath(path);
         if (lens != null) cv.drawBitmap(lens, 0, 0, null);
 
-        /* 3. tint：让玻璃偏白，文字才清楚 */
+        /* 3. tint：只带一点点白，背后的颜色要透出来才像玻璃 */
         p.reset();
         p.setAntiAlias(true);
-        p.setColor(Theme.alpha(0xFFFFFF, 0.46f));
+        p.setColor(Theme.alpha(0xFFFFFF, 0.20f));
         cv.drawRect(rect, p);
+
+        /* 3b. 玻璃厚度：靠边一圈内阴影（下/右更深），中间留空 —— 凸透镜的体积感 */
+        p.reset();
+        p.setAntiAlias(true);
+        p.setStyle(Paint.Style.STROKE);
+        float thick = Theme.dp(getContext(), 13f);
+        p.setStrokeWidth(thick);
+        rect.set(thick * 0.5f, thick * 0.5f, w - thick * 0.5f, hgt - thick * 0.5f);
+        p.setShader(new LinearGradient(0, 0, w * 0.25f, hgt,
+                new int[]{
+                        Theme.alpha(0xFFFFFF, 0.30f),
+                        Theme.alpha(0x6E86C8, 0.06f),
+                        Theme.alpha(0x2B3F7A, 0.20f)},
+                new float[]{0f, 0.45f, 1f}, Shader.TileMode.CLAMP));
+        cv.drawRoundRect(rect, radius - thick * 0.5f, radius - thick * 0.5f, p);
+        p.setShader(null);
+        p.setStyle(Paint.Style.FILL);
+        rect.set(0, 0, w, hgt);
+
+        /* 3c. 顶部内缘一条亮线 + 底部内缘一条暗线：玻璃的棱 */
+        p.reset();
+        p.setAntiAlias(true);
+        p.setStyle(Paint.Style.STROKE);
+        p.setStrokeWidth(Math.max(1f, Theme.dp(getContext(), 1.4f)));
+        rect.set(Theme.dp(getContext(), 3f), Theme.dp(getContext(), 3f),
+                w - Theme.dp(getContext(), 3f), hgt - Theme.dp(getContext(), 3f));
+        p.setShader(new LinearGradient(0, 0, 0, hgt,
+                new int[]{
+                        Theme.alpha(0xFFFFFF, 0.85f),
+                        Theme.alpha(0xFFFFFF, 0.10f),
+                        Theme.alpha(0x2B3F7A, 0.22f)},
+                new float[]{0f, 0.35f, 1f}, Shader.TileMode.CLAMP));
+        cv.drawRoundRect(rect, radius - Theme.dp(getContext(), 3f),
+                radius - Theme.dp(getContext(), 3f), p);
+        p.setShader(null);
+        p.setStyle(Paint.Style.FILL);
+        rect.set(0, 0, w, hgt);
 
         /* 4. 镜面高光 + 对角光带（随倾角滑） */
         if (fx) {
@@ -345,10 +382,10 @@ public class LiquidBar extends View {
         p.setAntiAlias(true);
         p.setStyle(Paint.Style.STROKE);
         p.setStrokeWidth(Theme.dp(getContext(), 1.2f));
-        p.setColor(Theme.alpha(0x35D6FF, 0.30f));
+        p.setColor(Theme.alpha(0x35D6FF, 0.46f));
         rect.inset(Theme.dp(getContext(), 1.6f), Theme.dp(getContext(), 1.6f));
         cv.drawRoundRect(rect, radius, radius, p);
-        p.setColor(Theme.alpha(0xFF4FD8, 0.22f));
+        p.setColor(Theme.alpha(0xFF4FD8, 0.34f));
         rect.inset(Theme.dp(getContext(), 1.4f), Theme.dp(getContext(), 1.4f));
         cv.drawRoundRect(rect, radius, radius, p);
         rect.set(0, 0, w, hgt);
@@ -410,10 +447,15 @@ public class LiquidBar extends View {
             float near = 1f - Math.min(1f, Math.abs(selPos - i));   // 胶囊离这格多近
             int color = Theme.mix(Theme.FG3, Theme.PRIMARY, near);
             float iconSize = Theme.dp(getContext(), 22f) * (1f + 0.06f * near);
+            float textSize = Theme.sp(getContext(), 10f) * (1f + 0.04f * near);
+            float gap = Theme.dp(getContext(), 3f);
+            /* 图标 + 间距 + 文字视觉高度，整块在底栏里垂直居中 */
+            float blockH = iconSize + gap + textSize;
+            float top = hgt * 0.5f - blockH * 0.5f;
             Drawable d = host.icon(i);
             if (d != null) {
-                d.setBounds((int) (tx - iconSize * 0.5f), (int) (hgt * 0.5f - iconSize - Theme.dp(getContext(), 1f)),
-                        (int) (tx + iconSize * 0.5f), (int) (hgt * 0.5f - Theme.dp(getContext(), 1f)));
+                d.setBounds((int) (tx - iconSize * 0.5f), (int) top,
+                        (int) (tx + iconSize * 0.5f), (int) (top + iconSize));
                 d.mutate();
                 d.setColorFilter(new PorterDuffColorFilter(color, PorterDuff.Mode.SRC_IN));
                 d.draw(cv);
@@ -421,11 +463,11 @@ public class LiquidBar extends View {
             p.reset();
             p.setAntiAlias(true);
             p.setColor(color);
-            p.setTextSize(Theme.sp(getContext(), 10f) * (1f + 0.04f * near));
+            p.setTextSize(textSize);
             p.setTypeface(near > 0.5f ? Theme.bold() : Theme.medium());
             String s = host.label(i);
             float tw = p.measureText(s);
-            float ty = hgt * 0.5f + Theme.dp(getContext(), 9f);
+            float ty = top + iconSize + gap + textSize * 0.88f;   // 中文基线
             cv.drawText(s, tx - tw * 0.5f, ty, p);
         }
 

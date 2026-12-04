@@ -460,7 +460,6 @@ public class MainActivity extends Activity {
 
     /** 沉浸后页面底部要让出手势条那一条 */
     private void applyInsetsToPages() {
-        if (navInset <= 0) return;
         for (int i = 0; i < pages.length; i++) {
             View pg = pages[i];
             if (pg == null) continue;
@@ -468,8 +467,9 @@ public class MainActivity extends Activity {
             if (pg instanceof android.widget.ScrollView && ((android.widget.ScrollView) pg).getChildCount() > 0) {
                 target = ((android.widget.ScrollView) pg).getChildAt(0);
             }
+            /* 底部只留手势条 + 一点余量：内容会滚到底栏下面，被玻璃折射到 */
             target.setPadding(target.getPaddingLeft(), target.getPaddingTop(),
-                    target.getPaddingRight(), target.getPaddingBottom() + navInset);
+                    target.getPaddingRight(), Theme.dp(this, 20) + navInset);
         }
     }
 
