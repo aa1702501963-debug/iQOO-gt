@@ -424,6 +424,8 @@ public class MainActivity extends Activity {
                 downY = e.getY();
                 dragging = false;
             } else if (act == android.view.MotionEvent.ACTION_MOVE) {
+                /* 手指在底栏上：那是底栏自己的拖动手势，别抢 */
+                if (liquidBar != null && e.getY() >= liquidBar.getTop()) return false;
                 if (!dragging) {
                     float dx = e.getX() - downX, dy = e.getY() - downY;
                     int slop = android.view.ViewConfiguration.get(this.getContext())
@@ -467,9 +469,9 @@ public class MainActivity extends Activity {
             if (pg instanceof android.widget.ScrollView && ((android.widget.ScrollView) pg).getChildCount() > 0) {
                 target = ((android.widget.ScrollView) pg).getChildAt(0);
             }
-            /* 底部只留手势条 + 一点余量：内容会滚到底栏下面，被玻璃折射到 */
+            /* 底部留出底栏高度 + 间距，最后一个控件不会被底栏压住 */
             target.setPadding(target.getPaddingLeft(), target.getPaddingTop(),
-                    target.getPaddingRight(), Theme.dp(this, 20) + navInset);
+                    target.getPaddingRight(), Theme.dp(this, 92) + navInset);
         }
     }
 

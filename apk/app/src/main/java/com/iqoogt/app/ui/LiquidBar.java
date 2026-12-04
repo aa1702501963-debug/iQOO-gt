@@ -66,8 +66,11 @@ public class LiquidBar extends View {
 
     private float radius, pillRadius;
     private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint bmp = new Paint(Paint.FILTER_BITMAP_FLAG);   // 放大位图时做双线性过滤，磨砂才柔
+    private static final float S = 4f;                               // 折射贴图缩放：1/4 分辨率
     private final RectF rect = new RectF();
     private final RectF pill = new RectF();
+    private final Rect src = new Rect();
     private final Path path = new Path();
     private final Handler h = new Handler(Looper.getMainLooper());
 
@@ -219,7 +222,7 @@ public class LiquidBar extends View {
     private void buildSnap() {
         int w = getWidth(), hgt = getHeight();
         if (w <= 0 || hgt <= 0 || host == null) return;
-        int sw = Math.max(1, w / 3), sh = Math.max(1, hgt / 3);
+        int sw = Math.max(1, (int) (w / S)), sh = Math.max(1, (int) (hgt / S));
         if (snap == null || snap.getWidth() != sw || snap.getHeight() != sh) {
             if (snap != null) snap.recycle();
             snap = Bitmap.createBitmap(sw, sh, Bitmap.Config.ARGB_8888);
@@ -232,7 +235,7 @@ public class LiquidBar extends View {
         }
         Canvas c = snapCanvas;
         c.save();
-        c.scale(1f / 3f, 1f / 3f);
+        c.scale(1f / S, 1f / S);
         try {
             host.drawBackdrop(c);
         } catch (Throwable ignored) { }
@@ -254,24 +257,24 @@ public class LiquidBar extends View {
             }
             // 采样点向中心靠拢，边缘内容被压缩折叠
             float sampleX = x + (w * 0.5f - (x + step * 0.5f)) * k * 0.62f;
-            float sx = sampleX / 3f;
-            src.set((int) sx, 0, (int) Math.max(sx + 1, sx + step / 3f + 0.6f), sh);
+            float sx = sampleX / S;
+            src.set((int) sx, 0, (int) Math.max(sx + 1, sx + step / S + 0.6f), sh);
             dst.set(x, 0, x + step + 0.4f, hgt);
-            lc.drawBitmap(snap, src, dst, null);
+            lc.drawBitmap(snap, src, dst, bmp);
         }
         /* 上下两条边：再压一层上下镜像带，让上下缘也有折射 */
         float band = Theme.dp(getContext(), 12f);
         for (float y = 0; y < band; y += 2f) {
             float t = 1f - y / band;
-            float sy = (y + band * t * 0.8f) / 3f;
+            float sy = (y + band * t * 0.8f) / S;
             src.set(0, (int) sy, sw, (int) Math.max(sy + 1, sy + 1.2f));
             dst.set(0, y, w, y + 2.4f);
-            lc.drawBitmap(snap, src, dst, null);
+            lc.drawBitmap(snap, src, dst, bmp);
             float y2 = hgt - y - 2f;
-            float sy2 = (hgt - (y + band * t * 0.8f)) / 3f;
+            float sy2 = (hgt - (y + band * t * 0.8f)) / S;
             src.set(0, (int) Math.max(0, sy2 - 1), sw, (int) Math.max(sy2, 1));
             dst.set(0, y2, w, y2 + 2.4f);
-            lc.drawBitmap(snap, src, dst, null);
+            lc.drawBitmap(snap, src, dst, bmp);
         }
         lensDirty = false;
     }
@@ -304,50 +307,13 @@ public class LiquidBar extends View {
         path.reset();
         path.addRoundRect(rect, radius, radius, Path.Direction.CW);
         cv.clipPath(path);
-        if (lens != null) cv.drawBitmap(lens, 0, 0, null);
+        if (lens != null) cv.drawBitmap(lens, 0, 0, bmp);
 
         /* 3. tint：只带一点点白，背后的颜色要透出来才像玻璃 */
         p.reset();
         p.setAntiAlias(true);
-        p.setColor(Theme.alpha(0xFFFFFF, 0.20f));
+        p.setColor(Theme.alpha(0xFFFFFF, 0.26f));
         cv.drawRect(rect, p);
-
-        /* 3b. 玻璃厚度：靠边一圈内阴影（下/右更深），中间留空 —— 凸透镜的体积感 */
-        p.reset();
-        p.setAntiAlias(true);
-        p.setStyle(Paint.Style.STROKE);
-        float thick = Theme.dp(getContext(), 13f);
-        p.setStrokeWidth(thick);
-        rect.set(thick * 0.5f, thick * 0.5f, w - thick * 0.5f, hgt - thick * 0.5f);
-        p.setShader(new LinearGradient(0, 0, w * 0.25f, hgt,
-                new int[]{
-                        Theme.alpha(0xFFFFFF, 0.30f),
-                        Theme.alpha(0x6E86C8, 0.06f),
-                        Theme.alpha(0x2B3F7A, 0.20f)},
-                new float[]{0f, 0.45f, 1f}, Shader.TileMode.CLAMP));
-        cv.drawRoundRect(rect, radius - thick * 0.5f, radius - thick * 0.5f, p);
-        p.setShader(null);
-        p.setStyle(Paint.Style.FILL);
-        rect.set(0, 0, w, hgt);
-
-        /* 3c. 顶部内缘一条亮线 + 底部内缘一条暗线：玻璃的棱 */
-        p.reset();
-        p.setAntiAlias(true);
-        p.setStyle(Paint.Style.STROKE);
-        p.setStrokeWidth(Math.max(1f, Theme.dp(getContext(), 1.4f)));
-        rect.set(Theme.dp(getContext(), 3f), Theme.dp(getContext(), 3f),
-                w - Theme.dp(getContext(), 3f), hgt - Theme.dp(getContext(), 3f));
-        p.setShader(new LinearGradient(0, 0, 0, hgt,
-                new int[]{
-                        Theme.alpha(0xFFFFFF, 0.85f),
-                        Theme.alpha(0xFFFFFF, 0.10f),
-                        Theme.alpha(0x2B3F7A, 0.22f)},
-                new float[]{0f, 0.35f, 1f}, Shader.TileMode.CLAMP));
-        cv.drawRoundRect(rect, radius - Theme.dp(getContext(), 3f),
-                radius - Theme.dp(getContext(), 3f), p);
-        p.setShader(null);
-        p.setStyle(Paint.Style.FILL);
-        rect.set(0, 0, w, hgt);
 
         /* 4. 镜面高光 + 对角光带（随倾角滑） */
         if (fx) {
@@ -382,11 +348,8 @@ public class LiquidBar extends View {
         p.setAntiAlias(true);
         p.setStyle(Paint.Style.STROKE);
         p.setStrokeWidth(Theme.dp(getContext(), 1.2f));
-        p.setColor(Theme.alpha(0x35D6FF, 0.46f));
-        rect.inset(Theme.dp(getContext(), 1.6f), Theme.dp(getContext(), 1.6f));
-        cv.drawRoundRect(rect, radius, radius, p);
-        p.setColor(Theme.alpha(0xFF4FD8, 0.34f));
-        rect.inset(Theme.dp(getContext(), 1.4f), Theme.dp(getContext(), 1.4f));
+        p.setColor(Theme.alpha(0x5B8DFF, 0.26f));
+        rect.inset(Theme.dp(getContext(), 2f), Theme.dp(getContext(), 2f));
         cv.drawRoundRect(rect, radius, radius, p);
         rect.set(0, 0, w, hgt);
         p.setStyle(Paint.Style.FILL);
@@ -397,9 +360,28 @@ public class LiquidBar extends View {
         float cx = selPos * tabW + tabW * 0.5f;
         float grow = stretch * Theme.dp(getContext(), 10f);
         pill.set(cx - pw * 0.5f - grow, pad, cx + pw * 0.5f + grow, hgt - pad);
+        /* 凸透镜：把胶囊背后那块内容放大 1.4 倍画进去，背后的字和卡片会被明显撑大 */
+        if (snap != null) {
+            cv.save();
+            path.reset();
+            path.addRoundRect(pill, pillRadius, pillRadius, Path.Direction.CW);
+            cv.clipPath(path);
+            float zoom = 1.4f + 0.25f * stretch;
+            float scx = pill.centerX() / S, scy = pill.centerY() / S;
+            float halfW = pill.width() / S / zoom * 0.5f, halfH = pill.height() / S / zoom * 0.5f;
+            src.set(Math.max(0, (int) (scx - halfW)), Math.max(0, (int) (scy - halfH)),
+                    Math.min(snap.getWidth(), (int) (scx + halfW) + 1),
+                    Math.min(snap.getHeight(), (int) (scy + halfH) + 1));
+            cv.drawBitmap(snap, src, pill, bmp);
+            p.reset();
+            p.setAntiAlias(true);
+            p.setColor(Theme.alpha(0xFFFFFF, 0.30f));
+            cv.drawRect(pill, p);
+            cv.restore();
+        }
         p.reset();
         p.setAntiAlias(true);
-        p.setColor(Theme.alpha(Theme.PRIMARY, 0.16f));
+        p.setColor(Theme.alpha(Theme.PRIMARY, 0.14f));
         cv.drawRoundRect(pill, pillRadius, pillRadius, p);
         p.reset();
         p.setAntiAlias(true);

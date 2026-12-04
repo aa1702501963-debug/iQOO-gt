@@ -2,8 +2,8 @@
   "version": "4.4.7",
   "versionCode": 40407,
   "zipUrl": "https://github.com/aa1702501963-debug/iQOO-gt/releases/download/module-v4.4.7/iqoo_gt_v4.4.7.zip",
-  "changelog": "APK v1.5.1：底栏玻璃质感重做——白色覆盖从 46% 降到 20%，背后内容真正透出来；边缘折射带加宽加深（17dp、强度 0.62），新增靠边一圈内阴影和顶部亮线/底部暗线做出玻璃厚度，色散细线加强；图标与文字改为整块垂直居中（原来整体偏上约 6dp）。页面底部留白从 92dp 减到 20dp，内容会滚到底栏下方被折射到。首页功率圆环的外圈柔光改为三层内收的柔边弧，不再溢出被裁成方形硬边，环体放大到 190dp 补回视觉尺寸。充电逻辑、参数与温度阈值均未改动。",
-  "apkUrl": "https://github.com/aa1702501963-debug/iQOO-gt/releases/download/app-v1.5.1/iqoo_gt_app_v1.5.1.apk",
-  "apkVersion": "1.5.1",
-  "apkVersionCode": 10151
+  "changelog": "APK v1.5.2：底栏改成\"磨砂底 + 凸透镜选中块\"。选中页签不再是一块色块，而是一枚透镜：把背后那块内容放大 1.4 倍再画进去，背后的字和卡片会被明显撑大，拖动时放大倍数还会随速度再涨一点。底栏去掉上一版叠出来的多层边框（内阴影带、顶部亮线、底部暗线、双色散线），只留一层描边；折射贴图降到 1/4 分辨率并改用双线性放大，磨砂更柔。修复底栏拖动无法切换页签：内容区的横滑手势不再抢底栏上的手指。修复底栏遮挡页面底部控件：页面底部留白恢复为底栏高度加间距。充电逻辑、参数与温度阈值均未改动。",
+  "apkUrl": "https://github.com/aa1702501963-debug/iQOO-gt/releases/download/app-v1.5.2/iqoo_gt_app_v1.5.2.apk",
+  "apkVersion": "1.5.2",
+  "apkVersionCode": 10152
 }
