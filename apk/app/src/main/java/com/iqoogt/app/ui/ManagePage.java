@@ -67,7 +67,7 @@ public class ManagePage {
         sub.setPadding(0, Theme.dp(act, 3), 0, Theme.dp(act, 12));
         root.addView(sub);
 
-        buildLimit();
+        root.addView(buildLimit(), Ui.matchWrap());
 
         LinearLayout card = Ui.card(act);
         LinearLayout.LayoutParams mt = Ui.matchWrap();
@@ -78,7 +78,8 @@ public class ManagePage {
         LinearLayout st = Ui.vbox(act);
         st.setGravity(Gravity.CENTER);
         statePill = Ui.pill(act, "未设置", Theme.IDLE, Theme.IDLE_S);
-        st.addView(statePill);
+        st.addView(statePill, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         count = Ui.num(act, "--:--:--", 34f, Theme.FG);
         LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -181,7 +182,7 @@ public class ManagePage {
 
     /* ---------- 充电上限 ---------- */
 
-    private void buildLimit() {
+    private LinearLayout buildLimit() {
         TextView[] sub = new TextView[1];
         LinearLayout card = Ui.cardTitled(act, "充电上限", sub);
         limitNow = sub[0];
@@ -262,6 +263,7 @@ public class ManagePage {
         LinearLayout.LayoutParams nlp = Ui.matchWrap();
         nlp.topMargin = Theme.dp(act, 9);
         card.addView(note, nlp);
+        return card;
     }
 
     private void tintSeek(SeekBar sb) {

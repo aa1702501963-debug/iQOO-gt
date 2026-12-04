@@ -212,6 +212,34 @@ public class MainActivity extends Activity {
         select(0);
         h.removeCallbacks(tick);
         h.postDelayed(tick, 120);
+        ensureAssets();
+    }
+
+    /**
+     * 进主界面前先确认 /data/adb/iqoo_gt_app 里释放的脚本是当前 APK 版本。
+     * 之前只在常驻服务里释放：su 授权晚一步就会失败，之后一直跑旧脚本，
+     * 表现是「装了新版但功能没变、版本号还是旧的」。这里补一次校验。
+     */
+    private void ensureAssets() {
+        new Thread(new Runnable() {
+            @Override public void run() {
+                try {
+                    if (BuildConfigLike.ASSET_TAG.equals(AssetInstaller.currentTag())) return;
+                    if (!AssetInstaller.forceInstall(MainActivity.this)) return;
+                    Api.invalidateModdir();
+                    // 正在跑的旧定时进程还是老逻辑（按墙钟走），换成新脚本后要重启它
+                    ShellSession.exec("p=$(sed -n 's/^TIMER_PID=//p' /data/adb/iqoo_gt.state 2>/dev/null | head -n1);"
+                            + " case \"$p\" in ''|*[!0-9]*) ;; *) kill \"$p\" 2>/dev/null ;; esac;"
+                            + " sh " + App.APP_DIR + "/ext/timer.sh resume 2>/dev/null", 8000);
+                    h.post(new Runnable() {
+                        @Override public void run() {
+                            toast("内置脚本已更新到 " + BuildConfigLike.VERSION_NAME);
+                            requestRefresh(true);
+                        }
+                    });
+                } catch (Throwable ignored) { }
+            }
+        }, "asset-check").start();
     }
 
     /* ============ 界面骨架 ============ */

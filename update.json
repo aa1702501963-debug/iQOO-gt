@@ -2,8 +2,8 @@
   "version": "4.4.7",
   "versionCode": 40407,
   "zipUrl": "https://github.com/aa1702501963-debug/iQOO-gt/releases/download/module-v4.4.7/iqoo_gt_v4.4.7.zip",
-  "changelog": "v4.4.7：充电定时改为「只在真正充电时计时」——拔掉充电器、或充到充电上限已停充时，倒计时自动暂停，剩余时间停在原地，插回继续走（原来按墙钟走，拔了也在倒数）。充电策略、温度阈值、极速档满档规则均未改动。独立 APK 版 v1.3.5：第五个页签改为「管理」，充电上限从功率页搬到这里，和充电定时放一起；定时状态会显示「计时中 / 已暂停」；底栏与图标对齐、首屏 root 检测门、自己调档补齐、FCCC 面板见 v1.3.3/v1.3.4。",
-  "apkUrl": "https://github.com/aa1702501963-debug/iQOO-gt/releases/download/app-v1.3.5/iqoo_gt_app_v1.3.5.apk",
-  "apkVersion": "1.3.5",
-  "apkVersionCode": 10135
+  "changelog": "v4.4.7：充电定时改为「只在真正充电时计时」——拔掉充电器、或充到充电上限已停充时，倒计时自动暂停，剩余时间停在原地，插回继续走。APK v1.3.6：修「管理页看不到充电上限」——卡片建好了没挂到页面上，已补；状态胶囊不再被拉成整条；进主界面后自动校验 /data/adb/iqoo_gt_app 里的脚本版本，发现旧版就重刷并重启正在跑的定时，避免「装了新版还在跑旧逻辑」。",
+  "apkUrl": "https://github.com/aa1702501963-debug/iQOO-gt/releases/download/app-v1.3.6/iqoo_gt_app_v1.3.6.apk",
+  "apkVersion": "1.3.6",
+  "apkVersionCode": 10136
 }

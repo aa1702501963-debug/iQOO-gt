@@ -15,8 +15,8 @@ BT="$ANDROID_HOME/build-tools/34.0.0"
 ANDROID_JAR="$ANDROID_HOME/platforms/android-34/android.jar"
 
 # 版本号必须与 BuildConfigLike.java、AndroidManifest.xml 三处一致
-VERSION_NAME="1.3.5"
-VERSION_CODE="10135"
+VERSION_NAME="1.3.6"
+VERSION_CODE="10136"
 MIN_SDK="26"
 TARGET_SDK="33"
 OUT="$HERE/iqoo_gt_app_v${VERSION_NAME}.apk"
@@ -46,6 +46,11 @@ fi
 
 rm -rf "$BUILD"
 mkdir -p "$BUILD/gen" "$BUILD/classes" "$BUILD/dex"
+
+# 视图自检：建了卡片却忘记 addView 的隐身控件，在编译前就拦下来
+if [ -x "$HERE/check_views.py" ] || [ -f "$HERE/check_views.py" ]; then
+  python3 "$HERE/check_views.py" || { echo "视图检查未通过，终止打包"; exit 1; }
+fi
 
 echo "==> 1/6 编译资源"
 "$BT/aapt2" compile --dir "$APP/res" -o "$BUILD/res.zip"
