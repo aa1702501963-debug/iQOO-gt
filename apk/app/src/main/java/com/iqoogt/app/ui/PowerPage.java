@@ -331,6 +331,10 @@ public class PowerPage {
         LinearLayout.LayoutParams nlp = Ui.matchWrap();
         nlp.topMargin = Theme.dp(act, 9);
         card.addView(note, nlp);
+
+        LinearLayout.LayoutParams clp = Ui.matchWrap();
+        clp.topMargin = Theme.dp(act, 12);
+        root.addView(card, clp);
     }
 
     private void tintSeek(SeekBar sb) {
