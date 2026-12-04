@@ -19,6 +19,21 @@ TMR_END=$(state_get TIMER_END)
 
 is_num() { case "$1" in ''|*[!0-9]*) return 1 ;; *) return 0 ;; esac; }
 
+# 当前是否真的在充电：定时只在充电时计时，拔掉充电器就暂停
+tmr_charging() {
+    _tc_st=$(rd "$BAT/status" | tr -d '\r\n')
+    case "$_tc_st" in
+        Charging*|Full*) return 0 ;;
+    esac
+    # status 不准的机型：充电口在线 + 电池在进电流，也算在充电
+    _tc_on=$(rd "$USB/online" | tr -d '\r\n')
+    [ "$_tc_on" = "1" ] || return 1
+    _tc_ib=$(rd "$BAT/current_now" | tr -d '\r\n')
+    case "$_tc_ib" in ''|*[!0-9-]*) return 1 ;; esac
+    [ "$_tc_ib" -gt 0 ] && return 0
+    return 1
+}
+
 _tmr_pid_matches() {
     case "$1" in ''|*[!0-9]*) return 1 ;; esac
     kill -0 "$1" 2>/dev/null || return 1
@@ -57,6 +72,8 @@ do_start() {
     state_set TIMER_FAIL 0
     state_set TIMER_START "$_now"
     state_set TIMER_END "$_end"
+    state_set TIMER_LEFT $(( _min * 60 ))
+    state_set TIMER_RUN 0
     state_set TIMER_MODE "$_mode"
     setsid sh "$0" run >/dev/null 2>&1 &
     state_set TIMER_PID "$!"
@@ -66,12 +83,37 @@ do_start() {
 
 do_run() {
     state_set TIMER_PID "$$"
+    _left=$(state_get TIMER_LEFT)
+    is_num "$_left" || _left=""
+    _last=$(date +%s)
     while :; do
         [ "$(state_get TIMER_ON)" = "1" ] || exit 0
-        _end=$(state_get TIMER_END)
-        is_num "$_end" || exit 0
         _now=$(date +%s)
-        [ "$_now" -ge "$_end" ] && break
+        # 老 state 没有 TIMER_LEFT 时用 END 反推，保证兼容
+        if [ -z "$_left" ]; then
+            _e=$(state_get TIMER_END)
+            is_num "$_e" || exit 0
+            _left=$(( _e - _now ))
+        fi
+        _d=$(( _now - _last ))
+        _last=$_now
+        [ "$_d" -lt 0 ] && _d=0
+        # 深度休眠醒来时差值会很大，单拍最多按 30 秒算，避免一觉睡到"到点"
+        [ "$_d" -gt 30 ] && _d=30
+        if tmr_charging; then
+            _left=$(( _left - _d ))
+            state_set TIMER_RUN 1
+        else
+            # 拔掉充电器 / 已到上限停充：计时暂停，剩余时间不动
+            state_set TIMER_RUN 0
+        fi
+        if [ "$_left" -le 0 ]; then
+            _left=0
+            state_set TIMER_LEFT 0
+            break
+        fi
+        state_set TIMER_LEFT "$_left"
+        state_set TIMER_END $(( _now + _left ))
         sleep 5
     done
 
@@ -88,6 +130,7 @@ do_run() {
     fi
     state_set TIMER_ON 0
     state_set TIMER_PID ""
+    state_set TIMER_RUN 0
     if [ "$_ok" = "1" ]; then
         state_set TIMER_DONE 1
         state_set TIMER_FAIL 0
@@ -107,6 +150,8 @@ do_cancel() {
     state_set TIMER_DONE 0
     state_set TIMER_FAIL 0
     state_set TIMER_END 0
+    state_set TIMER_LEFT 0
+    state_set TIMER_RUN 0
     state_set TIMER_START 0
     state_set TIMER_MODE 0
     state_set TIMER_PID ""

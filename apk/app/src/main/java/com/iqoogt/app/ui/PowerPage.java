@@ -14,7 +14,7 @@ import android.widget.TextView;
 import org.json.JSONObject;
 
 /**
- * 第 2 页：功率档位 / 电流上限 / 充电上限。
+ * 第 2 页：功率档位 / 电流上限。
  * 与 WebUI 的 page-power 一一对应。
  */
 public class PowerPage {
@@ -38,10 +38,6 @@ public class PowerPage {
     private SeekBar curBar;
     private boolean curDragging = false;
 
-    private TextView limitNow, limitVal;
-    private SeekBar limitBar;
-    private boolean limitDragging = false;
-
     private int sugMa = 0;
     private boolean metaLoaded = false;
 
@@ -58,11 +54,10 @@ public class PowerPage {
         sv.addView(root, new ScrollView.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        root.addView(pageHead("功率档位", "选充电档位，再决定电流和充电上限"));
+        root.addView(pageHead("功率档位", "选充电档位与电流上限"));
 
         buildModes();
         buildCurrent();
-        buildLimit();
         return sv;
     }
 
@@ -247,96 +242,6 @@ public class PowerPage {
         });
     }
 
-    /* ---------- 充电上限 ---------- */
-
-    private void buildLimit() {
-        TextView[] sub = new TextView[1];
-        LinearLayout card = Ui.cardTitled(act, "充电上限", sub);
-        limitNow = sub[0];
-        limitNow.setText("未开启");
-
-        LinearLayout row = Ui.hbox(act);
-        LinearLayout.LayoutParams rlp = Ui.matchWrap();
-        rlp.topMargin = Theme.dp(act, 8);
-        card.addView(row, rlp);
-
-        limitBar = new SeekBar(act);
-        limitBar.setMax(50);
-        limitBar.setProgress(30);
-        tintSeek(limitBar);
-        row.addView(limitBar, new LinearLayout.LayoutParams(0,
-                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-
-        LinearLayout valBox = Ui.hbox(act);
-        valBox.setGravity(Gravity.END);
-        limitVal = Ui.num(act, "80", 15f, Theme.FG);
-        valBox.addView(limitVal);
-        TextView unit = Ui.tv(act, "%", 10f, Theme.FG3);
-        LinearLayout.LayoutParams ulp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        ulp.leftMargin = Theme.dp(act, 3);
-        valBox.addView(unit, ulp);
-        row.addView(valBox, new LinearLayout.LayoutParams(
-                Theme.dp(act, 60), ViewGroup.LayoutParams.WRAP_CONTENT));
-
-        limitBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
-            @Override public void onProgressChanged(SeekBar sb, int p, boolean u) {
-                if (!u) return;
-                limitVal.setText(String.valueOf(50 + p));
-            }
-            @Override public void onStartTrackingTouch(SeekBar sb) { limitDragging = true; }
-            @Override public void onStopTrackingTouch(SeekBar sb) { limitDragging = false; }
-        });
-
-        LinearLayout actions = Ui.hbox(act);
-        LinearLayout.LayoutParams alp = Ui.matchWrap();
-        alp.topMargin = Theme.dp(act, 9);
-        card.addView(actions, alp);
-
-        TextView on = Ui.btnPrimary(act, "开启到点停充");
-        LinearLayout.LayoutParams olp = new LinearLayout.LayoutParams(0,
-                ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        actions.addView(on, olp);
-        on.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) {
-                int soc = 50 + limitBar.getProgress();
-                Api.call("soclimit", "v=" + soc, new Api.Cb() {
-                    @Override public void onResult(JSONObject o, String err) {
-                        if (err != null) { MainActivity.toast(err); return; }
-                        MainActivity.toast(Api.s(o, "msg", "已开启到点停充"));
-                        MainActivity.requestRefresh(true);
-                    }
-                });
-            }
-        });
-
-        TextView off = Ui.btnGhost(act, "关闭");
-        LinearLayout.LayoutParams flp = new LinearLayout.LayoutParams(0,
-                ViewGroup.LayoutParams.WRAP_CONTENT, 0.7f);
-        flp.leftMargin = Theme.dp(act, 9);
-        actions.addView(off, flp);
-        off.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) {
-                Api.call("soclimit", "v=0", new Api.Cb() {
-                    @Override public void onResult(JSONObject o, String err) {
-                        if (err != null) { MainActivity.toast(err); return; }
-                        MainActivity.toast("已关闭充电上限");
-                        MainActivity.requestRefresh(true);
-                    }
-                });
-            }
-        });
-
-        TextView note = Ui.note(act, "充到设定电量自动停充。拔掉充电器再插上会重新判断：低于上限就继续充。");
-        LinearLayout.LayoutParams nlp = Ui.matchWrap();
-        nlp.topMargin = Theme.dp(act, 9);
-        card.addView(note, nlp);
-
-        LinearLayout.LayoutParams clp = Ui.matchWrap();
-        clp.topMargin = Theme.dp(act, 12);
-        root.addView(card, clp);
-    }
-
     private void tintSeek(SeekBar sb) {
         try {
             sb.setProgressTintList(android.content.res.ColorStateList.valueOf(Theme.PRIMARY));
@@ -380,22 +285,6 @@ public class PowerPage {
         }
         setTextIf(curNow, fcc > 0 ? (fcc + " mA") : "未单独限制");
 
-        int lim = Api.i(o, "socLimit", 0);
-        if (lim != 0 && (lim < 50 || lim > 100)) lim = 0;
-        if (!limitDragging) {
-            int want = lim > 0 ? lim : 80;
-            int p = want - 50;
-            if (limitBar.getProgress() != p) limitBar.setProgress(p);
-            setTextIf(limitVal, String.valueOf(want));
-        }
-        if (lim > 0) {
-            if (Api.i(o, "socHold", 0) == 1) setTextIf(limitNow, "已到 " + lim + "%，已停充");
-            else if (Api.i(o, "mode", 4) == 4) setTextIf(limitNow, "原厂档不生效");
-            else if (Api.i(o, "daemon", 0) != 1) setTextIf(limitNow, "守护未运行，暂不生效");
-            else setTextIf(limitNow, "到 " + lim + "% 停充");
-        } else {
-            setTextIf(limitNow, Api.i(o, "socHold", 0) == 1 ? "已关闭，正在恢复充电…" : "未开启");
-        }
     }
 
     /** 首次显示时拉一次机型建议值和可写节点 */

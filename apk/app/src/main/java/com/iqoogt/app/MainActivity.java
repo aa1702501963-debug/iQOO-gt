@@ -25,7 +25,7 @@ import com.iqoogt.app.ui.PowerPage;
 import com.iqoogt.app.ui.SettingsPage;
 import com.iqoogt.app.ui.Sheet;
 import com.iqoogt.app.ui.Theme;
-import com.iqoogt.app.ui.TimerPage;
+import com.iqoogt.app.ui.ManagePage;
 import com.iqoogt.app.ui.Ui;
 
 import org.json.JSONObject;
@@ -62,7 +62,7 @@ public class MainActivity extends Activity {
     private HomePage home;
     private PowerPage power;
     private ParamPage param;
-    private TimerPage timer;
+    private ManagePage manage;
     private SettingsPage settings;
     private final View[] pages = new View[5];
 
@@ -249,13 +249,13 @@ public class MainActivity extends Activity {
         home = new HomePage(this);
         power = new PowerPage(this);
         param = new ParamPage(this);
-        timer = new TimerPage(this);
+        manage = new ManagePage(this);
         settings = new SettingsPage(this);
 
         pages[0] = home.build();
         pages[1] = power.build();
         pages[2] = param.build();
-        pages[3] = timer.build();
+        pages[3] = manage.build();
         pages[4] = settings.build();
 
         for (int i = 0; i < pages.length; i++) {
@@ -277,9 +277,9 @@ public class MainActivity extends Activity {
         tabbar.setPadding(Theme.dp(this, 5), Theme.dp(this, 6),
                 Theme.dp(this, 5), Theme.dp(this, 6));
 
-        String[] names = {"首页", "功率", "参数", "定时", "设置"};
+        String[] names = {"首页", "功率", "参数", "管理", "设置"};
         int[] ic = {R.drawable.ic_tab_home, R.drawable.ic_tab_power, R.drawable.ic_tab_params,
-                R.drawable.ic_tab_timer, R.drawable.ic_tab_settings};
+                R.drawable.ic_tab_manage, R.drawable.ic_tab_settings};
         for (int i = 0; i < 5; i++) {
             final int idx = i;
             LinearLayout tab = Ui.vbox(this);
@@ -330,7 +330,7 @@ public class MainActivity extends Activity {
         paintTabs();
         if (idx == 1) power.loadMeta();
         if (idx == 0) home.onShow();
-        if (idx == 3) timer.tick();
+        if (idx == 3) manage.tick();
         if (last != null) bindAll(last);
         h.removeCallbacks(tick);
         if (resumed) h.postDelayed(tick, 60);
@@ -411,7 +411,7 @@ public class MainActivity extends Activity {
         if (cur == 3) {
             Api.call("timer", new Api.Cb() {
                 @Override public void onResult(JSONObject o, String err) {
-                    if (err == null) timer.bind(o);
+                    if (err == null) manage.bind(o);
                 }
             });
         }
@@ -435,6 +435,7 @@ public class MainActivity extends Activity {
         power.bind(o);
         param.bind(o);
         settings.bind(o);
+        manage.bindMain(o);
     }
 
     private void loadMeta() {

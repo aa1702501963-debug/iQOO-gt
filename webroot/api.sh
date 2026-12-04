@@ -369,8 +369,12 @@ case "$ACT" in
         _fail=$(sget TIMER_FAIL); case "$_fail" in 0|1) ;; *) _fail=0 ;; esac
         _now=$(date +%s)
         _rem=$(( _end - _now )); [ "$_rem" -lt 0 ] && _rem=0
-        printf '{"ok":1,"on":%s,"done":%s,"fail":%s,"end":%s,"remain":%s,"mode":%s}' \
-            "$_on" "$_done" "$_fail" "$_end" "$_rem" "$_mode"
+        # v4.4.7：定时改为「只在充电时计时」，remain 用累计剩余秒数，run 标记是否正在走
+        _left=$(sget TIMER_LEFT); case "$_left" in ''|*[!0-9]*) _left=$_rem ;; esac
+        _run=$(sget TIMER_RUN); case "$_run" in 0|1) ;; *) _run=0 ;; esac
+        [ "$_on" = "1" ] || _run=0
+        printf '{"ok":1,"on":%s,"done":%s,"fail":%s,"end":%s,"remain":%s,"left":%s,"run":%s,"mode":%s}' \
+            "$_on" "$_done" "$_fail" "$_end" "$_rem" "$_left" "$_run" "$_mode"
         ;;
     timerstart)
         _min=$(qget "$QS" "minutes")
