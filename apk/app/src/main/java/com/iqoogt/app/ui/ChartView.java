@@ -215,6 +215,9 @@ public class ChartView extends View {
                     new float[]{0f, 1f}, Shader.TileMode.CLAMP);
         }
 
+        cv.save();
+        cv.clipRect(plot);   // 窗口外的点不许画到刻度区
+
         /* ---------- 电量（垫底） ---------- */
         if (hasSoc) {
             fillPaint.setShader(socShader);
@@ -261,6 +264,7 @@ public class ChartView extends View {
         dot.setColor(Theme.CYAN);
         cv.drawCircle(px, py, dp(3), dot);
         dot.setStyle(Paint.Style.FILL);
+        cv.restore();
 
         /* ---------- 横轴 ---------- */
         text.setTextSize(sp(9.5f));

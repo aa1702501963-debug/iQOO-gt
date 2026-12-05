@@ -518,7 +518,9 @@ public class HomePage {
         }
         rec.clear();
         rec.addAll(live);
-        recStart = System.currentTimeMillis();
+        /* 记录里预填了最近 2 分钟的旧样本：起点必须取最老样本的时间，
+           否则这些点全落在图表左边界外，结束记录时只看得到一小段 */
+        recStart = rec.isEmpty() ? System.currentTimeMillis() : rec.get(0).t;
         recEnd = 0;
         recActive = true;
         recView = true;
@@ -533,6 +535,9 @@ public class HomePage {
         if (showRec) {
             long t0 = recStart;
             long t1 = recActive ? System.currentTimeMillis() : recEnd;
+            /* 双保险：窗口永远罩住全部样本 */
+            t0 = Math.min(t0, rec.get(0).t);
+            t1 = Math.max(t1, rec.get(rec.size() - 1).t);
             if (t1 <= t0) t1 = t0 + 1000;
             long span = t1 - t0;
             if (recZoomSpan > 0 && span > recZoomSpan) {
