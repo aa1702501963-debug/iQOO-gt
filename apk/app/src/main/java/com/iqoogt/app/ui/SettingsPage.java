@@ -50,6 +50,11 @@ public class SettingsPage {
                 FxSettings.light, "light"));
         c0.addView(switchRow("动态背景", "背景光团缓慢漂移",
                 FxSettings.motion, "motion"));
+        TextView tierNote = Ui.note(act, "底栏渲染：" + LiquidBar.tier()
+                + " · Android " + android.os.Build.VERSION.RELEASE);
+        LinearLayout.LayoutParams tnl = Ui.matchWrap();
+        tnl.topMargin = Theme.dp(act, 2);
+        c0.addView(tierNote, tnl);
 
         /* 模块 */
         TextView[] ms = new TextView[1];

@@ -2,8 +2,8 @@
   "version": "4.4.7",
   "versionCode": 40407,
   "zipUrl": "https://github.com/aa1702501963-debug/iQOO-gt/releases/download/module-v4.4.7/iqoo_gt_v4.4.7.zip",
-  "changelog": "APK v1.6.0：底栏渲染架构重做，改为 GPU 实时液态玻璃，不再用 CPU 拍位图（卡顿根源）。Android 13+ 走 RenderEffect + AGSL RuntimeShader（HWUI 底层即 Vulkan/Skia）：背景每帧录入 RenderNode，着色器在 GPU 上做圆角距离场边缘折叠折射、整体微凸、选中胶囊放大、9 tap 实时模糊、提饱和、边缘高光与随倾角流光，滚动全程实时。采样窗上移，整条玻璃都折射底栏上方的内容，不再只有顶边一点通透。Android 12 降级为 RenderEffect 实时高斯模糊；更老机型保留节流的 CPU 位移贴图。AGSL 编译失败自动回退模糊档，不会崩溃。充电逻辑、参数与温度阈值均未改动。",
-  "apkUrl": "https://github.com/aa1702501963-debug/iQOO-gt/releases/download/app-v1.6.0/iqoo_gt_app_v1.6.0.apk",
-  "apkVersion": "1.6.0",
-  "apkVersionCode": 10160
+  "changelog": "APK v1.6.1：底栏改为画布变换实现实时折射折叠（不再用 AGSL 着色器，杜绝编译失败变空白），所有内容每帧由 GPU 直接绘制：整条玻璃透出底栏上方的内容并微凸 1.06×，四条边缘各自把内容压扁折叠进来；Android 12+ 叠 RenderEffect 实时高斯模糊，全程滚动不断、不卡顿。新增水滴动效：胶囊由弹簧驱动，拖动时落后于手指、松手冲过头再荡回；拖快时胶囊背后拉出一条液滴尾巴（粘性颈部相连），停下后缩回。设置页「界面」卡底部显示当前底栏渲染档位与 Android 版本，便于反馈。充电逻辑、参数与温度阈值均未改动。",
+  "apkUrl": "https://github.com/aa1702501963-debug/iQOO-gt/releases/download/app-v1.6.1/iqoo_gt_app_v1.6.1.apk",
+  "apkVersion": "1.6.1",
+  "apkVersionCode": 10161
 }
