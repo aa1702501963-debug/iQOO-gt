@@ -2,8 +2,8 @@
   "version": "4.4.7",
   "versionCode": 40407,
   "zipUrl": "https://github.com/aa1702501963-debug/iQOO-gt/releases/download/module-v4.4.7/iqoo_gt_v4.4.7.zip",
-  "changelog": "APK v1.6.4：按参考液态玻璃底栏重写——外条 64dp / 内胶囊 56dp / 4dp 内边距全圆角；背景采样后先提饱和（vibrancy ×1.5）再 8dp 实时模糊；表面 #FAFAFA @40%；选中胶囊带折射、高光、24dp 投影与 8dp 内阴影，按压缩放 78/56 并随速度横向拉/纵向压，选中图标文字主色 #0088FF。保留 v1.6.2 配置不被快照抹掉、v1.6.3 温度 30–45℃。充电策略与温度红线未改动。",
-  "apkUrl": "https://github.com/aa1702501963-debug/iQOO-gt/releases/download/app-v1.6.4/iqoo_gt_app_v1.6.4.apk",
-  "apkVersion": "1.6.4",
-  "apkVersionCode": 10164
+  "changelog": "APK v1.6.5：修复底栏两个问题。①折射位置错位——采样页背时原先只按底栏窗口坐标平移，漏了页面容器自身的窗口偏移，且额外把内容整体下移了 0.55 倍条高；现改为各层按「自身窗口位置 - 底栏位置」对齐，折射改成中央放大 + 左右边缘折叠的三段连续映射（接缝连续、中心严格对位、无整体平移）。②切页时胶囊追不上——原先 setCurrent 只改目标值不触发重绘，动画只在 onDraw 里推进，没人 invalidate 就永远不动；且弹簧阻尼系数用错（位置/按压阻尼比仅 0.02，过冲 94%、要晃 6.5 秒）。现由 16ms ticker 驱动、按阻尼比换算阻尼（位置/按压临界阻尼 0.30 秒收敛），程序切页也走「先鼓起 → 追上 → 回落」，拖动时胶囊连续跟手、整条轻微跟手。另：胶囊内显示的是被玻璃放大的强调色标签内容，形状本身随按压缩放。充电策略与温度红线未改动。",
+  "apkUrl": "https://github.com/aa1702501963-debug/iQOO-gt/releases/download/app-v1.6.5/iqoo_gt_app_v1.6.5.apk",
+  "apkVersion": "1.6.5",
+  "apkVersionCode": 10165
 }

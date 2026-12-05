@@ -352,15 +352,26 @@ public class MainActivity extends Activity {
         liquidBar.setHost(new LiquidBar.Host() {
             @Override public void drawBackdrop(Canvas c) {
                 if (liquidBar == null) return;
-                int[] pos = new int[2];
-                liquidBar.getLocationInWindow(pos);
-                c.save();
-                c.translate(-pos[0], -pos[1]);
-                try {
-                    if (glassBg != null) glassBg.draw(c);
-                    if (host != null) host.draw(c);
-                } catch (Throwable ignored) { }
-                c.restore();
+                /* 画布原点 = 底栏左上角。各自按「自己在窗口里的位置 - 底栏位置」平移，
+                 * 否则 View.draw() 用的是相对自身左上角的坐标，采样会整体错位。 */
+                int[] bp = new int[2];
+                liquidBar.getLocationInWindow(bp);
+                if (glassBg != null) {
+                    int[] gp = new int[2];
+                    glassBg.getLocationInWindow(gp);
+                    c.save();
+                    c.translate(gp[0] - bp[0], gp[1] - bp[1]);
+                    try { glassBg.draw(c); } catch (Throwable ignored) { }
+                    c.restore();
+                }
+                if (host != null) {
+                    int[] hp = new int[2];
+                    host.getLocationInWindow(hp);
+                    c.save();
+                    c.translate(hp[0] - bp[0], hp[1] - bp[1]);
+                    try { host.draw(c); } catch (Throwable ignored) { }
+                    c.restore();
+                }
             }
             @Override public int tabCount() { return 5; }
             @Override public String label(int i) { return tabNames[i]; }
