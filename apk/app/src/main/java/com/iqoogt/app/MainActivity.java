@@ -535,12 +535,40 @@ public class MainActivity extends Activity {
                     return;
                 }
                 if (full) lastFullAt = System.currentTimeMillis();
-                last = o;
-                Panels.keep(o);
-                bindAll(o);
+                JSONObject merged = mergeSnap(last, o);
+                last = merged;
+                Panels.keep(merged);
+                bindAll(merged);
                 sidePoll();
             }
         });
+    }
+
+    /**
+     * 快照合并（与 WebUI mergeSnap 同一口径）：snap 只带读数字段，
+     * 直接替换缓存会把 cusPwr / maxFcc / fcccCfg 等配置字段抹掉，
+     * 二级面板于是回退默认值（表现为“保存后数值变成别的”）。
+     * 快照对象（snap:1）在旧基底上覆盖读数；全量 status 直接作为新基底。
+     */
+    private static JSONObject mergeSnap(JSONObject base, JSONObject snap) {
+        if (snap == null) return base;
+        if (base == null || snap.optInt("snap", 0) != 1) return snap;
+        try {
+            JSONObject out = new JSONObject();
+            java.util.Iterator<String> bit = base.keys();
+            while (bit.hasNext()) {
+                String bk = bit.next();
+                out.put(bk, base.get(bk));
+            }
+            java.util.Iterator<String> it = snap.keys();
+            while (it.hasNext()) {
+                String k = it.next();
+                out.put(k, snap.get(k));
+            }
+            return out;
+        } catch (Throwable t) {
+            return snap;
+        }
     }
 
     /** 温度 / 日志 / 定时：分频拉，别跟主状态抢线程 */

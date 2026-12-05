@@ -2,8 +2,8 @@
   "version": "4.4.7",
   "versionCode": 40407,
   "zipUrl": "https://github.com/aa1702501963-debug/iQOO-gt/releases/download/module-v4.4.7/iqoo_gt_v4.4.7.zip",
-  "changelog": "APK v1.6.1：底栏改为画布变换实现实时折射折叠（不再用 AGSL 着色器，杜绝编译失败变空白），所有内容每帧由 GPU 直接绘制：整条玻璃透出底栏上方的内容并微凸 1.06×，四条边缘各自把内容压扁折叠进来；Android 12+ 叠 RenderEffect 实时高斯模糊，全程滚动不断、不卡顿。新增水滴动效：胶囊由弹簧驱动，拖动时落后于手指、松手冲过头再荡回；拖快时胶囊背后拉出一条液滴尾巴（粘性颈部相连），停下后缩回。设置页「界面」卡底部显示当前底栏渲染档位与 Android 版本，便于反馈。充电逻辑、参数与温度阈值均未改动。",
-  "apkUrl": "https://github.com/aa1702501963-debug/iQOO-gt/releases/download/app-v1.6.1/iqoo_gt_app_v1.6.1.apk",
-  "apkVersion": "1.6.1",
-  "apkVersionCode": 10161
+  "changelog": "APK v1.6.2：修复「自己调」面板保存后所有数值变回别的值的问题。根因是高频快照（snap）只带实时读数，旧版直接覆盖缓存状态，把功率上限、最大电流、爬升步长、冲刺参数等配置字段一起抹掉，面板只能回退默认值；现已按全量状态合并口径，快照只覆盖读数字段、保留已保存的配置项。充电逻辑、参数与温度阈值均未改动。",
+  "apkUrl": "https://github.com/aa1702501963-debug/iQOO-gt/releases/download/app-v1.6.2/iqoo_gt_app_v1.6.2.apk",
+  "apkVersion": "1.6.2",
+  "apkVersionCode": 10162
 }
