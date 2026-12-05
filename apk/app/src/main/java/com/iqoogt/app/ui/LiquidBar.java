@@ -1,8 +1,9 @@
 package com.iqoogt.app.ui;
 
-import android.animation.ValueAnimator;
 import android.content.Context;
 import android.graphics.Canvas;
+import android.graphics.ColorMatrix;
+import android.graphics.ColorMatrixColorFilter;
 import android.graphics.LinearGradient;
 import android.graphics.Outline;
 import android.graphics.Paint;
@@ -20,21 +21,21 @@ import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewConfiguration;
 import android.view.ViewOutlineProvider;
-import android.view.animation.OvershootInterpolator;
 import android.widget.FrameLayout;
 
 /**
- * 液态玻璃底栏：实时通透 + 边缘折射折叠 + 水滴动效，可左右拖动切换页签。
+ * 液态玻璃底栏（移植自 Kyant Backdrop LiquidBottomTabs 的视觉规格）。
  *
- * 渲染完全走 GPU，不再拍位图、不在 CPU 上逐像素算：
- *   背景层每帧把"底栏上方的内容"直接画进来（整体微凸 1.06×），
- *   四条边缘各自再画一遍被压缩的内容（画布变换实现折叠），
- *   API 31+ 再叠 RenderEffect 实时高斯模糊；全程实时、滚动不断。
- *   不依赖 AGSL，任何机型都不会因为着色器编译失败变成一片空白。
+ * 三层结构（与参考组件一致）：
+ *   1. 外条 64dp / 内条 56dp / 4dp 内边距，Capsule 全圆角；
+ *   2. 外条背景采样页背内容：vibrancy（饱和 ×1.5）→ blur 8dp → lens 折射；
+ *      表面色 #FAFAFA @40%；
+ *   3. 选中胶囊：lens(10×14, 色散) + 高光 + 投影 + 内阴影；
+ *      表面 黑 10%（按压再叠黑 3%）；按压缩放 78/56，速度快时横向拉/纵向压。
  *
- * 水滴动效：胶囊不是直接贴着手指走，而是一个弹簧跟着手指——
- *   拖动时落后、松手时冲过头再荡回来；速度快时胶囊背后会拉出一条
- *   液滴尾巴（两圆之间用贝塞尔"粘性颈部"相连），停下来后尾巴缩回。
+ * 工程是纯 Java View（无 Compose / AGSL 依赖）：
+ *   折射用画布微凸 + 边缘折叠在 GPU 上完成，不拍位图、不在 CPU 逐像素算；
+ *   模糊与提饱和走 API 31+ RenderEffect，老机型自动退化为仅画布折射。
  */
 public class LiquidBar extends FrameLayout {
 
@@ -47,31 +48,41 @@ public class LiquidBar extends FrameLayout {
         void onSelect(int i);
     }
 
+    /* ---- 参考规格常量（dp） ---- */
+    private static final int OUTER_H = 64;
+    private static final int INNER_H = 56;
+    private static final int PAD = 4;
+    private static final float BLUR_DP = 8f;
+    private static final float LENS_OUT = 24f;      // 外条折射高度/量
+    private static final float LENS_CAP_H = 10f;   // 胶囊折射高度 ×progress
+    private static final float LENS_CAP_A = 14f;    // 胶囊折射量 ×progress
+    private static final int CONTAINER = 0xFFFAFAFA;
+    private static final float CONTAINER_A = 0.40f;
+    private static final int ACCENT = 0xFF0088FF;
+    private static final float PRESSED_SCALE = 78f / 56f;
+
     /** 当前渲染档位（给设置页显示用） */
     private static String tier = "—";
 
     public static String tier() { return tier; }
 
     private Host host;
-    private float selPos = 0f, selTarget = 0f;     // 手指 / 目标位置
+    private final int slop;
+
+    /* 动画状态（index 为单位，0..n-1） */
+    private float value = 0f, vel = 0f, target = 0f;
+    private float press = 0f, pressTarget = 0f, pressVel = 0f;
+    private float scaleX = 1f, scaleY = 1f, scaleVX = 0f, scaleVY = 0f;
     private boolean dragging = false;
     private float downX, downY, lastX;
-    private final int slop;
-    private float radius, pillRadius;
+    private long lastT = 0;
+    private boolean animating = false;
+
     private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final RectF rect = new RectF();
     private final RectF pill = new RectF();
-    private final RectF oval = new RectF();
-    private final Path path = new Path();
     private final Path clipPath = new Path();
     private final Handler h = new Handler(Looper.getMainLooper());
-    private ValueAnimator settle;
-
-    /* 水滴弹簧 */
-    private float blobPos = 0f;      // 胶囊真实位置（弹簧跟随 selPos）
-    private float blobVel = 0f;      // 弹簧速度（页签/秒）
-    private long lastT = 0;
-    private boolean springing = false;
 
     private Backdrop backdrop;
     private Overlay overlay;
@@ -87,8 +98,6 @@ public class LiquidBar extends FrameLayout {
     public LiquidBar(Context c) {
         super(c);
         slop = ViewConfiguration.get(c).getScaledTouchSlop();
-        radius = Theme.dp(c, 26);
-        pillRadius = Theme.dp(c, 18);
         setClickable(true);
         setWillNotDraw(false);
 
@@ -96,20 +105,40 @@ public class LiquidBar extends FrameLayout {
         overlay = new Overlay(c);
         addView(backdrop, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
         addView(overlay, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
+
+        final float radius = Theme.dp(c, OUTER_H) / 2f;
         backdrop.setOutlineProvider(new ViewOutlineProvider() {
             @Override public void getOutline(View v, Outline o) {
                 o.setRoundRect(0, 0, v.getWidth(), v.getHeight(), radius);
             }
         });
         backdrop.setClipToOutline(true);
+
         if (Build.VERSION.SDK_INT >= 31) {
             try {
-                float r = Theme.dp(c, 5f);
-                backdrop.setRenderEffect(RenderEffect.createBlurEffect(r, r, Shader.TileMode.CLAMP));
+                float r = Theme.dp(c, BLUR_DP);
+                RenderEffect blur = RenderEffect.createBlurEffect(r, r, Shader.TileMode.CLAMP);
+                RenderEffect vibrancy = RenderEffect.createColorFilterEffect(
+                        new ColorMatrixColorFilter(vibrancyMatrix()), blur);
+                backdrop.setRenderEffect(vibrancy);
                 gpuBlur = true;
             } catch (Throwable ignored) { gpuBlur = false; }
         }
-        tier = gpuBlur ? "GPU 实时模糊 + 折射折叠" : "GPU 实时折射折叠（系统不支持模糊）";
+        tier = gpuBlur ? "GPU 实时模糊 8dp + 提饱和 + 折射" : "GPU 折射（系统不支持实时模糊）";
+    }
+
+    /** vibrancy：饱和度 ×1.5（与参考 ColorFilter.vibrancy 同一套 ColorMatrix） */
+    private static ColorMatrix vibrancyMatrix() {
+        float s = 1.5f, inv = 1f - s;
+        float r = 0.213f * inv, g = 0.715f * inv, b = 0.072f * inv;
+        ColorMatrix m = new ColorMatrix();
+        m.set(new float[]{
+                r + s, g,     b,     0, 0,
+                r,     g + s, b,     0, 0,
+                r,     g,     b + s, 0, 0,
+                0,     0,     0,     1, 0
+        });
+        return m;
     }
 
     @Override protected void onAttachedToWindow() {
@@ -120,20 +149,19 @@ public class LiquidBar extends FrameLayout {
     @Override protected void onDetachedFromWindow() {
         super.onDetachedFromWindow();
         h.removeCallbacks(keepAlive);
-        if (settle != null) { settle.cancel(); settle = null; }
     }
 
     public void setHost(Host hst) {
         host = hst;
-        selPos = selTarget = blobPos = hst == null ? 0 : Math.max(0, hst.current());
+        value = target = hst == null ? 0 : Math.max(0, hst.current());
+        vel = 0;
         invalidate();
     }
 
     public void setCurrent(int i, boolean animate) {
         if (host == null) return;
-        selTarget = clampIdx(i);
-        if (animate) animateTo(selTarget);
-        else { selPos = selTarget; overlay.invalidate(); wakeSpring(); }
+        target = clampIdx(i);
+        if (!animate) { value = target; vel = 0; overlay.invalidate(); }
     }
 
     /** 兼容旧调用：GPU 实时档不需要通知 */
@@ -158,100 +186,74 @@ public class LiquidBar extends FrameLayout {
                 downX = lastX = e.getX();
                 downY = e.getY();
                 dragging = false;
-                if (settle != null) { settle.cancel(); settle = null; }
+                pressTarget = 1f;
                 Haptics.touch(this, Fx.Haptic.TICK);
                 return true;
             case MotionEvent.ACTION_MOVE: {
                 float dx = e.getX() - downX, dy = e.getY() - downY;
                 if (!dragging) {
-                    if (Math.abs(dx) > slop && Math.abs(dx) > Math.abs(dy) * 1.2f) {
-                        dragging = true;
-                        if (settle != null) { settle.cancel(); settle = null; }
-                    } else return true;
+                    if (Math.abs(dx) > slop && Math.abs(dx) > Math.abs(dy) * 1.2f) dragging = true;
+                    else return true;
                 }
                 lastX = e.getX();
-                selPos = clampIdx(e.getX() / tabW);          // 手指落在哪格附近就到哪
-                wakeSpring();
+                target = clampIdx(e.getX() / tabW);
                 return true;
             }
             case MotionEvent.ACTION_UP: {
+                pressTarget = 0f;
                 if (dragging) {
                     dragging = false;
-                    int target = Math.round(selPos);
-                    selTarget = clampIdx(target);
-                    Haptics.touch(this, target != host.current() ? Fx.Haptic.HEAVY : Fx.Haptic.CLICK);
-                    animateTo(selTarget);
-                    if (target != host.current()) host.onSelect(target);
-                    return true;
+                    int idx = Math.round(target);
+                    target = clampIdx(idx);
+                    Haptics.touch(this, idx != host.current() ? Fx.Haptic.HEAVY : Fx.Haptic.CLICK);
+                    if (idx != host.current()) host.onSelect(idx);
+                } else {
+                    int idx = (int) Math.max(0, Math.min(n - 1, e.getX() / tabW));
+                    target = idx;
+                    Haptics.touch(this, idx != host.current() ? Fx.Haptic.CLICK : Fx.Haptic.TICK);
+                    if (idx != host.current()) host.onSelect(idx);
                 }
-                int idx = (int) Math.max(0, Math.min(n - 1, e.getX() / tabW));
-                selTarget = idx;
-                Haptics.touch(this, idx != host.current() ? Fx.Haptic.CLICK : Fx.Haptic.TICK);
-                animateTo(selTarget);
-                if (idx != host.current()) host.onSelect(idx);
                 return true;
             }
             case MotionEvent.ACTION_CANCEL:
+                pressTarget = 0f;
                 dragging = false;
-                animateTo(selTarget);
                 return true;
         }
         return super.onTouchEvent(e);
     }
 
-    private void animateTo(final float target) {
-        if (settle != null) settle.cancel();
-        final float from = selPos;
-        settle = ValueAnimator.ofFloat(0f, 1f);
-        settle.setDuration(220);
-        settle.setInterpolator(new OvershootInterpolator(1.0f));
-        settle.addUpdateListener(a -> {
-            selPos = from + (target - from) * (float) a.getAnimatedValue();
-            wakeSpring();
-        });
-        settle.start();
+    /** 弹簧积分：位置 / 按压进度 / 双轴缩放 */
+    private void stepAnim(float dt) {
+        // 位置弹簧（参考 value spring：刚度 1000，轻阻尼，允许轻微过冲）
+        float k = 1000f, c = 1.4f;
+        float ax = (target - value) * k - vel * c;
+        vel += ax * dt;
+        value += vel * dt;
+
+        // 按压进度弹簧
+        float pk = 1000f, pc = 1.2f;
+        float pax = (pressTarget - press) * pk - pressVel * pc;
+        pressVel += pax * dt;
+        press += pressVel * dt;
+        if (press < 0f) press = 0f;
+        if (press > 1f) press = 1f;
+
+        // 缩放弹簧：scaleX 刚度 250/阻尼 0.6，scaleY 刚度 250/阻尼 0.7
+        float sxTarget = pressTarget > 0.5f ? PRESSED_SCALE : 1f;
+        float sax = (sxTarget - scaleX) * 250f - scaleVX * 22f;
+        scaleVX += sax * dt;
+        scaleX += scaleVX * dt;
+        float say = (sxTarget - scaleY) * 250f - scaleVY * 26f;
+        scaleVY += say * dt;
+        scaleY += scaleVY * dt;
+
+        boolean moving = Math.abs(target - value) > 0.002f || Math.abs(vel) > 0.01f
+                || Math.abs(pressTarget - press) > 0.002f || Math.abs(scaleX - sxTarget) > 0.002f;
+        animating = moving;
     }
 
-    private void wakeSpring() {
-        springing = true;
-        overlay.invalidate();
-    }
-
-    /** 弹簧积分：胶囊落后于手指、松手后冲过头再荡回 */
-    private void stepSpring() {
-        long now = System.nanoTime();
-        if (lastT == 0) lastT = now;
-        float dt = Math.min(0.033f, (now - lastT) / 1e9f);
-        lastT = now;
-        float stiffness = 260f, damping = 17f;
-        float ax = (selPos - blobPos) * stiffness - blobVel * damping;
-        blobVel += ax * dt;
-        blobPos += blobVel * dt;
-        if (Math.abs(selPos - blobPos) < 0.002f && Math.abs(blobVel) < 0.02f) {
-            blobPos = selPos;
-            blobVel = 0;
-            springing = false;
-            lastT = 0;
-        }
-    }
-
-    /* ---------- 父布局：投影 ---------- */
-
-    @Override
-    protected void onDraw(Canvas cv) {
-        int w = getWidth(), hgt = getHeight();
-        if (w <= 0 || hgt <= 0) return;
-        p.reset();
-        p.setAntiAlias(true);
-        p.setColor(Theme.alpha(0x1B3A8C, 0.22f));
-        p.setMaskFilter(new android.graphics.BlurMaskFilter(
-                Theme.dp(getContext(), 12f), android.graphics.BlurMaskFilter.Blur.NORMAL));
-        cv.drawRoundRect(new RectF(Theme.dp(getContext(), 3f), Theme.dp(getContext(), 9f),
-                w - Theme.dp(getContext(), 3f), hgt), radius, radius, p);
-        p.setMaskFilter(null);
-    }
-
-    /* ---------- 背景层：实时内容 + 边缘折叠（GPU 画布变换） ---------- */
+    /* ---------- 背景层：采样页背 + 提饱和 + 模糊 + 折射 ---------- */
 
     private final class Backdrop extends View {
         Backdrop(Context c) { super(c); }
@@ -261,72 +263,56 @@ public class LiquidBar extends FrameLayout {
             int w = getWidth(), hgt = getHeight();
             if (w <= 0 || hgt <= 0 || host == null) return;
             clipPath.reset();
-            clipPath.addRoundRect(new RectF(0, 0, w, hgt), radius, radius, Path.Direction.CW);
+            clipPath.addRoundRect(new RectF(0, 0, w, hgt), hgt / 2f, hgt / 2f, Path.Direction.CW);
             cv.save();
             cv.clipPath(clipPath);
-            cv.drawColor(Theme.BG);
 
-            /* 1. 整条玻璃：底栏上方的内容，微凸 1.06× */
+            /* 采样页背内容：整体微凸（lens 24dp 的画布近似） */
             cv.save();
             cv.translate(w * 0.5f, hgt * 0.5f);
-            cv.scale(1.06f, 1.06f);
+            cv.scale(1.05f, 1.05f);
             cv.translate(-w * 0.5f, -hgt * 0.5f);
-            cv.translate(0, hgt * 0.6f);
+            cv.translate(0, hgt * 0.55f);
             drawBackdropSafe(cv);
             cv.restore();
 
-            /* 2. 四条边缘：内容被压扁折叠进玻璃（画布缩放，GPU 实时） */
+            /* 左右边缘：内容被压扁折叠进玻璃 */
             float edge = Theme.dp(getContext(), 16f);
-            /* 左缘：x∈[0,edge] 显示原 x∈[0,edge/0.55] */
             cv.save();
             cv.clipRect(0, 0, edge, hgt);
             cv.scale(0.55f, 1f);
-            cv.translate(0, hgt * 0.6f);
+            cv.translate(0, hgt * 0.55f);
             drawBackdropSafe(cv);
             cv.restore();
-            /* 右缘 */
             cv.save();
             cv.clipRect(w - edge, 0, w, hgt);
             cv.translate(w, 0);
             cv.scale(0.55f, 1f);
-            cv.translate(-w, hgt * 0.6f);
-            drawBackdropSafe(cv);
-            cv.restore();
-            /* 上缘：底栏上方的内容被压扁贴到顶部 */
-            cv.save();
-            cv.clipRect(0, 0, w, edge);
-            cv.scale(1f, 0.45f);
-            cv.translate(0, hgt * 0.6f);
-            drawBackdropSafe(cv);
-            cv.restore();
-            /* 下缘：底栏下方的内容镜像压到底部 */
-            cv.save();
-            cv.clipRect(0, hgt - edge, w, hgt);
-            cv.translate(0, hgt);
-            cv.scale(1f, -0.45f);
-            cv.translate(0, hgt * 0.05f);
+            cv.translate(-w, hgt * 0.55f);
             drawBackdropSafe(cv);
             cv.restore();
 
-            /* 3. 极薄白 tint + 上亮下暗的体积 */
+            /* 表面色：#FAFAFA @40% */
             p.reset();
             p.setAntiAlias(true);
-            p.setColor(Theme.alpha(0xFFFFFF, 0.08f));
+            p.setColor(Theme.alpha(CONTAINER, CONTAINER_A));
             cv.drawRect(0, 0, w, hgt, p);
+
+            /* 上亮下暗的体积高光 */
             p.setShader(new LinearGradient(0, 0, 0, hgt,
                     new int[]{Theme.alpha(0xFFFFFF, 0.14f), Theme.alpha(0xFFFFFF, 0f),
-                            Theme.alpha(0x2B3F7A, 0.08f)},
+                            Theme.alpha(0x2B3F7A, 0.06f)},
                     new float[]{0f, 0.5f, 1f}, Shader.TileMode.CLAMP));
             cv.drawRect(0, 0, w, hgt, p);
             p.setShader(null);
 
-            /* 4. 随倾角滑动的流光 */
+            /* 随倾角滑动的流光 */
             if (FxSettings.light) {
                 float tx = GlassEnv.get().tiltX();
                 float bandX = w * (0.3f + tx * 0.5f);
                 float bandW = w * 0.12f;
                 p.setShader(new LinearGradient(bandX - bandW, 0, bandX + bandW, hgt * 0.4f,
-                        new int[]{Theme.alpha(0xFFFFFF, 0f), Theme.alpha(0xFFFFFF, 0.14f),
+                        new int[]{Theme.alpha(0xFFFFFF, 0f), Theme.alpha(0xFFFFFF, 0.12f),
                                 Theme.alpha(0xFFFFFF, 0f)},
                         new float[]{0f, 0.5f, 1f}, Shader.TileMode.CLAMP));
                 cv.drawRect(0, 0, w, hgt, p);
@@ -340,95 +326,112 @@ public class LiquidBar extends FrameLayout {
         try { host.drawBackdrop(c); } catch (Throwable ignored) { }
     }
 
-    /* ---------- 上层：水滴胶囊 / 描边 / 图标文字 ---------- */
+    /* ---------- 上层：选中胶囊 + 图标文字 ---------- */
 
     private final class Overlay extends View {
         private final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
+
         Overlay(Context c) { super(c); }
 
         @Override
         protected void onDraw(Canvas cv) {
             int w = getWidth(), hgt = getHeight();
             if (w <= 0 || hgt <= 0 || host == null) return;
-            if (springing) stepSpring();
+
+            long now = System.nanoTime();
+            if (lastT == 0) lastT = now;
+            float dt = Math.min(0.033f, (now - lastT) / 1e9f);
+            lastT = now;
+            stepAnim(dt);
 
             int n = host.tabCount();
             float tabW = w / (float) n;
-            rect.set(0, 0, w, hgt);
+            int pad = Theme.dp(getContext(), PAD);
+            int innerH = Theme.dp(getContext(), INNER_H);
 
-            /* ---- 水滴胶囊 ---- */
-            float pad = Theme.dp(getContext(), 5f);
+            /* 胶囊几何：56dp 高，1/n 宽，垂直居中 */
             float pw = tabW - pad * 2f;
-            float cx = blobPos * tabW + tabW * 0.5f;
-            float lagPx = blobVel * tabW * 0.028f;                 // 尾巴拉开距离
-            float maxLag = tabW * 0.42f;
-            if (lagPx > maxLag) lagPx = maxLag;
-            if (lagPx < -maxLag) lagPx = -maxLag;
-            float squash = Math.min(1f, Math.abs(lagPx) / maxLag);
-            float ph = (hgt - pad * 2f) * (1f - 0.10f * squash);   // 拉长时变瘦，体积守恒感
+            float cx = value * tabW + tabW * 0.5f;
             float cy = hgt * 0.5f;
+            float ph = innerH;
+
+            /* 速度挤压（参考：vel/10，横向 ±0.2、纵向 ±0.2 裁剪） */
+            float vv = vel / 10f;
+            float cxSquash = clamp(vv * 0.75f, -0.2f, 0.2f);
+            float cySquash = clamp(vv * 0.25f, -0.2f, 0.2f);
+            float effSX = scaleX / (1f - cxSquash);
+            float effSY = scaleY * (1f - cySquash);
+
             pill.set(cx - pw * 0.5f, cy - ph * 0.5f, cx + pw * 0.5f, cy + ph * 0.5f);
             float r = ph * 0.5f;
 
+            /* 胶囊投影：黑 10%，半径 24dp，下移 4dp（按压时更明显） */
             fill.reset();
             fill.setAntiAlias(true);
-            fill.setColor(Theme.alpha(Theme.PRIMARY, 0.12f));
+            float shadowA = 0.06f + 0.10f * press;
+            fill.setColor(Theme.alpha(0xFF000000, shadowA));
+            fill.setMaskFilter(new android.graphics.BlurMaskFilter(
+                    Theme.dp(getContext(), 24f), android.graphics.BlurMaskFilter.Blur.NORMAL));
+            RectF sh = new RectF(pill);
+            sh.offset(0, Theme.dp(getContext(), 4f));
+            cv.drawRoundRect(sh, r, r, fill);
+            fill.setMaskFilter(null);
 
-            /* 尾巴：一个落后的小液滴，用粘性颈部和胶囊相连 */
-            if (squash > 0.04f) {
-                int dir = lagPx > 0 ? 1 : -1;                    // 运动方向
-                float headCx = dir > 0 ? pill.left + r : pill.right - r;
-                float tailCx = headCx - dir * (r * 0.6f + Math.abs(lagPx));
-                float rt = r * (0.72f - 0.30f * squash);
-                if (dir < 0) gooey(cv, tailCx, rt, headCx, r, cy, fill);
-                else gooey(cv, headCx, r, tailCx, rt, cy, fill);
-                cv.drawCircle(tailCx, cy, rt, fill);
+            /* 胶囊折射层：采样页背，微凸 lens(10×14)，裁进胶囊 */
+            cv.save();
+            clipPath.reset();
+            clipPath.addRoundRect(pill, r, r, Path.Direction.CW);
+            cv.clipPath(clipPath);
+            cv.translate(cx, cy);
+            cv.scale(effSX, effSY);
+            cv.translate(-cx, -cy);
+            cv.save();
+            cv.translate(cx, cy);
+            cv.scale(1.045f, 1.045f);
+            cv.translate(-cx, -cy);
+            cv.translate(0, hgt * 0.55f);
+            drawBackdropSafe(cv);
+            cv.restore();
+
+            /* 胶囊表面：黑 10%×(1-press) + 黑 3%×press（浅色主题） */
+            fill.setColor(Theme.alpha(0xFF000000, 0.10f * (1f - press) + 0.03f * press));
+            cv.drawRoundRect(pill, r, r, fill);
+
+            /* 内阴影：顶部内高光 + 底部内压暗，半径 8dp×press */
+            float innerA = 0.15f * press;
+            fill.setShader(new LinearGradient(0, pill.top, 0, pill.bottom,
+                    new int[]{Theme.alpha(0xFFFFFF, 0.18f * press), Theme.alpha(0xFFFFFF, 0f),
+                            Theme.alpha(0xFF000000, innerA)},
+                    new float[]{0f, 0.45f, 1f}, Shader.TileMode.CLAMP));
+            cv.drawRoundRect(pill, r, r, fill);
+            fill.setShader(null);
+
+            /* 高光（Highlight，alpha=press） */
+            if (press > 0.02f) {
+                fill.setColor(Theme.alpha(0xFFFFFF, 0.16f * press));
+                cv.drawRoundRect(pill, r, r, fill);
             }
-            cv.drawRoundRect(pill, r, r, fill);
+            cv.restore();
 
-            /* 胶囊高光：上半亮、白描边 */
-            fill.setShader(new LinearGradient(0, pill.top, 0, pill.bottom,
-                    new int[]{Theme.alpha(0xFFFFFF, 0.34f), Theme.alpha(0xFFFFFF, 0.04f)},
-                    null, Shader.TileMode.CLAMP));
-            cv.drawRoundRect(pill, r, r, fill);
-            fill.setShader(null);
-            fill.setStyle(Paint.Style.STROKE);
-            fill.setStrokeWidth(Math.max(1f, Theme.dp(getContext(), 1f)));
-            fill.setShader(new LinearGradient(0, pill.top, 0, pill.bottom,
-                    new int[]{Theme.alpha(0xFFFFFF, 0.95f), Theme.alpha(Theme.PRIMARY, 0.25f)},
-                    null, Shader.TileMode.CLAMP));
-            cv.drawRoundRect(pill, r, r, fill);
-            fill.setShader(null);
-            fill.setStyle(Paint.Style.FILL);
-
-            /* ---- 描边：色散细线 + 菲涅尔 ---- */
+            /* 胶囊描边：细白菲涅尔 */
             p.reset();
             p.setAntiAlias(true);
             p.setStyle(Paint.Style.STROKE);
-            p.setStrokeWidth(Theme.dp(getContext(), 1.2f));
-            p.setColor(Theme.alpha(0x5B8DFF, 0.26f));
-            RectF r2 = new RectF(rect);
-            r2.inset(Theme.dp(getContext(), 2f), Theme.dp(getContext(), 2f));
-            cv.drawRoundRect(r2, radius, radius, p);
-            float sw = Math.max(1f, Theme.dp(getContext(), 1f));
-            r2.set(sw * 0.5f, sw * 0.5f, w - sw * 0.5f, hgt - sw * 0.5f);
-            p.setStrokeWidth(sw);
-            p.setShader(new LinearGradient(0, 0, w * 0.35f, hgt,
-                    new int[]{Theme.alpha(0xFFFFFF, 0.98f), Theme.alpha(0xFFFFFF, 0.34f),
-                            Theme.alpha(0x9FB4E8, 0.26f)},
-                    new float[]{0f, 0.45f, 1f}, Shader.TileMode.CLAMP));
-            cv.drawRoundRect(r2, radius - sw * 0.5f, radius - sw * 0.5f, p);
-            p.setShader(null);
+            p.setStrokeWidth(Math.max(1f, Theme.dp(getContext(), 1f)));
+            p.setColor(Theme.alpha(0xFFFFFF, 0.55f));
+            cv.drawRoundRect(pill, r, r, p);
             p.setStyle(Paint.Style.FILL);
 
-            /* ---- 图标与文字：整块垂直居中，靠近胶囊的放大变主色 ---- */
+            /* 图标与文字：选中项主色 + 随按压放大到 1.2 */
+            int sel = Math.round(value);
             for (int i = 0; i < n; i++) {
                 float tx = i * tabW + tabW * 0.5f;
-                float near = 1f - Math.min(1f, Math.abs(blobPos - i));
-                int color = Theme.mix(Theme.FG3, Theme.PRIMARY, near);
-                float iconSize = Theme.dp(getContext(), 22f) * (1f + 0.06f * near);
-                float textSize = Theme.sp(getContext(), 10f) * (1f + 0.04f * near);
-                float gap = Theme.dp(getContext(), 3f);
+                float near = i == sel ? 1f : 0f;
+                int color = Theme.mix(Theme.FG3, ACCENT, near);
+                float contentScale = 1f + 0.2f * press * near;
+                float iconSize = Theme.dp(getContext(), 22f) * contentScale;
+                float textSize = Theme.sp(getContext(), 10f) * contentScale;
+                float gap = Theme.dp(getContext(), 2f);
                 float blockH = iconSize + gap + textSize;
                 float top = hgt * 0.5f - blockH * 0.5f;
                 Drawable d = host.icon(i);
@@ -449,35 +452,11 @@ public class LiquidBar extends FrameLayout {
                 cv.drawText(s, tx - tw * 0.5f, top + iconSize + gap + textSize * 0.88f, p);
             }
 
-            if (springing) postInvalidateOnAnimation();
+            if (animating) postInvalidateOnAnimation();
         }
+    }
 
-        /** 两个圆之间的粘性颈部（gooey），ax < bx */
-        private void gooey(Canvas cv, float ax, float ra, float bx, float rb, float cy, Paint pt) {
-            float d = bx - ax;
-            if (d <= 0.5f || d > ra + rb + Theme.dp(getContext(), 2f)) return;
-            float cosT = (ra - rb) / d;
-            if (cosT > 0.99f) cosT = 0.99f;
-            if (cosT < -0.99f) cosT = -0.99f;
-            float th = (float) Math.acos(cosT);
-            float sn = (float) Math.sin(th), cs = (float) Math.cos(th);
-            float t1x = ax + ra * cs, t1y = cy - ra * sn;     // A 上切点
-            float t2x = bx + rb * cs, t2y = cy - rb * sn;     // B 上切点
-            float b1x = ax + ra * cs, b1y = cy + ra * sn;     // A 下切点
-            float b2x = bx + rb * cs, b2y = cy + rb * sn;     // B 下切点
-            float pull = Math.min(ra, rb) * (1f - d / (ra + rb)) * 0.9f;
-            path.reset();
-            path.moveTo(t1x, t1y);
-            path.cubicTo(t1x + (t2x - t1x) * 0.5f, t1y - pull,
-                    t2x - (t2x - t1x) * 0.5f, t2y - pull, t2x, t2y);
-            oval.set(bx - rb, cy - rb, bx + rb, cy + rb);
-            path.arcTo(oval, (float) Math.toDegrees(-th), (float) Math.toDegrees(2 * th), false);
-            path.cubicTo(t2x - (t2x - t1x) * 0.5f, b2y + pull,
-                    t1x + (t2x - t1x) * 0.5f, b1y + pull, b1x, b1y);
-            oval.set(ax - ra, cy - ra, ax + ra, cy + ra);
-            path.arcTo(oval, (float) Math.toDegrees(th), (float) Math.toDegrees(2 * Math.PI - 2 * th), false);
-            path.close();
-            cv.drawPath(path, pt);
-        }
+    private static float clamp(float v, float lo, float hi) {
+        return v < lo ? lo : (v > hi ? hi : v);
     }
 }

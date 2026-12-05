@@ -2,8 +2,8 @@
   "version": "4.4.7",
   "versionCode": 40407,
   "zipUrl": "https://github.com/aa1702501963-debug/iQOO-gt/releases/download/module-v4.4.7/iqoo_gt_v4.4.7.zip",
-  "changelog": "APK v1.6.3：所有温度调节项统一夹到 30–45℃（硬停 / 停充 / 起充 / 伪装目标 / FCCC 降档与恢复温度），步长 0.5℃；温度余量差值项保持不变。同时保留 v1.6.2 修复：自己调面板保存后数值不再被高频快照抹掉。充电策略与温度红线未改动。",
-  "apkUrl": "https://github.com/aa1702501963-debug/iQOO-gt/releases/download/app-v1.6.3/iqoo_gt_app_v1.6.3.apk",
-  "apkVersion": "1.6.3",
-  "apkVersionCode": 10163
+  "changelog": "APK v1.6.4：按参考液态玻璃底栏重写——外条 64dp / 内胶囊 56dp / 4dp 内边距全圆角；背景采样后先提饱和（vibrancy ×1.5）再 8dp 实时模糊；表面 #FAFAFA @40%；选中胶囊带折射、高光、24dp 投影与 8dp 内阴影，按压缩放 78/56 并随速度横向拉/纵向压，选中图标文字主色 #0088FF。保留 v1.6.2 配置不被快照抹掉、v1.6.3 温度 30–45℃。充电策略与温度红线未改动。",
+  "apkUrl": "https://github.com/aa1702501963-debug/iQOO-gt/releases/download/app-v1.6.4/iqoo_gt_app_v1.6.4.apk",
+  "apkVersion": "1.6.4",
+  "apkVersionCode": 10164
 }
