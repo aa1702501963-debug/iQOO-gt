@@ -56,11 +56,11 @@ public final class Panels {
         ScrollView sv = scrollWrap(a, body);
 
         final Param hard = new Param(a, body, "硬停温度", "电池到这温度一定停充，最优先",
-                "℃", 300, 600, 5, n("hardT", 470) > 0 ? n("hardT", 470) : 450, true);
+                "℃", 300, 450, 5, n("hardT", 470) > 0 ? n("hardT", 470) : 450, true);
         final Param up = new Param(a, body, "停充温度", "「自己调」档用到的停充线",
-                "℃", 200, 1000, 5, n("cusTUp", 400) > 0 ? n("cusTUp", 400) : 400, true);
+                "℃", 300, 450, 5, n("cusTUp", 400) > 0 ? n("cusTUp", 400) : 400, true);
         final Param down = new Param(a, body, "起充温度", "降回这条线以下才恢复充电",
-                "℃", 200, 1000, 5, n("cusTDown", 370) > 0 ? n("cusTDown", 370) : 370, true);
+                "℃", 300, 450, 5, n("cusTDown", 370) > 0 ? n("cusTDown", 370) : 370, true);
 
         body.addView(Ui.note(a, "温度线是全局兜底参数；停充 / 起充只对「自己调」档生效，其它档位用各自的固定温度。改完点保存，几秒内生效，不会切换当前档位。温度伪装在「温度伪装」入口单独设置。"));
 
@@ -106,7 +106,7 @@ public final class Panels {
                 : "当前：未开启，模块读的是真实温度。"));
 
         final Param target = new Param(a, body, "目标温度", "伪装后模块看到的电池温度",
-                "℃", 250, 650, 5, 380, true);
+                "℃", 300, 450, 5, 380, true);
 
         LinearLayout row = Ui.hbox(a);
         LinearLayout.LayoutParams rlp = Ui.matchWrap();
@@ -291,9 +291,9 @@ public final class Panels {
         final Param target = new Param(a, body, "目标电流", "想要的电池侧充电电流",
                 "mA", 0, 30000, 100, n("fcccTarget", 12000), false);
         final Param up = new Param(a, body, "降档温度", "到这条线开始往下让电流",
-                "℃", 200, 1000, 5, n("fcccTempUp", 430) > 0 ? n("fcccTempUp", 430) : 430, true);
+                "℃", 300, 450, 5, n("fcccTempUp", 430) > 0 ? n("fcccTempUp", 430) : 430, true);
         final Param dn = new Param(a, body, "恢复温度", "跌回这条线以下才加回来（要低于降档温度）",
-                "℃", 200, 1000, 5, n("fcccTempDown", 400) > 0 ? n("fcccTempDown", 400) : 400, true);
+                "℃", 300, 450, 5, n("fcccTempDown", 400) > 0 ? n("fcccTempDown", 400) : 400, true);
         final Param dz = new Param(a, body, "死区", "变化小于它就保持不动，防止来回抖",
                 "mA", 0, 3000, 50, n("fcccDeadzone", 200), false);
         final Param clamp = new Param(a, body, "本层封顶", "0 = 用最大充电电流；只会更小，不会更大",

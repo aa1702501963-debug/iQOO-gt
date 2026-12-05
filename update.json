@@ -2,8 +2,8 @@
   "version": "4.4.7",
   "versionCode": 40407,
   "zipUrl": "https://github.com/aa1702501963-debug/iQOO-gt/releases/download/module-v4.4.7/iqoo_gt_v4.4.7.zip",
-  "changelog": "APK v1.6.2：修复「自己调」面板保存后所有数值变回别的值的问题。根因是高频快照（snap）只带实时读数，旧版直接覆盖缓存状态，把功率上限、最大电流、爬升步长、冲刺参数等配置字段一起抹掉，面板只能回退默认值；现已按全量状态合并口径，快照只覆盖读数字段、保留已保存的配置项。充电逻辑、参数与温度阈值均未改动。",
-  "apkUrl": "https://github.com/aa1702501963-debug/iQOO-gt/releases/download/app-v1.6.2/iqoo_gt_app_v1.6.2.apk",
-  "apkVersion": "1.6.2",
-  "apkVersionCode": 10162
+  "changelog": "APK v1.6.3：所有温度调节项统一夹到 30–45℃（硬停 / 停充 / 起充 / 伪装目标 / FCCC 降档与恢复温度），步长 0.5℃；温度余量差值项保持不变。同时保留 v1.6.2 修复：自己调面板保存后数值不再被高频快照抹掉。充电策略与温度红线未改动。",
+  "apkUrl": "https://github.com/aa1702501963-debug/iQOO-gt/releases/download/app-v1.6.3/iqoo_gt_app_v1.6.3.apk",
+  "apkVersion": "1.6.3",
+  "apkVersionCode": 10163
 }

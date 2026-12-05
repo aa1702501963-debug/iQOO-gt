@@ -1729,8 +1729,8 @@
       if (all[i] !== null && !isFinite(all[i])) { toast('温度/电流请填数字', true); return; }
     }
     if (t !== null && (t < 500 || t > 30000)) { toast('目标电流请填 500–30000mA', true); return; }
-    if (up !== null && (up < 200 || up > 1000)) { toast('降档温度请填 20–100℃', true); return; }
-    if (dn !== null && (dn < 200 || dn > 1000)) { toast('恢复温度请填 20–100℃', true); return; }
+    if (up !== null && (up < 300 || up > 450)) { toast('降档温度请填 30–45℃', true); return; }
+    if (dn !== null && (dn < 300 || dn > 450)) { toast('恢复温度请填 30–45℃', true); return; }
     if (up !== null && dn !== null && dn >= up) { toast('恢复温度要低于降档温度', true); return; }
     if (dz !== null && (dz < 0 || dz > 3000)) { toast('死区请填 0–3000mA', true); return; }
     if (cl !== null && (cl < 0 || cl > 30000)) { toast('封顶请填 0–30000mA', true); return; }
@@ -1970,8 +1970,8 @@
       ['pHardT', 'HARD_T', 10], ['pCusUp', 'CUS_T_UP', 10], ['pCusDown', 'CUS_T_DOWN', 10]
     ];
     if (!_readForm(el, keys, p)) { return; }
-    if (p.HARD_T !== undefined && (p.HARD_T < 350 || p.HARD_T > 600)) { toast('硬停温度请填 35–60℃', true); return; }
-    if (p.CUS_T_UP !== undefined && (p.CUS_T_UP < 300 || p.CUS_T_UP > 550)) { toast('停充温度请填 30–55℃', true); return; }
+    if (p.HARD_T !== undefined && (p.HARD_T < 300 || p.HARD_T > 450)) { toast('硬停温度请填 30–45℃', true); return; }
+    if (p.CUS_T_UP !== undefined && (p.CUS_T_UP < 300 || p.CUS_T_UP > 450)) { toast('停充温度请填 30–45℃', true); return; }
     if (p.CUS_T_DOWN !== undefined && p.CUS_T_UP !== undefined && p.CUS_T_DOWN >= p.CUS_T_UP) { toast('起充温度要低于停充温度', true); return; }
     holdParamEdit(6000);
     btn.disabled = true;
@@ -2097,7 +2097,7 @@
     var body = '<div class="bigval"><b data-zcur="' + k + '">' + cur + '</b><i>℃</i>' +
       '<span>系统现在读到的温度</span><div class="from">开启前真实温度：<b data-zbefore="' + k + '">' + before + '</b>℃</div></div>' +
       '<div class="sec"><div class="sec-title">想让它读到多少度</div>' +
-      '<div class="slider-row"><input type="range" min="25" max="65" step="1" value="' + t + '" data-zrange="' + k + '">' +
+      '<div class="slider-row"><input type="range" min="30" max="45" step="1" value="' + t + '" data-zrange="' + k + '">' +
       '<span class="rangeval"><b data-zval="' + k + '">' + t + '</b><small>℃</small></span></div>' +
       '<div class="note">拖到目标值，松手就生效。设得太低会让系统以为很凉、可能放开充电；设得太高会提前限速。</div></div>' +
       '<div class="sec"><div class="sec-title">接管情况</div><div class="detail-grid">' +
