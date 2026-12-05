@@ -2,8 +2,8 @@
   "version": "4.4.7",
   "versionCode": 40407,
   "zipUrl": "https://github.com/aa1702501963-debug/iQOO-gt/releases/download/module-v4.4.7/iqoo_gt_v4.4.7.zip",
-  "changelog": "APK v1.5.4：修复结束记录后只能看到一小段的问题——记录起点改为预填样本里最老的时间，图表窗口永远罩住全部样本，整段记录完整可见；曲线超出窗口的部分裁剪掉，不再画到刻度上。底栏通透感重做：折射贴图从 1/4 提到 1/2 分辨率并只做轻磨砂，背后内容清晰可辨；上下边缘折射带这次真正读取底栏上/下方的内容并镜像折叠进玻璃（上一版扩了采样区却没读，等于没生效）；整条玻璃加 5% 微凸透镜；上屏时饱和度提升 25%；白色覆盖从 26% 降到 10%，去掉大面积白色高光团，只留窄光带；选中胶囊放大倍率提到 1.5 并减白，像一滴清透的水珠。充电逻辑、参数与温度阈值均未改动。",
-  "apkUrl": "https://github.com/aa1702501963-debug/iQOO-gt/releases/download/app-v1.5.4/iqoo_gt_app_v1.5.4.apk",
-  "apkVersion": "1.5.4",
-  "apkVersionCode": 10154
+  "changelog": "APK v1.6.0：底栏渲染架构重做，改为 GPU 实时液态玻璃，不再用 CPU 拍位图（卡顿根源）。Android 13+ 走 RenderEffect + AGSL RuntimeShader（HWUI 底层即 Vulkan/Skia）：背景每帧录入 RenderNode，着色器在 GPU 上做圆角距离场边缘折叠折射、整体微凸、选中胶囊放大、9 tap 实时模糊、提饱和、边缘高光与随倾角流光，滚动全程实时。采样窗上移，整条玻璃都折射底栏上方的内容，不再只有顶边一点通透。Android 12 降级为 RenderEffect 实时高斯模糊；更老机型保留节流的 CPU 位移贴图。AGSL 编译失败自动回退模糊档，不会崩溃。充电逻辑、参数与温度阈值均未改动。",
+  "apkUrl": "https://github.com/aa1702501963-debug/iQOO-gt/releases/download/app-v1.6.0/iqoo_gt_app_v1.6.0.apk",
+  "apkVersion": "1.6.0",
+  "apkVersionCode": 10160
 }
