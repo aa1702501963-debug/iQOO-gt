@@ -1,9 +1,9 @@
 {
-  "version": "4.4.7",
-  "versionCode": 40407,
-  "zipUrl": "https://github.com/aa1702501963-debug/iQOO-gt/releases/download/module-v4.4.7/iqoo_gt_v4.4.7.zip",
-  "changelog": "APK v1.6.6：底栏玻璃按「放大镜」重做。①通透问题——选中胶囊原先直接画页面原文、没有任何模糊，所以一眼看穿；现在胶囊自成一层，8dp 实时模糊 + 提饱和 ×1.6 + 同一层 #FAFAFA 40% 雾面，和底栏同材质但不再透。②没有折射——原先胶囊折射强度整段乘了按压进度，静止时正好是 0，所以看不出折射；现改为常驻基础折射、按压再加强。③放大镜边缘——改用「镜面 + 镜环」两段：镜面（内缩一圈）按 0.80 采样即放大 1.25 倍，镜环按 1.55 把轮廓外围的内容压进边缘一圈，形成放大镜外圈的环状折射带，并沿内缘加一圈细亮线。④底栏边界——镜环直接采到形状之外的页面（外条外扩 14dp 环带、胶囊 8dp），边缘折射线闭合在轮廓内，不会再在边界处被硬切。另：静止时降频到 110ms 刷新省电。充电策略与温度红线未改动。",
-  "apkUrl": "https://github.com/aa1702501963-debug/iQOO-gt/releases/download/app-v1.6.6/iqoo_gt_app_v1.6.6.apk",
-  "apkVersion": "1.6.6",
-  "apkVersionCode": 10166
+  "version": "4.4.8",
+  "versionCode": 40408,
+  "zipUrl": "https://github.com/aa1702501963-debug/iQOO-gt/releases/download/module-v4.4.8/iqoo_gt_v4.4.8.zip",
+  "changelog": "模块 v4.4.8 / APK v1.7.0：新增「200W专用」档（第 6 档）。只给一个功率滑块，45–200W 无级调节；电流每 3 秒按「功率×1000000÷电池电压」自动换算，所以电量低时电流大、电量高时电流小，功率始终按你拖的那个数走。这条路越过原厂 MAX_FCC 封顶，但模块 30000mA 硬上限仍然生效——200W 在双电芯 8.4V 下约 23.8A 跑得开，单电芯 4.4V 时要 45A，会被 30A 夹住。温度墙复用极速档（熄屏 45/42℃、亮屏 42/40℃），47℃ 硬停与 FCCC 降档线一律未改；两分钟内爬升改为约 30 秒到位。网页端和 APK 都能用：点「200W专用」卡片先进功率面板，拖完保存才切档。此前底栏液态玻璃（v1.6.4–1.6.6）全部保留。",
+  "apkUrl": "https://github.com/aa1702501963-debug/iQOO-gt/releases/download/app-v1.7.0/iqoo_gt_app_v1.7.0.apk",
+  "apkVersion": "1.7.0",
+  "apkVersionCode": 10170
 }
