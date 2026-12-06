@@ -323,7 +323,7 @@ while :; do
     rm -f "$SOC_FAST_F" 2>/dev/null
     ensure_conf
     MODE=$(conf_get MODE 4)
-    case "$MODE" in 1|2|3|4|5) ;; *) MODE=4 ;; esac
+    case "$MODE" in 1|2|3|4|5|6) ;; *) MODE=4 ;; esac
 
     # ---- 不公平调度开关 ----
     FAIR=$(conf_get FAIR_SCHED 1)
@@ -391,6 +391,12 @@ while :; do
                fi
                if [ "$SCR_EFF" = "off" ]; then PWR=$(conf_get BAL_PWR_W_OFF 45); else PWR=$(conf_get BAL_PWR_W 45); fi
                FMAX=0 ;;
+            6) if [ "$SCR" = "off" ]; then
+                   T_UP=$(conf_get EXT_T_UP 450); T_DOWN=$(conf_get EXT_T_DOWN 420)
+               else
+                   T_UP=$(conf_get EXT_T_UP_ON 420); T_DOWN=$(conf_get EXT_T_DOWN_ON 400)
+               fi
+               PWR=$(conf_get P200_PWR_W 200); FMAX=0 ;;
             *) T_UP=0; T_DOWN=0; PWR=0; FMAX=0 ;;
         esac
     else
@@ -403,6 +409,8 @@ while :; do
                PWR=$(conf_get CUS_PWR_W 45); FMAX=$(conf_get CUS_FORCE_MAX 0) ;;
             5) T_UP=$(conf_get BAL_T_UP 420); T_DOWN=$(conf_get BAL_T_DOWN 390)
                PWR=$(conf_get BAL_PWR_W 45); FMAX=0 ;;
+            6) T_UP=$(conf_get EXT_T_UP 450); T_DOWN=$(conf_get EXT_T_DOWN 420)
+               PWR=$(conf_get P200_PWR_W 200); FMAX=0 ;;
             *) T_UP=0; T_DOWN=0; PWR=0; FMAX=0 ;;
         esac
     fi
@@ -410,6 +418,15 @@ while :; do
     #   它按目标 W 换算出电流后越过 MAX_FCC 封顶（上限 30000mA），
     #   但仍然受 T_UP/HARD 温度墙和停充逻辑约束。
     FORCE_PWR=0
+    # ★ 200W 专用档：瓦数即目标，电流每拍按电池电压自动换算（越 MAX_FCC，夹 30000mA）
+    if [ "$MODE" = "6" ]; then
+        _pw6=$(conf_get P200_PWR_W 200)
+        case "$_pw6" in ''|*[!0-9]*) _pw6=200 ;; esac
+        [ "$_pw6" -lt 45 ] && _pw6=45
+        [ "$_pw6" -gt 200 ] && _pw6=200
+        PWR=$_pw6
+        FORCE_PWR=1
+    fi
     if [ "$MODE" = "3" ] && [ "$FMAX" != "1" ]; then
         _fw=$(conf_get CUS_FORCE_W 0)
         case "$_fw" in ''|*[!0-9]*) _fw=0 ;; esac
@@ -502,6 +519,7 @@ while :; do
         5) MODE_NAME="均衡" ;;
         2) MODE_NAME="极速快充" ;;
         3) MODE_NAME="自己调" ;;
+        6) MODE_NAME="200W专用" ;;
         *) MODE_NAME="交给手机" ;;
     esac
     DM=1
@@ -942,6 +960,11 @@ while :; do
                         # 慢抬 / 慢降：每拍最多走 RAMP_STEP_MA，避免亮熄屏切换时功率阶跃
                         STEP=${POLICY_RAMP:-$(conf_get RAMP_STEP_MA 500)}
                         case "$STEP" in ''|*[!0-9]*) STEP=500 ;; esac
+                        # 200W 档电流大（可达 20A+），500mA/拍要爬两分钟；
+                        # 用户没自定义步长时抬到 2000mA/拍（约 30 秒到位），温度墙照旧每拍生效
+                        if [ "$MODE" = "6" ] && [ -z "$POLICY_RAMP" ] && [ "$STEP" -lt 2000 ]; then
+                            STEP=2000
+                        fi
                         if [ "$FAIR" = "1" ] && [ -n "$RAMP_CUR" ] && [ "$STEP" -gt 0 ] && [ "$RAMP_CUR" -ne "$TGT" ]; then
                             D=$(( TGT - RAMP_CUR ))
                             if [ "$D" -gt "$STEP" ]; then

@@ -8,7 +8,7 @@
 # ============================================================
 #  Vivo iQOO充电管理、温度伪装 控制入口
 #  ctl.sh status                 → 单行 JSON（网页端轮询用）
-#  ctl.sh mode 1|2|3|4|5        → 切换档位
+#  ctl.sh mode 1|2|3|4|5|6      → 切换档位
 #  ctl.sh conf KEY=VALUE [...]   → 改参数（自控档等）
 #  ctl.sh start|stop|restart     → 守护进程
 #  ctl.sh release                → 立即交还官方（等价于切到原厂档）
@@ -39,6 +39,7 @@ mode_name() {
         3) echo "自控" ;;
         4) echo "原厂" ;;
         5) echo "均衡" ;;
+        6) echo "200W专用" ;;
         *) echo "未知" ;;
     esac
 }
@@ -254,7 +255,8 @@ valid_val() {   # $1=KEY $2=VALUE
     case "$2" in ''|*[!0-9]*) return 1 ;; esac
     [ "${#2}" -le 9 ] || return 1
     case "$1" in
-        MODE)                   [ "$2" -ge 1 ] && [ "$2" -le 5 ] ;;
+        MODE)                   [ "$2" -ge 1 ] && [ "$2" -le 6 ] ;;
+        P200_PWR_W)             [ "$2" -ge 45 ] && [ "$2" -le 200 ] ;;
         HARD_T)                 [ "$2" -ge 300 ] && [ "$2" -le 600 ] ;;
         LOW_T_*|EXT_T_*|CUS_T_*|BAL_T_*) [ "$2" -ge 200 ] && [ "$2" -le 1000 ] ;;
         *PWR_W*)                [ "$2" -le 2000 ] ;;
@@ -366,7 +368,7 @@ ai_snapshot() {
     _soc=$(state_get SOC_MODEL); _brand=$(state_get BRAND)
     _model=$(state_get MODEL); _device=$(state_get DEVICE)
     _vendor=$(state_get VENDOR); _vendn=$(state_get VENDOR_NAME)
-    _mode=$(conf_get MODE 4); case "$_mode" in 1|2|3|4|5) ;; *) _mode=4 ;; esac
+    _mode=$(conf_get MODE 4); case "$_mode" in 1|2|3|4|5|6) ;; *) _mode=4 ;; esac
 
     # 当前生效节点路径（current）
     _cur_nodes="\"VOT\":\"$(jesc "$VOT")\",\"DCHG\":\"$(jesc "$DCHG")\",\"KEEPSOC\":\"$(jesc "$KEEPSOC")\",\"BAT\":\"$(jesc "$BAT")\",\"USB\":\"$(jesc "$USB")\",\"CMS\":\"$(jesc "$CMS")\",\"VFCS\":\"$(jesc "$VFCS")\",\"PROTO\":\"$(jesc "$PROTO")\",\"PWR\":\"$(jesc "$GEN_PWR")\",\"PWR_UNIT\":\"$(jesc "$GEN_PWR_UNIT")\",\"CHG_OFF\":\"$(jesc "$CHG_OFF")\",\"CHG_OFF_VAL\":$(jesc "$CHG_OFF_VAL"),\"CHG_ON_VAL\":$(jesc "$CHG_ON_VAL")"
@@ -404,7 +406,7 @@ case "$1" in
         C_EXT_T_UP=""; C_EXT_T_DOWN=""; C_CUS_PWR_W=""; C_CUS_T_UP=""
         C_CUS_T_DOWN=""; C_CUS_FORCE_MAX=""; C_CUS_FORCE_W=""; C_HARD_T=""; C_PROTO_MASK=""
         C_CUS_BOOST_W=""; C_CUS_BOOST_SOC=""; C_CUS_BOOST_MARGIN=""; C_CUS_BOOST_NODES=""
-        C_LOW_PWR_OFF=""; C_EXT_T_UP_ON=""; C_EXT_T_DOWN_ON=""
+        C_LOW_PWR_OFF=""; C_EXT_T_UP_ON=""; C_EXT_T_DOWN_ON=""; C_P200=""
         _PA=$(state_get PROFILE_ADDED); case "$_PA" in ''|*[!0-9]*) _PA=0 ;; esac
         _PU=$(state_get PROFILE_UPDATED); case "$_PU" in ''|*[!0-9]*) _PU=0 ;; esac
         _PK=$(state_get PROFILE_KEPT); case "$_PK" in ''|*[!0-9]*) _PK=0 ;; esac
@@ -444,6 +446,7 @@ case "$1" in
                 LOW_PWR_W_OFF)  C_LOW_PWR_OFF=$_v ;;
                 EXT_T_UP_ON)    C_EXT_T_UP_ON=$_v ;;
                 EXT_T_DOWN_ON)  C_EXT_T_DOWN_ON=$_v ;;
+                P200_PWR_W)     C_P200=$_v ;;
                 BOOST_MAX_SOC)  C_BOOST_SOC=$_v ;;
                 MAX_FCC)        C_MAX_FCC=$_v ;;
                 SCHED_OFF_DELAY) C_SCHED_OFF=$_v ;;
@@ -473,7 +476,7 @@ case "$1" in
         done < "$CONF"
 
         MODE=${C_MODE:-4}; [ -n "$MODE" ] || MODE=4
-        case "$MODE" in 1|2|3|4|5) ;; *) MODE=4 ;; esac
+        case "$MODE" in 1|2|3|4|5|6) ;; *) MODE=4 ;; esac
 
         read_all
         DIRECT=$(state_get DIRECT); [ -n "$DIRECT" ] || DIRECT=0
@@ -508,6 +511,7 @@ case "$1" in
             2) TU=${C_EXT_T_UP:-450};  TD=${C_EXT_T_DOWN:-420}; PCAP=0; FM=1 ;;
             3) TU=${C_CUS_T_UP:-400};  TD=${C_CUS_T_DOWN:-380}; PCAP=${C_CUS_PWR_W:-45}; FM=${C_CUS_FORCE_MAX:-0} ;;
             5) TU=${C_BAL_T_UP:-420};  TD=${C_BAL_T_DOWN:-390}; PCAP=${C_BAL_PWR_W:-45}; FM=0 ;;
+            6) TU=${C_EXT_T_UP:-450};  TD=${C_EXT_T_DOWN:-420}; PCAP=${C_P200:-200}; FM=0 ;;
             *) TU=0; TD=0; PCAP=0; FM=0 ;;
         esac
         # 当前档位的“亮屏/熄屏”两套值（网页表单回填用）
@@ -527,6 +531,7 @@ case "$1" in
                TU_OFF=${C_CUS_T_UP_OFF:-400}; TD_OFF=${C_CUS_T_DOWN_OFF:-380} ;;
             5) P_OFF=${C_BAL_PWR_OFF:-45}
                TU_OFF=${C_BAL_T_UP_OFF:-420}; TD_OFF=${C_BAL_T_DOWN_OFF:-390} ;;
+            6) TU_ON=${C_EXT_T_UP_ON:-420}; TD_ON=${C_EXT_T_DOWN_ON:-400} ;;
         esac
         # 当前生效值（温度墙按 raw 立即；功率按延迟后的 SCHED）
         if [ "$FAIR" = "1" ]; then
@@ -628,14 +633,14 @@ case "$1" in
             _EXTRA_NODES=$(boost_nodes_probe 2>/dev/null || echo 0)
         fi
         case "$_EXTRA_NODES" in ''|*[!0-9]*) _EXTRA_NODES=0 ;; esac
-        printf '{"ok":1,"mode":%s,"modeName":"%s","temp":%s,"tempC":%s,"soc":%s,"vbat":%s,"ibat":%s,"pw":%s,"pwin":%s,"direct":%s,"directReal":%s,"keepSoc":"%s/%s","daemon":%s,"pid":"%s","forceActive":%s,"forceVal":%s,"upper":"%s","origUpper":"%s","tUp":%s,"tDown":%s,"pwrCap":%s,"forceMax":%s,"cusTUp":%s,"cusTDown":%s,"cusPwr":%s,"cusForceMax":%s,"cusForceW":%s,"cusBoostW":%s,"cusBoostSoc":%s,"cusBoostMargin":%s,"cusBoostNodes":%s,"boostActive":%s,"boostW":%s,"boostNodes":%s,"forceNodeOk":%s,"extraNodeCount":%s,"hardT":%s,"protoMask":%s,"protoLive":"%s","protoOnline":"%s","stale":%s,"status":"%s","screen":"%s","effTUp":%s,"effTDown":%s,"effPwrCap":%s,"lowPwrOff":%s,"extTUpOn":%s,"extTDownOn":%s,"boostMaxSoc":%s,"maxFcc":%s,"sched":"%s","schedRemain":%s,"schedOffDelay":%s,"schedOnDelay":%s,"rampStep":%s,"fairSched":%s,"pwrOn":%s,"pwrOff":%s,"tUpOn":%s,"tUpOff":%s,"tDownOn":%s,"tDownOff":%s,"tpoffActive":%s,"realTemp":%s,"fanOk":%s,"fanCap":%s,"plat":"%s","platName":"%s","socModel":"%s","brand":"%s","model":"%s","device":"%s","vendor":"%s","vendorName":"%s","profile":"%s","profileAdded":%s,"profileUpdated":%s,"profileKept":%s,"fcccCfg":%s,"fcccOn":%s,"fcccPaused":%s,"fcccErr":%s,"fcccMode":%s,"fcccTarget":%s,"fcccTempUp":%s,"fcccTempDown":%s,"fcccDeadzone":%s,"fcccClamp":%s,"fcccEff":%s,"fcccStage":%s,"socLimit":%s,"socHold":%s,"tempMount":%s,"tempPass":%s}'\
+        printf '{"ok":1,"mode":%s,"modeName":"%s","temp":%s,"tempC":%s,"soc":%s,"vbat":%s,"ibat":%s,"pw":%s,"pwin":%s,"direct":%s,"directReal":%s,"keepSoc":"%s/%s","daemon":%s,"pid":"%s","forceActive":%s,"forceVal":%s,"upper":"%s","origUpper":"%s","tUp":%s,"tDown":%s,"pwrCap":%s,"forceMax":%s,"cusTUp":%s,"cusTDown":%s,"p200w":%s,"cusPwr":%s,"cusForceMax":%s,"cusForceW":%s,"cusBoostW":%s,"cusBoostSoc":%s,"cusBoostMargin":%s,"cusBoostNodes":%s,"boostActive":%s,"boostW":%s,"boostNodes":%s,"forceNodeOk":%s,"extraNodeCount":%s,"hardT":%s,"protoMask":%s,"protoLive":"%s","protoOnline":"%s","stale":%s,"status":"%s","screen":"%s","effTUp":%s,"effTDown":%s,"effPwrCap":%s,"lowPwrOff":%s,"extTUpOn":%s,"extTDownOn":%s,"boostMaxSoc":%s,"maxFcc":%s,"sched":"%s","schedRemain":%s,"schedOffDelay":%s,"schedOnDelay":%s,"rampStep":%s,"fairSched":%s,"pwrOn":%s,"pwrOff":%s,"tUpOn":%s,"tUpOff":%s,"tDownOn":%s,"tDownOff":%s,"tpoffActive":%s,"realTemp":%s,"fanOk":%s,"fanCap":%s,"plat":"%s","platName":"%s","socModel":"%s","brand":"%s","model":"%s","device":"%s","vendor":"%s","vendorName":"%s","profile":"%s","profileAdded":%s,"profileUpdated":%s,"profileKept":%s,"fcccCfg":%s,"fcccOn":%s,"fcccPaused":%s,"fcccErr":%s,"fcccMode":%s,"fcccTarget":%s,"fcccTempUp":%s,"fcccTempDown":%s,"fcccDeadzone":%s,"fcccClamp":%s,"fcccEff":%s,"fcccStage":%s,"socLimit":%s,"socHold":%s,"tempMount":%s,"tempPass":%s}'\
             "$MODE" "$(mode_name $MODE)" \
             "${TB:-0}" "$TEMPC" \
             "${SOC:-0}" "${VM:-0}" "${IM:-0}" "${PW:-0}" "${PWI:-0}" \
             "${DIRECT:-0}" "$DR" "$KS" "$KV" "$DM" "$PID" "$FS" "$FV" \
             "$UPPER" "$ORIG" \
             "$TU" "$TD" "$PCAP" "$FM" \
-            "${C_CUS_T_UP:-400}" "${C_CUS_T_DOWN:-380}" "${C_CUS_PWR_W:-45}" "${C_CUS_FORCE_MAX:-1}" "${C_CUS_FORCE_W:-0}" \
+            "${C_CUS_T_UP:-400}" "${C_CUS_T_DOWN:-380}" "${C_P200:-200}" "${C_CUS_PWR_W:-45}" "${C_CUS_FORCE_MAX:-1}" "${C_CUS_FORCE_W:-0}" \
             "${C_CUS_BOOST_W:-0}" "${C_CUS_BOOST_SOC:-80}" "${C_CUS_BOOST_MARGIN:-20}" "${C_CUS_BOOST_NODES:-0}" \
             "$_BST_ACTIVE" "$_BST_W" "$_BST_NODES" "$_FORCE_NODE_OK" "$_EXTRA_NODES" \
             "$HARD" "$PMASK" "$PLIVE" "$PONLINE" "$STALE" "${ST:-Unknown}" \
@@ -659,8 +664,8 @@ case "$1" in
     mode)
         M="$2"
         case "$M" in
-            1|2|3|4|5) ;;
-            *) echo "用法: ctl.sh mode 1|2|3|4|5  (1=低温 5=均衡 2=极致 3=自控 4=原厂)"; exit 1 ;;
+            1|2|3|4|5|6) ;;
+            *) echo "用法: ctl.sh mode 1|2|3|4|5|6  (1=低温 5=均衡 2=极致 3=自控 4=原厂 6=200W专用)"; exit 1 ;;
         esac
         conf_set MODE "$M"
         if [ "$M" = "2" ]; then
@@ -731,7 +736,7 @@ case "$1" in
         for kv in "$@"; do
             k=${kv%%=*}; v=${kv#*=}
             case "$k" in
-                LOW_PWR_W|LOW_PWR_W_OFF|FAIR_SCHED|LOW_T_UP_OFF|LOW_T_DOWN_OFF|CUS_PWR_W_OFF|CUS_T_UP_OFF|CUS_T_DOWN_OFF|LOW_T_UP|LOW_T_DOWN|EXT_T_UP|EXT_T_DOWN|EXT_T_UP_ON|EXT_T_DOWN_ON|CUS_PWR_W|CUS_T_UP|CUS_T_DOWN|CUS_FORCE_MAX|CUS_FORCE_W|CUS_BOOST_W|CUS_BOOST_SOC|CUS_BOOST_MARGIN|CUS_BOOST_NODES|BAL_PWR_W|BAL_PWR_W_OFF|BAL_T_UP|BAL_T_DOWN|BAL_T_UP_OFF|BAL_T_DOWN_OFF|HARD_T|MAX_FCC|BOOST_MAX_SOC|SCHED_OFF_DELAY|SCHED_ON_DELAY|RAMP_STEP_MA|PROTO_MASK|FCCC_ENABLE|FCCC_MODE|FCCC_TARGET_MA|FCCC_TEMP_UP|FCCC_TEMP_DOWN|FCCC_DEADZONE|FCCC_MAX_CLAMP)
+                LOW_PWR_W|LOW_PWR_W_OFF|FAIR_SCHED|LOW_T_UP_OFF|LOW_T_DOWN_OFF|CUS_PWR_W_OFF|CUS_T_UP_OFF|CUS_T_DOWN_OFF|LOW_T_UP|LOW_T_DOWN|EXT_T_UP|EXT_T_DOWN|EXT_T_UP_ON|EXT_T_DOWN_ON|CUS_PWR_W|CUS_T_UP|CUS_T_DOWN|CUS_FORCE_MAX|CUS_FORCE_W|CUS_BOOST_W|CUS_BOOST_SOC|CUS_BOOST_MARGIN|CUS_BOOST_NODES|P200_PWR_W|BAL_PWR_W|BAL_PWR_W_OFF|BAL_T_UP|BAL_T_DOWN|BAL_T_UP_OFF|BAL_T_DOWN_OFF|HARD_T|MAX_FCC|BOOST_MAX_SOC|SCHED_OFF_DELAY|SCHED_ON_DELAY|RAMP_STEP_MA|PROTO_MASK|FCCC_ENABLE|FCCC_MODE|FCCC_TARGET_MA|FCCC_TEMP_UP|FCCC_TEMP_DOWN|FCCC_DEADZONE|FCCC_MAX_CLAMP)
                     valid_val "$k" "$v" || { echo "跳过非法/越界值: $kv"; continue; }
                     conf_set "$k" "$v"
                     case "$k" in
@@ -790,7 +795,7 @@ case "$1" in
         for kv in "$@"; do
             k=${kv%%=*}; v=${kv#*=}
             case "$k" in
-                MODE|LOW_PWR_W|LOW_PWR_W_OFF|FAIR_SCHED|LOW_T_UP_OFF|LOW_T_DOWN_OFF|CUS_PWR_W_OFF|CUS_T_UP_OFF|CUS_T_DOWN_OFF|LOW_T_UP|LOW_T_DOWN|EXT_T_UP|EXT_T_DOWN|EXT_T_UP_ON|EXT_T_DOWN_ON|CUS_PWR_W|CUS_T_UP|CUS_T_DOWN|CUS_FORCE_MAX|CUS_FORCE_W|CUS_BOOST_W|CUS_BOOST_SOC|CUS_BOOST_MARGIN|CUS_BOOST_NODES|BAL_PWR_W|BAL_PWR_W_OFF|BAL_T_UP|BAL_T_DOWN|BAL_T_UP_OFF|BAL_T_DOWN_OFF|HARD_T|MAX_FCC|BOOST_MAX_SOC|SCHED_OFF_DELAY|SCHED_ON_DELAY|RAMP_STEP_MA|PROTO_MASK|FCCC_ENABLE|FCCC_MODE|FCCC_TARGET_MA|FCCC_TEMP_UP|FCCC_TEMP_DOWN|FCCC_DEADZONE|FCCC_MAX_CLAMP)
+                MODE|LOW_PWR_W|LOW_PWR_W_OFF|FAIR_SCHED|LOW_T_UP_OFF|LOW_T_DOWN_OFF|CUS_PWR_W_OFF|CUS_T_UP_OFF|CUS_T_DOWN_OFF|LOW_T_UP|LOW_T_DOWN|EXT_T_UP|EXT_T_DOWN|EXT_T_UP_ON|EXT_T_DOWN_ON|CUS_PWR_W|CUS_T_UP|CUS_T_DOWN|CUS_FORCE_MAX|CUS_FORCE_W|CUS_BOOST_W|CUS_BOOST_SOC|CUS_BOOST_MARGIN|CUS_BOOST_NODES|P200_PWR_W|BAL_PWR_W|BAL_PWR_W_OFF|BAL_T_UP|BAL_T_DOWN|BAL_T_UP_OFF|BAL_T_DOWN_OFF|HARD_T|MAX_FCC|BOOST_MAX_SOC|SCHED_OFF_DELAY|SCHED_ON_DELAY|RAMP_STEP_MA|PROTO_MASK|FCCC_ENABLE|FCCC_MODE|FCCC_TARGET_MA|FCCC_TEMP_UP|FCCC_TEMP_DOWN|FCCC_DEADZONE|FCCC_MAX_CLAMP)
                     valid_val "$k" "$v" || { echo "跳过非法/越界值: $kv"; continue; }
                     conf_set "$k" "$v"; echo "$k=$v"
                     log "参数已保存" ;;
@@ -1165,7 +1170,7 @@ case "$1" in
         cat <<EOF
 Vivo iQOO充电管理、温度伪装 控制台
   ctl.sh status                单行 JSON 状态
-  ctl.sh mode 1|2|3|4|5          1=低温 5=均衡 2=极致(极速快充·满档) 3=自控 4=原厂
+  ctl.sh mode 1|2|3|4|5|6        1=低温 5=均衡 2=极致(极速快充·满档) 3=自控 4=原厂 6=200W专用
   ctl.sh soclimit 0|50-100     单次充电上限（0=关闭）
   ctl.sh conf KEY=VALUE ...    例: ctl.sh conf CUS_PWR_W=50 CUS_T_UP=410
   ctl.sh start|stop|restart

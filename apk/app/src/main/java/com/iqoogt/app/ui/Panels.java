@@ -179,6 +179,114 @@ public final class Panels {
        自己调（功率参数）
        ========================================================= */
 
+    /* =========================================================
+       200W 专用（MODE=6）
+       ========================================================= */
+
+    /* 瓦数 → 电流：P(W)×1000000 ÷ 电池电压(mV)，与模块 daemon 里的换算一致 */
+    private static int p200Ma(int w) {
+        int vm = n("vbat", 0);
+        if (vm <= 0) { vm = 4300; }
+        return (int) Math.round(w * 1000000.0 / vm);
+    }
+
+    private static String p200CalcText(int w) {
+        int vm = n("vbat", 0);
+        if (vm <= 0) { vm = 4300; }
+        int ma = p200Ma(w);
+        boolean cap = ma > 30000;
+        if (cap) { ma = 30000; }
+        int real = (int) Math.round(ma * vm / 1000000.0);
+        return "按电池电压 " + Fmt.f1(vm / 1000.0) + "V 换算成 " + ma + "mA"
+                + (cap ? "（已夹到模块 30A 上限，实际约 " + real + "W）"
+                       : "（对应约 " + real + "W）");
+    }
+
+    public static void openP200(final Activity a, final boolean switchAfter) {
+        final LinearLayout body = Ui.vbox(a);
+        ScrollView sv = scrollWrap(a, body);
+
+        body.addView(Ui.sectionTitle(a, "200W 专用 · 功率"));
+        body.addView(Ui.note(a, "只拖瓦数，电流每 3 秒按电池电压自动换算，功率跟着你的设定走。"
+                + "越过原厂电流封顶，但模块 30A 硬上限和温度保护照旧。"));
+
+        int cur = n("p200w", 0);
+        if (cur < 45 || cur > 200) { cur = 200; }
+        final Param pw = new Param(a, body, "目标功率", "45–200W，电流自动跟随",
+                "W", 45, 200, 1, cur, false);
+        final TextView calc = Ui.tv(a, p200CalcText(cur), Theme.FS_SMALL, Theme.FG2);
+        calc.setPadding(Theme.dp(a, 2), Theme.dp(a, 6), Theme.dp(a, 2), Theme.dp(a, 2));
+        body.addView(calc);
+        final TextView cardMa = Ui.tv(a, "", Theme.FS_SMALL, Theme.FG2);
+        pw.setOnVal(new OnVal() {
+            @Override public void onVal(int v) {
+                calc.setText(p200CalcText(v));
+                int ma = p200Ma(v);
+                boolean cap = ma > 30000;
+                if (cap) { ma = 30000; }
+                cardMa.setText("电流：" + ma + "mA" + (cap ? "（已夹上限）" : ""));
+            }
+        });
+        int ma0 = p200Ma(cur);
+        boolean cap0 = ma0 > 30000;
+        if (cap0) { ma0 = 30000; }
+        cardMa.setText("电流：" + ma0 + "mA" + (cap0 ? "（已夹上限）" : ""));
+
+        body.addView(Ui.sectionTitle(a, "这一档会做什么"));
+        TextView t1 = Ui.tv(a, "· 目标功率 45–200W 无级可调\n"
+                + "· 熄屏 45.0℃ 停充 / 42.0℃ 起充\n"
+                + "· 亮屏 42.0℃ 停充 / 40.0℃ 起充\n"
+                + "· 硬停 " + Fmt.tempOrDash(last, "hardT") + "，到点直接断充",
+                Theme.FS_SMALL, Theme.FG2);
+        t1.setLineSpacing(Theme.dp(a, 3), 1f);
+        body.addView(t1);
+        body.addView(cardMa);
+
+        body.addView(Ui.note(a, "能不能真跑到 200W，取决于充电器给不给高电压档、线材和电池能不能吃下这个电流。"
+                + "模块只负责把电流推到硬件允许的上限，推不上去在首页的充电功率里能直接看到。"));
+        body.addView(Ui.note(a, switchAfter
+                ? "先拖功率，点底部按钮保存成功后才切到「200W专用」；不保存就不会切档。"
+                : "这些参数只在「200W专用」档生效；保存后档位不变。不确定就点「恢复当前值」。"));
+
+        Sheet.Opt opt = new Sheet.Opt();
+        opt.title = switchAfter ? "200W专用 · 功率" : "200W 功率";
+        opt.sub = switchAfter ? "先调功率，保存后切档" : "只在「200W专用」档生效";
+        opt.footLeft = "恢复当前值";
+        opt.footRight = switchAfter ? "保存并切到「200W专用」" : "保存功率";
+        opt.onFootLeft = new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                Sheet.closeTop();
+                openP200(a, switchAfter);
+            }
+        };
+        opt.onFootRight = new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                final int w = pw.value();
+                if (w < 45 || w > 200) { MainActivity.toast("功率请选 45–200W"); return; }
+                Api.call("setall", "P200_PWR_W=" + w, new Api.Cb() {
+                    @Override public void onResult(JSONObject o, String err) {
+                        if (err != null) { MainActivity.toast(err); return; }
+                        if (!switchAfter) {
+                            Sheet.closeTop();
+                            MainActivity.toast("功率已设为 " + w + "W");
+                            MainActivity.requestRefresh(true);
+                            return;
+                        }
+                        Api.call("mode", "v=6", new Api.Cb() {
+                            @Override public void onResult(JSONObject o2, String err2) {
+                                Sheet.closeTop();
+                                MainActivity.toast(err2 != null ? "功率已保存，但切档失败：" + err2
+                                        : "已设为 " + w + "W 并切到「200W专用」");
+                                MainActivity.requestRefresh(true);
+                            }
+                        });
+                    }
+                });
+            }
+        };
+        Sheet.show(a, opt, sv);
+    }
+
     public static void openCustom(final Activity a, final boolean switchAfter) {
         final LinearLayout body = Ui.vbox(a);
         ScrollView sv = scrollWrap(a, body);
@@ -723,11 +831,14 @@ public final class Panels {
         boolean isChecked() { return sw.isChecked(); }
     }
 
+    interface OnVal { void onVal(int v); }
+
     static class Param {
         private final SeekBar bar;
         private final TextView val;
         private final int min, step;
         private final boolean deci;
+        private OnVal onVal;
 
         Param(Activity a, LinearLayout parent, String title, String desc, String unit,
               int min, int max, int step, int value, boolean deci) {
@@ -778,6 +889,7 @@ public final class Panels {
                 @Override public void onProgressChanged(SeekBar sb, int pr, boolean fromUser) {
                     int v = value();
                     val.setText(deci ? Fmt.f1(v / 10.0) : String.valueOf(v));
+                    if (onVal != null) { onVal.onVal(v); }
                 }
                 @Override public void onStartTrackingTouch(SeekBar sb) { }
                 @Override public void onStopTrackingTouch(SeekBar sb) { }
@@ -789,5 +901,7 @@ public final class Panels {
         }
 
         int value() { return min + bar.getProgress() * step; }
+
+        void setOnVal(OnVal l) { onVal = l; }
     }
 }

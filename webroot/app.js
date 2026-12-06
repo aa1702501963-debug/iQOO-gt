@@ -373,6 +373,7 @@
     1: { name: '低温慢充', desc: '15W 以内，温度低、充得稳', ico: SVG.snow, tag: '稳' },
     5: { name: '均衡', desc: '45W 封顶，速度和温度兼顾', ico: SVG.balance, tag: '均衡' },
     2: { name: '极速快充', desc: '不锁功率，温度到线才停', ico: SVG.bolt, tag: '快' },
+    6: { name: '200W专用', desc: '45–200W 无级调节，电流自动跟随', ico: SVG.bolt, tag: '200W' },
     3: { name: '自己调', desc: '功率、停充温度都按你的来', ico: SVG.gear, tag: '自定义' },
     4: { name: '交给手机', desc: '完全不干预，原厂策略', ico: SVG.back, tag: '原厂' }
   };
@@ -1221,7 +1222,7 @@
   /* ---------------- 充电模式 ---------------- */
   function modeCardsHTML() {
     var cur = last ? num(last.mode, 4) : 4;
-    var order = [1, 5, 2, 3, 4];
+    var order = [1, 5, 2, 6, 3, 4];
     var h = '';
     for (var oi = 0; oi < order.length; oi++) {
       var m = order[oi];
@@ -1252,7 +1253,7 @@
   function openModePanel() {
     var body = '<div class="sec"><div class="sec-title">选一个充电档位</div>' +
       modeCardsHTML() +
-      '<div class="note">点一下切换档位；「自己调」会先打开参数面板，调完点保存才切过去。带「当前」标记的是正在用的档位。</div></div>';
+      '<div class="note">点一下切换档位；「自己调」「200W专用」会先打开参数面板，调完点保存才切过去。带「当前」标记的是正在用的档位。</div></div>';
     var foot = '<button id="btnAdvParams" class="btn btn-ghost">温度参数</button>' +
       '<button id="btnModeClose" class="btn btn-primary">完成</button>';
     openSheet('mode', '充电模式', '点一下立刻切换', body, foot, function (el) {
@@ -1262,6 +1263,8 @@
           var isCur = last && num(last.mode, 4) === m;
           /* 自己调：点卡片先进功率参数面板，调完保存才切档 */
           if (m === 3) { openCustomPwrPanel(!isCur); return; }
+          /* 200W 专用：同样先进功率面板，调完保存才切档 */
+          if (m === 6) { openP200Panel(!isCur); return; }
           if (isCur) { openModeDetail(m); return; }
           setMode(m);
         });
@@ -1317,6 +1320,7 @@
       '</div>' +
       (m === 1 ? '<div class="note warn" style="margin-top:10px">低温慢充把功率压在 15W 以内，温度低、充得稳。功率很小时个别充电器会判成电流太小而停充，模块会自动放开限流 30 秒重新握手，再按设定功率接管。</div>' : '') +
       (m === 5 ? '<div class="note" style="margin-top:10px">均衡档封顶 45W，42.0℃ 停充、39.0℃ 起充；日常想快一点又不想太热时用这一档。</div>' : '') +
+      (m === 6 ? '<div class="note warn" style="margin-top:10px">200W专用档按你拖的瓦数直接换算成电流（功率 ÷ 电池电压），越过原厂 MAX_FCC 封顶，但模块 30A 硬上限、45/42℃ 温度墙和 47℃ 硬停全部照旧。实际能到多少瓦取决于充电器和硬件。</div>' : '') +
       (m === 2 ? '<div class="note warn" style="margin-top:10px">极速快充不锁功率：切到本档会自动把可拉满的快充项放到最大（最大电流、FCCC 目标、温度冲刺与额外节点同步）；温度墙与硬停温度保持不变。电池会很热，不建议边充边玩大型游戏。</div>' : '') +
       ((m === 2 || m === 3 || m === 5) && num(o.fcccOn, 0) === 1 ? '<div class="note ok" style="margin-top:10px">FCCC 已开启：到 '+ (fcccUp / 10).toFixed(1) +'℃ 先按档位降电流，只有硬停 '+ ((num(o.hardT, 470) > 0 ? num(o.hardT, 470) : 470) / 10).toFixed(0) +'℃ 才真正停充。</div>' : '') +
       ((m === 1 || m === 4) && (o.fcccCfg !== undefined ? num(o.fcccCfg, 0) === 1 : num(o.fcccOn, 0) === 1) ? '<div class="note warn" style="margin-top:10px">FCCC 现在是开着的，但这个档位不执行（低温档刻意压功率、原厂档完全不介入）。切到「自己调」或「极速快充」才会生效。</div>' : '') +
@@ -1325,19 +1329,20 @@
     var foot = '';
     if (!cur) { foot += '<button id="mdSwitch" class="btn btn-primary">切到这个档位</button>'; }
     if (m === 3) { foot += '<button id="mdParams" class="btn btn-ghost">功率参数</button>'; }
+    else if (m === 6) { foot += '<button id="mdParams" class="btn btn-ghost">功率与电流</button>'; }
     else if (cur) { foot += '<button id="mdParams" class="btn btn-ghost">温度参数</button>'; }
     openSheet('modeDetail', meta.name, cur ? '当前正在使用' : '还没有启用', body, foot, function (el) {
       var sw = el.querySelector('#mdSwitch');
       if (sw) {
         sw.onclick = m === 3
           ? function () { openCustomPwrPanel(true); }
-          : function () { setMode(m); };
+          : (m === 6 ? function () { openP200Panel(true); } : function () { setMode(m); });
       }
       var pp = el.querySelector('#mdParams');
       if (pp) {
         pp.onclick = m === 3
           ? function () { openCustomPwrPanel(!cur); }
-          : openTempPanel;
+          : (m === 6 ? function () { openP200Panel(!cur); } : openTempPanel);
       }
     });
   }
@@ -1785,6 +1790,136 @@
   /* ---------------- 自己调 · 功率参数面板 ----------------
      pendingSwitch=true 表示是从「别的档位点自己调卡片」进来的：
      先在本面板调参数，点保存成功后才真正切到「自己调」档。 */
+  /* ---------------- 200W 专用档（MODE=6） ----------------
+     设计：只让用户拖一个瓦数，其它参数全由模块每拍自己换算。
+       目标电流(mA) = 功率(W) × 1000000 ÷ 电池电压(mV)
+     这条路越过了 MAX_FCC 封顶（所以能突破 17.6A 的原厂上限），
+     但模块自己的 30000mA 硬上限、温度墙（复用极致档 45/42℃、亮屏 42/40℃）
+     和 47℃ 硬停照旧生效。所以面板里直接把「换算出来的电流」摆出来，
+     拖到 200W 但电池电压只有 4.4V 时要 45A，会明说被夹到 30A。
+  */
+  function p200ToMa(w) {
+    var vm = num((last || {}).vbat, 0);
+    if (vm <= 0) { vm = 4300; }
+    var ma = Math.round(w * 1000000 / vm);
+    return { ma: ma, vm: vm, capped: ma > 30000 };
+  }
+
+  function p200HintHTML(w) {
+    var t = p200ToMa(w);
+    var ma = t.capped ? 30000 : t.ma;
+    var realW = Math.round(ma * t.vm / 1000000);
+    var h = '按电池电压 <b>' + (t.vm / 1000).toFixed(2) + 'V</b> 换算成 <b>' + ma + 'mA</b>';
+    if (t.capped) {
+      h += '，已夹到模块 30A 上限，实际约 <b>' + realW + 'W</b>';
+    } else {
+      h += '，对应约 <b>' + realW + 'W</b>';
+    }
+    return h;
+  }
+
+  function openP200Panel(pendingSwitch) {
+    var o = last || {};
+    var curMode = num(o.mode, 4);
+    var willSwitch = pendingSwitch === true && curMode !== 6;
+    var w = num(o.p200w, 0);
+    if (w < 45 || w > 200) { w = 200; }
+    var body = '<div class="sec"><div class="bigval" style="padding-top:2px">' +
+      '<b id="p200Big">' + w + '</b><i>W</i>' +
+      '<span id="p200Sub">' + p200HintHTML(w) + '</span></div>' +
+      '<div class="slider-row"><input type="range" id="p200Range" min="45" max="200" step="1" value="' + w + '">' +
+      '<span class="rangeval"><b id="p200Val">' + w + '</b><small>W</small></span></div>' +
+      '<div style="display:flex;gap:8px;flex-wrap:wrap;margin:2px 0 6px">' +
+      [65, 100, 120, 150, 165, 200].map(function (x) {
+        return '<button class="btn btn-ghost btn-sm" data-p200="' + x + '">' + x + 'W</button>';
+      }).join('') +
+      '</div>' +
+      '<div class="note">电压是每 3 秒读一次的真实电池电压，它会随电量往上走——' +
+      '所以同样的瓦数，电量低时电流大、电量高时电流小，功率始终按你拖的这个数走。</div></div>' +
+      '<div class="sec" style="margin-top:12px"><div class="sec-title">这一档会做什么</div>' +
+      '<div class="detail-grid">' +
+      '<div class="detail-item"><span class="k">功率</span><span class="v" id="p200CardW">' + w + '<small>W</small></span></div>' +
+      '<div class="detail-item"><span class="k">电流</span><span class="v" id="p200CardMa">—</span></div>' +
+      '<div class="detail-item"><span class="k">熄屏温度墙</span><span class="v">45.0 / 42.0<small>℃</small></span></div>' +
+      '<div class="detail-item"><span class="k">亮屏温度墙</span><span class="v">42.0 / 40.0<small>℃</small></span></div>' +
+      '<div class="detail-item"><span class="k">硬停</span><span class="v">' + ((num(o.hardT, 470) > 0 ? num(o.hardT, 470) : 470) / 10).toFixed(0) + '<small>℃</small></span></div>' +
+      '</div>' +
+      '<div class="note warn" style="margin-top:10px">能不能真跑到 200W，取决于充电器给不给这么高的电压档、线材和电池能不能吃下这个电流。' +
+      '模块只负责把电流按你的瓦数推到硬件允许的上限，推不上去会在首页的充电功率里直接看到。</div>' +
+      '<div class="note" style="margin-top:10px">温度保护照旧：到 45℃（熄屏）/42℃（亮屏）先停充降温，降到 42/40℃ 再接着充；47℃ 直接硬停。</div>' +
+      '</div>' +
+      '<div class="note">' + (willSwitch
+        ? '先拖功率，点底部按钮保存成功后才切到「200W专用」；不保存就不会切档。'
+        : '这些参数只在「200W专用」档生效；保存后档位不变。不确定就点「恢复当前值」。') + '</div>';
+    var foot = '<button id="btnReset200" class="btn btn-ghost">恢复当前值</button>' +
+      '<button id="btnSave200" class="btn btn-primary">' + (willSwitch ? '保存并切到「200W专用」' : '保存功率') + '</button>';
+    openSheet('p200', willSwitch ? '200W专用 · 功率' : '200W 功率', willSwitch ? '先调功率，保存后切档' : '只在「200W专用」档生效', body, foot, function (el) {
+      var r = el.querySelector('#p200Range');
+      var big = el.querySelector('#p200Big');
+      var val = el.querySelector('#p200Val');
+      var sub = el.querySelector('#p200Sub');
+      var cardW = el.querySelector('#p200CardW');
+      var cardMa = el.querySelector('#p200CardMa');
+      function paint(v) {
+        if (big) { big.textContent = v; }
+        if (val) { val.textContent = v; }
+        if (sub) { sub.innerHTML = p200HintHTML(v); }
+        if (cardW) { cardW.innerHTML = v + '<small>W</small>'; }
+        if (cardMa) {
+          var t = p200ToMa(v);
+          var ma = t.capped ? 30000 : t.ma;
+          cardMa.innerHTML = ma + '<small>mA</small>' + (t.capped ? ' <small style="color:var(--warn,#e6a23c)">已夹上限</small>' : '');
+        }
+      }
+      if (r) {
+        r.addEventListener('input', function () { holdParamEdit(4000); paint(parseInt(r.value, 10) || 45); });
+        r.addEventListener('change', function () { paint(parseInt(r.value, 10) || 45); });
+      }
+      el.querySelectorAll('[data-p200]').forEach(function (b) {
+        b.addEventListener('click', function () {
+          var v = num(b.getAttribute('data-p200'), 0);
+          if (!v) { return; }
+          if (r) { r.value = v; }
+          holdParamEdit(4000);
+          paint(v);
+        });
+      });
+      paint(w);
+      var rs = el.querySelector('#btnReset200');
+      if (rs) { rs.onclick = function () { closeTop(); openP200Panel(pendingSwitch); }; }
+      var sv = el.querySelector('#btnSave200');
+      if (sv) { sv.onclick = function () { saveP200Params(el, sv, willSwitch); }; }
+    });
+  }
+
+  function saveP200Params(el, btn, willSwitch) {
+    var r = el.querySelector('#p200Range');
+    var w = r ? (parseInt(r.value, 10) || 0) : 0;
+    if (!(w >= 45 && w <= 200)) { toast('功率请选 45–200W', true); return; }
+    holdParamEdit(6000);
+    btn.disabled = true;
+    call({ act: 'setall', P200_PWR_W: w }).then(function (o) {
+      btn.disabled = false;
+      if (!o || o.ok !== 1) { throw new Error((o && o.msg) || '保存失败'); }
+      if (!willSwitch) {
+        toast('功率已设为 ' + w + 'W（在「200W专用」档生效，档位没变）');
+        guardFull();
+        return refresh(true, true);
+      }
+      return call({ act: 'mode', v: 6 }).then(function (x) {
+        if (!x || x.ok !== 1) { throw new Error('功率已保存，但切档失败：' + ((x && x.msg) || '未知原因')); }
+        if (x.data && x.data.ok === 1) { last = x.data; }
+        guardFull();
+        toast('已设为 ' + w + 'W 并切到「200W专用」');
+        closeAll();
+        return refresh(true, true);
+      });
+    }).catch(function (e) {
+      btn.disabled = false;
+      toast('保存失败：' + (e.message || e), true);
+    });
+  }
+
   function openCustomPwrPanel(pendingSwitch) {
     var o = last || {};
     var curMode = num(o.mode, 4);
