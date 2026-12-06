@@ -1,9 +1,9 @@
 {
-  "version": "4.5.0",
-  "versionCode": 40410,
-  "zipUrl": "https://github.com/aa1702501963-debug/iQOO-gt/releases/download/module-v4.5.0/iqoo_gt_v4.5.0.zip",
-  "changelog": "模块 v4.5.0 / APK v1.7.2：200W 档改用「充电口功率」做标定，修「设 59W 实际显示 63W」。原因不是算错：首页那个充电功率读的是充电口（USB 电压×电流），模块写的是电池侧电流；口侧过 buck 和线材，天生比电池侧高 5~8%，所以 59W 设下去口侧就是 63W 左右。新增 P200_CAL 折算系数（85~100，默认 93）：先把设定瓦数折成电池侧目标再换算电流，59W → 电池侧 54.9W → 口侧读数≈59W。面板新增「功率折算」滑块，实时显示电池侧目标与换算电流；detail 卡拆成「充电口功率 / 电池侧目标 / 电流」，APK 首页生效行也拆成「口侧 xW / 电池侧 xW」。如果机型效率不同（设 59 显示 58 或 60），拖那个滑块一两格就对齐；填 100 就是不折算，回到电池侧原始功率。温度墙与 47℃ 硬停、56A 上限一律未改。",
-  "apkUrl": "https://github.com/aa1702501963-debug/iQOO-gt/releases/download/app-v1.7.2/iqoo_gt_app_v1.7.2.apk",
-  "apkVersion": "1.7.2",
-  "apkVersionCode": 10172
+  "version": "4.6.0",
+  "versionCode": 40411,
+  "zipUrl": "https://github.com/aa1702501963-debug/iQOO-gt/releases/download/module-v4.6.0/iqoo_gt_v4.6.0.zip",
+  "changelog": "模块 v4.6.0 / APK v1.7.3：自己调简化成一条滑块。①「200W专用」改名「自己调」，旧的自定义档（MODE=3）退役并在升级时自动并入，原来设的功率上限原样搬过来，不会突然满功率；档位从六个变五个：低温慢充 / 均衡 / 极速快充 / 自己调 / 交给手机。②面板只剩一条 45–200W 滑块和几个快捷瓦数，折算滑块、电流明细、折算说明全部删掉；拖到多少瓦，首页的充电功率就是多少瓦。③损耗不再让用户调，改由模块自己学：每 3 秒拿实测充电功率和设定值比，按误差微调内部折算比例（P200_TRIM，存 state 掉电保留，范围 840~1000‰），毫瓦级换算，收敛后误差一般在 1% 上下。④面板实时显示「现在充到多少」和「对齐情况」，电量到 80% 以上功率自然回落时会提示这是电池保护。⑤温度墙（45/42℃、亮屏 42/40℃）、47℃ 硬停、56A 电流硬上限一律未改。",
+  "apkUrl": "https://github.com/aa1702501963-debug/iQOO-gt/releases/download/app-v1.7.3/iqoo_gt_app_v1.7.3.apk",
+  "apkVersion": "1.7.3",
+  "apkVersionCode": 10173
 }
