@@ -32,6 +32,7 @@ import com.iqoogt.app.ui.GlassCard;
 import com.iqoogt.app.ui.GlassEnv;
 import com.iqoogt.app.ui.Fx;
 import com.iqoogt.app.ui.LiquidBar;
+import com.iqoogt.app.ui.NoticeDialog;
 import com.iqoogt.app.ui.Ui;
 
 import org.json.JSONObject;
@@ -125,6 +126,12 @@ public class MainActivity extends Activity {
             int id = getResources().getIdentifier(name, "dimen", "android");
             return id > 0 ? getResources().getDimensionPixelSize(id) : 0;
         } catch (Throwable ignored) { return 0; }
+    }
+
+    @Override protected void onStart() {
+        super.onStart();
+        /* 从后台回前台也算一次「开屏」，同样走 20 秒节流 */
+        if (gatePassed) { maybeShowNotice(); }
     }
 
     @Override protected void onResume() {
@@ -261,6 +268,26 @@ public class MainActivity extends Activity {
         h.removeCallbacks(tick);
         h.postDelayed(tick, 120);
         ensureAssets();
+        maybeShowNotice();
+    }
+
+    /**
+     * v4.7.0：开屏提示「自己调」的功率-电量关系。
+     * 用户明确要求不允许永久关闭、每次开屏都弹一次，所以这里没有由开关，
+     * 也不存任何偏好；只有 20 秒节流，避免从微信切回来也弹一次烦人。
+     */
+    private static long lastNoticeAt = 0;
+
+    private void maybeShowNotice() {
+        if (!gatePassed) { return; }
+        long now = System.currentTimeMillis();
+        if (now - lastNoticeAt < 20000L) { return; }
+        lastNoticeAt = now;
+        h.postDelayed(new Runnable() {
+            @Override public void run() {
+                try { NoticeDialog.show(MainActivity.this); } catch (Throwable ignored) { }
+            }
+        }, 420);
     }
 
     /**

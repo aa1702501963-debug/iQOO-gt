@@ -3071,6 +3071,69 @@
       });
   }
 
+  /* ★ v4.7.0：开屏提示——「自己调」的功率和电量是什么关系。
+     用户明确要求：不允许永久关闭，每次打开界面都要弹一次。
+     所以这里不读也不写任何「已看过」标记，纯内存判断防重复（同一页面里只挂一个）。
+     点掉之后再轮到赞赏码，两个弹窗不叠在一起。 */
+  function showStartupNotice(after) {
+    var old = document.getElementById('startupNotice');
+    if (old) {
+      old.parentNode && old.parentNode.removeChild(old);
+    }
+    var closed = false;
+    function close() {
+      if (closed) { return; }
+      closed = true;
+      var m = document.getElementById('startupNotice');
+      if (m) {
+        m.style.opacity = '0';
+        setTimeout(function () { if (m.parentNode) { m.parentNode.removeChild(m); } }, 230);
+      }
+      if (typeof after === 'function') { setTimeout(after, 280); }
+    }
+    var mask = document.createElement('div');
+    mask.id = 'startupNotice';
+    mask.style.cssText = 'position:fixed;top:0;right:0;bottom:0;left:0;z-index:9998;display:flex;'
+      + 'align-items:center;justify-content:center;padding:20px;background:rgba(4,7,16,.66);'
+      + 'opacity:0;transition:opacity .22s ease;';
+    function row(color, range, desc) {
+      return '<div style="display:flex;gap:10px;padding:7px 0">'
+        + '<span style="flex:0 0 auto;width:8px;height:8px;border-radius:50%;margin-top:6px;background:' + color + '"></span>'
+        + '<div style="flex:1 1 auto">'
+        + '<b style="display:block;font-size:13.5px;font-weight:600;color:' + color + '">' + range + '</b>'
+        + '<span style="display:block;margin-top:2px;font-size:12.5px;line-height:1.55;color:var(--fg2)">' + desc + '</span>'
+        + '</div></div>';
+    }
+    mask.innerHTML =
+      '<div id="startupNoticeCard" style="width:100%;max-width:390px;box-sizing:border-box;'
+      + 'background:linear-gradient(180deg,rgba(28,38,70,.99),rgba(15,22,44,.99));'
+      + 'border:1px solid var(--line2);border-radius:20px;padding:20px 20px 16px;'
+      + 'box-shadow:0 24px 64px rgba(0,0,0,.62);transform:scale(.94);transition:transform .24s ease">'
+      + '<div style="font-size:16.5px;font-weight:600;color:var(--fg);letter-spacing:.2px">自己调 · 功率说明</div>'
+      + '<div style="margin-top:5px;font-size:12.5px;line-height:1.5;color:var(--fg3)">'
+      + '拖到多少瓦，不代表从 1% 到 100% 都能一直吃这么多</div>'
+      + '<div style="margin-top:12px">'
+      + row('var(--ok)', '20% ~ 60%', '几乎贴着你手机能撑住的最大功率跑，这个区间最接近你拖的瓦数')
+      + row('var(--warn)', '60% 以上', '电压上来了，功率会逐步往下收，属正常')
+      + row('var(--err)', '80% 以上', '掉得尤其明显，最后一段是保护电池，不是没对齐')
+      + '</div>'
+      + '<div style="margin-top:12px;font-size:11.5px;line-height:1.6;color:var(--fg3)">'
+      + '这是电池自己的充电曲线，模块改不了。模块负责的是在你拖的那个数附近把电流顶住，剩下交给电池。'
+      + '</div>'
+      + '<button id="startupNoticeOk" class="btn btn-primary" style="width:100%;margin-top:16px">知道了</button>'
+      + '</div>';
+    document.body.appendChild(mask);
+    var card = document.getElementById('startupNoticeCard');
+    requestAnimationFrame(function () {
+      mask.style.opacity = '1';
+      if (card) { card.style.transform = 'scale(1)'; }
+    });
+    var ok = document.getElementById('startupNoticeOk');
+    if (ok) { ok.onclick = close; }
+    /* 点空白不关：必须看到「知道了」 */
+    mask.onclick = function (e) { if (e.target === mask) { e.stopPropagation(); } };
+  }
+
   function showRewardGate(tries) {
     if (rewardShown || rewardLocalOff()) { return; }
     if (sheetStack.length) {
@@ -4119,8 +4182,11 @@
       }
     }
 
-    /* 赞赏码：打开界面弹一次，可永久关闭 */
-    setTimeout(function () { showRewardGate(0); }, 800);
+    /* v4.7.0：开屏先讲清楚「自己调」的功率-电量关系（每次打开都弹，不可关闭），
+       点掉之后才轮到赞赏码（赞赏码本身仍是可永久关闭的） */
+    setTimeout(function () {
+      showStartupNotice(function () { setTimeout(function () { showRewardGate(0); }, 300); });
+    }, 700);
     refresh(true).catch(function () {});
     loadTp(true).catch(function () {});
     /* 首屏数据先出来，再在后台查更新；后端有 30 分钟缓存 */
