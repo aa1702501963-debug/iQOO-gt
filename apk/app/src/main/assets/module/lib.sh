@@ -356,7 +356,31 @@ jq_read() {
 }
 jq_ready() { _jq_ok "$JQ"; }
 
-rd()  { timeout 2 cat "$1" 2>/dev/null; }
+# v4.8.0：power_supply / cms / vfcs 都是普通 sysfs（内存文件系统，不会阻塞），
+#   以前统一 `timeout 2 cat` = 每次读节点 fork 两个进程（timeout + cat）。
+#   daemon 一拍要读几十个节点，待机时每秒十几个进程全是这里出来的。
+#   这几类路径改成 shell 内建 read，零 fork；只有可能阻塞的 debugfs/votable
+#   节点还走 timeout 兜底。
+rd()  {
+    _rd_fast=0
+    case "$1" in
+        /sys/class/power_supply/*|/sys/class/cms_class/*|/sys/class/vfcs_class/*) _rd_fast=1 ;;
+    esac
+    # 机型探测出来的 BAT/USB 也在这几类 sysfs 下（bms/batt 等非标准名字），
+    # 同样走内建读；长度保护避免 BAT 为空时把 /* 全匹配上。
+    if [ "$_rd_fast" = "0" ] && [ "${#BAT}" -gt 1 ] && [ "${#USB}" -gt 1 ]; then
+        case "$1" in "$BAT"/*|"$USB"/*) _rd_fast=1 ;; esac
+    fi
+    if [ "$_rd_fast" = "1" ]; then
+        _rd_v=""
+        if [ -r "$1" ]; then
+            IFS= read -r _rd_v < "$1" 2>/dev/null || true
+        fi
+        printf '%s\n' "$_rd_v"
+    else
+        timeout 2 cat "$1" 2>/dev/null
+    fi
+}
 # 日志：只留「时间 + 一句人话」，超过 64KB 自动只保留最后 300 行
 log() {
     echo "$(date '+%H:%M:%S') $*" >> "$LOG" 2>/dev/null
@@ -569,12 +593,30 @@ state_get() {
     return 0
 }
 state_set() {
-    touch "$STATE"
-    if grep -q "^$1=" "$STATE" 2>/dev/null; then
-        sed -i "s|^$1=.*|$1=$2|" "$STATE"
-    else
-        echo "$1=$2" >> "$STATE"
-    fi
+    # v4.8.0：原来 grep -q + sed -i 每次写两个进程，daemon 一拍写十几次，
+    #   待机时这是仅次于 rd 的第二大开销。state 文件很小（几十行），
+    #   改成 shell 逐行重写 + 临时文件原子替换，零 fork；顺带避免 sed -i
+    #   在写入过程中被强杀留下半截文件。
+    [ -f "$STATE" ] || : > "$STATE" 2>/dev/null
+    # 值没变就直接返回。daemon 一拍要写十几次 state，绝大多数值在稳态下是不变的，
+    # 每次重写文件既费 IO 又磨闪存。
+    _ss_hit=0; _ss_cur=""
+    while IFS='=' read -r _ss_k _ss_v; do
+        if [ "$_ss_k" = "$1" ]; then _ss_cur=$_ss_v; _ss_hit=1; break; fi
+    done < "$STATE"
+    if [ "$_ss_hit" = "1" ] && [ "$_ss_cur" = "$2" ]; then return 0; fi
+    _ss_tmp="$STATE.wtmp"; : > "$_ss_tmp" 2>/dev/null || return 1
+    _ss_found=0
+    while IFS='=' read -r _ss_k _ss_v; do
+        if [ "$_ss_k" = "$1" ]; then
+            printf '%s=%s\n' "$1" "$2" >> "$_ss_tmp" 2>/dev/null
+            _ss_found=1
+        else
+            printf '%s=%s\n' "$_ss_k" "$_ss_v" >> "$_ss_tmp" 2>/dev/null
+        fi
+    done < "$STATE"
+    [ "$_ss_found" = "0" ] && printf '%s=%s\n' "$1" "$2" >> "$_ss_tmp" 2>/dev/null
+    mv -f "$_ss_tmp" "$STATE" 2>/dev/null || rm -f "$_ss_tmp" 2>/dev/null
 }
 
 # ---------------- 通用后备通道（2026-11-09 新增，其它厂商机型 / AI「逆向适配」发现）----------------
