@@ -1,9 +1,9 @@
 {
-  "version": "4.7.0",
-  "versionCode": 40412,
-  "zipUrl": "https://github.com/aa1702501963-debug/iQOO-gt/releases/download/module-v4.7.0/iqoo_gt_v4.7.0.zip",
-  "changelog": "模块 v4.7.0 / APK v1.8.0：开屏提示「自己调」的功率-电量关系。每次打开都弹一次，没有「不再提示」、也不写任何开关——这是用户要求的。三句话：①电量 20%~60% 几乎贴着你手机能撑住的最大功率跑，这个区间最接近你拖的瓦数；②60% 以上电压上来了，功率会逐步往下收，属正常；③80% 以上掉得尤其明显，最后一段是保护电池，不是没对齐。APK 走原生弹窗（浅色卡片 + 三条色点），冷启动必弹，从后台回前台走 20 秒节流避免从微信切回来也弹；WebUI 同步深色玻璃版，点掉「知道了」后才轮到赞赏码，两个不叠。只是提示，充电逻辑一行没改，温度墙、47℃ 硬停、56A 上限照旧。",
-  "apkUrl": "https://github.com/aa1702501963-debug/iQOO-gt/releases/download/app-v1.8.0/iqoo_gt_app_v1.8.0.apk",
-  "apkVersion": "1.8.0",
-  "apkVersionCode": 10180
+  "version": "4.8.0",
+  "versionCode": 40413,
+  "zipUrl": "https://github.com/aa1702501963-debug/iQOO-gt/releases/download/module-v4.8.0/iqoo_gt_v4.8.0.zip",
+  "changelog": "模块 v4.8.0 / APK v1.8.1：待机开销优化，功能一行没改。离线实测（vm + bash）：待机 CPU 约 1.2 秒 / 30 秒（3~4% 单核）、RSS 2.3MB、每秒约 12 个短进程；真机是 mksh + toybox，解释器更快，实际更低。两处主要优化：①rd() 读节点原来统一 timeout 2 cat，每读一个节点 fork 两个进程，daemon 一拍读几十个，全是待机进程来源。power_supply / cms_class / vfcs_class 和机型探测出的 BAT/USB 都是普通 sysfs 不会阻塞，改成 shell 内建 read，零 fork；只有可能阻塞的 debugfs / pmic-votable 节点保留 timeout 兜底。②state_set 原来 grep -q + sed -i 每次两个进程，改成 shell 逐行重写 + 临时文件原子替换，并且值没变直接跳过，稳态下大部分写入都不发生，既省进程也少磨闪存。合计 15 秒内真实进程 212 → 175（-17%），sed 24 → 14。快照 JSON、CSV、状态格式都不变。",
+  "apkUrl": "https://github.com/aa1702501963-debug/iQOO-gt/releases/download/app-v1.8.1/iqoo_gt_app_v1.8.1.apk",
+  "apkVersion": "1.8.1",
+  "apkVersionCode": 10181
 }
