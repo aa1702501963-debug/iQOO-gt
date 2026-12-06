@@ -1,9 +1,9 @@
 {
-  "version": "4.4.9",
-  "versionCode": 40409,
-  "zipUrl": "https://github.com/aa1702501963-debug/iQOO-gt/releases/download/module-v4.4.9/iqoo_gt_v4.4.9.zip",
-  "changelog": "模块 v4.4.9 / APK v1.7.1：电流硬上限 30A → 56A。上一版 200W 档还会被 30A 夹住：双电芯 8.4V 只要 23.8A 没问题，但很多机型 battery/voltage_now 报的是单电芯电压，4.4V 要 45.5A、3.6V 要 55.6A，全被 30A 截断，实际只能到 130W 左右。现在模块硬顶统一成 CUR_HARD_MA=56000：强制功率（200W 档）路径不再夹 30A，极速档强制最大电流、FCCC 目标与封顶、MAX_FCC、pwrprobe 探测范围、网页功率滑块（500–56000mA）全部同步放开；极速档「拉满」也跟着到新顶。200W 面板不再显示「已夹上限」，4.4V 下直接给 45455mA。温度墙（熄屏 45/42℃、亮屏 42/40℃）与 47℃ 硬停一律未改，56A 只是模块不主动压，驱动/充电 IC 能吃多少仍由固件决定。",
-  "apkUrl": "https://github.com/aa1702501963-debug/iQOO-gt/releases/download/app-v1.7.1/iqoo_gt_app_v1.7.1.apk",
-  "apkVersion": "1.7.1",
-  "apkVersionCode": 10171
+  "version": "4.5.0",
+  "versionCode": 40410,
+  "zipUrl": "https://github.com/aa1702501963-debug/iQOO-gt/releases/download/module-v4.5.0/iqoo_gt_v4.5.0.zip",
+  "changelog": "模块 v4.5.0 / APK v1.7.2：200W 档改用「充电口功率」做标定，修「设 59W 实际显示 63W」。原因不是算错：首页那个充电功率读的是充电口（USB 电压×电流），模块写的是电池侧电流；口侧过 buck 和线材，天生比电池侧高 5~8%，所以 59W 设下去口侧就是 63W 左右。新增 P200_CAL 折算系数（85~100，默认 93）：先把设定瓦数折成电池侧目标再换算电流，59W → 电池侧 54.9W → 口侧读数≈59W。面板新增「功率折算」滑块，实时显示电池侧目标与换算电流；detail 卡拆成「充电口功率 / 电池侧目标 / 电流」，APK 首页生效行也拆成「口侧 xW / 电池侧 xW」。如果机型效率不同（设 59 显示 58 或 60），拖那个滑块一两格就对齐；填 100 就是不折算，回到电池侧原始功率。温度墙与 47℃ 硬停、56A 上限一律未改。",
+  "apkUrl": "https://github.com/aa1702501963-debug/iQOO-gt/releases/download/app-v1.7.2/iqoo_gt_app_v1.7.2.apk",
+  "apkVersion": "1.7.2",
+  "apkVersionCode": 10172
 }
