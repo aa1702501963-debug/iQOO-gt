@@ -84,9 +84,9 @@ do_scan() {
         if try_write "$_p" "$_v"; then
             _u=$(unit_of "$_v")
             if [ "$_u" = "uA" ]; then _ma=$(( _v / 1000 )); else _ma=$_v; fi
-            # 电流合理范围：500mA ~ 30000mA
+            # 电流合理范围：500mA ~ 56000mA（v4.4.9 放开 30A 硬顶，200W 单电芯要 45A+）
             [ "$_ma" -lt 500 ] && continue
-            [ "$_ma" -gt 30000 ] && continue
+            [ "$_ma" -gt 56000 ] && continue
             echo "$_p|$_u|$_ma|$_v" >> "$CACHE.tmp"
             _found=$(( _found + 1 ))
         fi
@@ -113,7 +113,7 @@ do_scan() {
                     _u=$(unit_of "$_v")
                     if [ "$_u" = "uA" ]; then _ma=$(( _v / 1000 )); else _ma=$_v; fi
                     [ "$_ma" -lt 500 ] && continue
-                    [ "$_ma" -gt 30000 ] && continue
+                    [ "$_ma" -gt 56000 ] && continue
                     echo "$_f|$_u|$_ma|$_v" >> "$CACHE.tmp"
                     _found=$(( _found + 1 ))
                     [ "$_found" -ge 3 ] && break 2
@@ -142,7 +142,7 @@ do_get() {
 do_set() {
     _want=$1
     is_num "$_want" || { echo "电流必须是整数"; return 1; }
-    [ "$_want" -ge 500 ] && [ "$_want" -le 30000 ] || { echo "电流需在 500~30000mA"; return 1; }
+    [ "$_want" -ge 500 ] && [ "$_want" -le 56000 ] || { echo "电流需在 500~56000mA"; return 1; }
 
     _line=$(do_get) || return 1
     [ -n "$_line" ] && [ "$_line" != "|" ] || { echo "没有可写节点"; return 1; }

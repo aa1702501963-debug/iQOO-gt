@@ -148,7 +148,7 @@ vcheck() {   # $1=键 $2=值；合法返回 0，非法打印原因并返回 1
         CUS_BOOST_NODES)
             in_list "$2" 0 1 || { echo "同步节点只能填 0 或 1"; return 1; } ;;
         MAX_FCC)
-            [ "$2" -ge 0 ] && [ "$2" -le 30000 ] || { echo "最大电流需在 0~30000mA"; return 1; } ;;
+            [ "$2" -ge 0 ] && [ "$2" -le 56000 ] || { echo "最大电流需在 0~56000mA"; return 1; } ;;
         RAMP_STEP_MA)
             [ "$2" -ge 0 ] && [ "$2" -le 3000 ] || { echo "电流爬升需在 0~3000mA"; return 1; } ;;
         SCHED_OFF_DELAY|SCHED_ON_DELAY)
@@ -164,7 +164,7 @@ vcheck() {   # $1=键 $2=值；合法返回 0，非法打印原因并返回 1
         BAL_PWR_W|BAL_PWR_W_OFF)
             [ "$2" -ge 0 ] && [ "$2" -le 300 ] || { echo "功率需在 0~300W"; return 1; } ;;
         FCCC_TARGET_MA|FCCC_MAX_CLAMP)
-            [ "$2" -ge 0 ] && [ "$2" -le 30000 ] || { echo "电流需在 0~30000mA"; return 1; } ;;
+            [ "$2" -ge 0 ] && [ "$2" -le 56000 ] || { echo "电流需在 0~56000mA"; return 1; } ;;
         FCCC_DEADZONE)
             [ "$2" -ge 0 ] && [ "$2" -le 3000 ] || { echo "死区需在 0~3000mA"; return 1; } ;;
         FCCC_ENABLE)
@@ -634,7 +634,7 @@ case "$ACT" in
         V=$(qget "$QS" "v")
         [ -n "$V" ] || { out_err "缺少 v"; exit 0; }
         is_int "$V" || { out_err "电流必须是整数"; exit 0; }
-        [ "$V" -ge 500 ] && [ "$V" -le 30000 ] || { out_err "电流需在 500~30000mA"; exit 0; }
+        [ "$V" -ge 500 ] && [ "$V" -le 56000 ] || { out_err "电流需在 500~56000mA"; exit 0; }
         # ★ v2.9.2：只写节点的话，守护进程每 2 秒会用自己的目标覆盖回去，
         #   表现就是「调了没反应 / 一会儿又变回去」。这里把电流上限和对应功率
         #   一起写进模块配置，让守护进程按同一个目标执行。

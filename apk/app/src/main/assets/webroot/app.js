@@ -1320,7 +1320,7 @@
       '</div>' +
       (m === 1 ? '<div class="note warn" style="margin-top:10px">低温慢充把功率压在 15W 以内，温度低、充得稳。功率很小时个别充电器会判成电流太小而停充，模块会自动放开限流 30 秒重新握手，再按设定功率接管。</div>' : '') +
       (m === 5 ? '<div class="note" style="margin-top:10px">均衡档封顶 45W，42.0℃ 停充、39.0℃ 起充；日常想快一点又不想太热时用这一档。</div>' : '') +
-      (m === 6 ? '<div class="note warn" style="margin-top:10px">200W专用档按你拖的瓦数直接换算成电流（功率 ÷ 电池电压），越过原厂 MAX_FCC 封顶，但模块 30A 硬上限、45/42℃ 温度墙和 47℃ 硬停全部照旧。实际能到多少瓦取决于充电器和硬件。</div>' : '') +
+      (m === 6 ? '<div class="note warn" style="margin-top:10px">200W专用档按你拖的瓦数直接换算成电流（功率 ÷ 电池电压），越过原厂 MAX_FCC 封顶；模块硬上限已从 30A 提到 56A，单电芯 3.6V 也能算出 200W 所需的电流。45/42℃ 温度墙和 47℃ 硬停照旧。实际能到多少瓦取决于充电器和硬件。</div>' : '') +
       (m === 2 ? '<div class="note warn" style="margin-top:10px">极速快充不锁功率：切到本档会自动把可拉满的快充项放到最大（最大电流、FCCC 目标、温度冲刺与额外节点同步）；温度墙与硬停温度保持不变。电池会很热，不建议边充边玩大型游戏。</div>' : '') +
       ((m === 2 || m === 3 || m === 5) && num(o.fcccOn, 0) === 1 ? '<div class="note ok" style="margin-top:10px">FCCC 已开启：到 '+ (fcccUp / 10).toFixed(1) +'℃ 先按档位降电流，只有硬停 '+ ((num(o.hardT, 470) > 0 ? num(o.hardT, 470) : 470) / 10).toFixed(0) +'℃ 才真正停充。</div>' : '') +
       ((m === 1 || m === 4) && (o.fcccCfg !== undefined ? num(o.fcccCfg, 0) === 1 : num(o.fcccOn, 0) === 1) ? '<div class="note warn" style="margin-top:10px">FCCC 现在是开着的，但这个档位不执行（低温档刻意压功率、原厂档完全不介入）。切到「自己调」或「极速快充」才会生效。</div>' : '') +
@@ -1398,10 +1398,10 @@
       '<div class="note" id="mgWarn">机型是从系统属性自动识别的。识别错了可以在这里手动指定：手动指定优先于自动识别，选「自动识别」即可恢复。标「未验证」的代码是社区自造的型号标识，不保证能对上你的机器。</div></div>' +
 
       '<div class="sec" style="margin-top:12px"><div class="sec-title">充电电流上限</div>' +
-      '<div class="slider-row"><input type="range" id="pwrRange" min="500" max="30000" step="100" value="5000">' +
+      '<div class="slider-row"><input type="range" id="pwrRange" min="500" max="56000" step="100" value="5000">' +
       '<span class="rangeval"><b id="pwrVal">5000</b><small>mA</small></span></div>' +
       '<div class="note">这个值直接写进手机的充电电流限制节点，同时同步到保护进程的电流上限，' +
-      '不会被守护进程改回去。范围 500–30000mA（30A）。' +
+      '不会被守护进程改回去。范围 500–56000mA（56A）。' +
       '<b>调大 = 充得更快、更热</b>；<b>调小 = 更慢、更凉</b>。' +
       '实际能不能跑到，取决于充电器、线材和电池温度，可以边充边看首页的充电功率；' +
       '温度到线时 FCCC / 硬停保护仍会优先降流或停充。</div>' +
@@ -1733,12 +1733,12 @@
     for (var i = 0; i < all.length; i++) {
       if (all[i] !== null && !isFinite(all[i])) { toast('温度/电流请填数字', true); return; }
     }
-    if (t !== null && (t < 500 || t > 30000)) { toast('目标电流请填 500–30000mA', true); return; }
+    if (t !== null && (t < 500 || t > 56000)) { toast('目标电流请填 500–56000mA', true); return; }
     if (up !== null && (up < 300 || up > 450)) { toast('降档温度请填 30–45℃', true); return; }
     if (dn !== null && (dn < 300 || dn > 450)) { toast('恢复温度请填 30–45℃', true); return; }
     if (up !== null && dn !== null && dn >= up) { toast('恢复温度要低于降档温度', true); return; }
     if (dz !== null && (dz < 0 || dz > 3000)) { toast('死区请填 0–3000mA', true); return; }
-    if (cl !== null && (cl < 0 || cl > 30000)) { toast('封顶请填 0–30000mA', true); return; }
+    if (cl !== null && (cl < 0 || cl > 56000)) { toast('封顶请填 0–56000mA', true); return; }
     var p = { act: 'setall', FCCC_MODE: mode, FCCC_ENABLE: 1 };
     if (t !== null) { p.FCCC_TARGET_MA = t; }
     if (up !== null) { p.FCCC_TEMP_UP = up; }
@@ -1794,24 +1794,24 @@
      设计：只让用户拖一个瓦数，其它参数全由模块每拍自己换算。
        目标电流(mA) = 功率(W) × 1000000 ÷ 电池电压(mV)
      这条路越过了 MAX_FCC 封顶（所以能突破 17.6A 的原厂上限），
-     但模块自己的 30000mA 硬上限、温度墙（复用极致档 45/42℃、亮屏 42/40℃）
+     但模块自己的 56000mA 硬上限、温度墙（复用极致档 45/42℃、亮屏 42/40℃）
      和 47℃ 硬停照旧生效。所以面板里直接把「换算出来的电流」摆出来，
-     拖到 200W 但电池电压只有 4.4V 时要 45A，会明说被夹到 30A。
+     拖到 200W 但电池电压只有 3.6V 时要 55.6A，56A 以内都给写。
   */
   function p200ToMa(w) {
     var vm = num((last || {}).vbat, 0);
     if (vm <= 0) { vm = 4300; }
     var ma = Math.round(w * 1000000 / vm);
-    return { ma: ma, vm: vm, capped: ma > 30000 };
+    return { ma: ma, vm: vm, capped: ma > 56000 };
   }
 
   function p200HintHTML(w) {
     var t = p200ToMa(w);
-    var ma = t.capped ? 30000 : t.ma;
+    var ma = t.capped ? 56000 : t.ma;
     var realW = Math.round(ma * t.vm / 1000000);
     var h = '按电池电压 <b>' + (t.vm / 1000).toFixed(2) + 'V</b> 换算成 <b>' + ma + 'mA</b>';
     if (t.capped) {
-      h += '，已夹到模块 30A 上限，实际约 <b>' + realW + 'W</b>';
+      h += '，已夹到模块 56A 上限，实际约 <b>' + realW + 'W</b>';
     } else {
       h += '，对应约 <b>' + realW + 'W</b>';
     }
@@ -1844,7 +1844,7 @@
       '<div class="detail-item"><span class="k">亮屏温度墙</span><span class="v">42.0 / 40.0<small>℃</small></span></div>' +
       '<div class="detail-item"><span class="k">硬停</span><span class="v">' + ((num(o.hardT, 470) > 0 ? num(o.hardT, 470) : 470) / 10).toFixed(0) + '<small>℃</small></span></div>' +
       '</div>' +
-      '<div class="note warn" style="margin-top:10px">能不能真跑到 200W，取决于充电器给不给这么高的电压档、线材和电池能不能吃下这个电流。' +
+      '<div class="note warn" style="margin-top:10px">能不能真跑到 200W，取决于充电器给不给这么高的电压档、线材和电池能不能吃下这个电流（模块不再按 30A 压它，56A 以内都给你写）。' +
       '模块只负责把电流按你的瓦数推到硬件允许的上限，推不上去会在首页的充电功率里直接看到。</div>' +
       '<div class="note" style="margin-top:10px">温度保护照旧：到 45℃（熄屏）/42℃（亮屏）先停充降温，降到 42/40℃ 再接着充；47℃ 直接硬停。</div>' +
       '</div>' +
@@ -1867,7 +1867,7 @@
         if (cardW) { cardW.innerHTML = v + '<small>W</small>'; }
         if (cardMa) {
           var t = p200ToMa(v);
-          var ma = t.capped ? 30000 : t.ma;
+          var ma = t.capped ? 56000 : t.ma;
           cardMa.innerHTML = ma + '<small>mA</small>' + (t.capped ? ' <small style="color:var(--warn,#e6a23c)">已夹上限</small>' : '');
         }
       }
@@ -2130,7 +2130,7 @@
     ];
     if (!_readForm(el, keys, p)) { return; }
     if (p.CUS_PWR_W !== undefined && (p.CUS_PWR_W < 0 || p.CUS_PWR_W > 300)) { toast('功率上限请填 0–300W', true); return; }
-    if (p.MAX_FCC !== undefined && (p.MAX_FCC < 0 || p.MAX_FCC > 30000)) { toast('最大电流请填 0–30000mA', true); return; }
+    if (p.MAX_FCC !== undefined && (p.MAX_FCC < 0 || p.MAX_FCC > 56000)) { toast('最大电流请填 0–56000mA', true); return; }
     if (p.RAMP_STEP_MA !== undefined && (p.RAMP_STEP_MA < 0 || p.RAMP_STEP_MA > 3000)) { toast('爬升步长请填 0–3000mA', true); return; }
     if (p.SCHED_OFF_DELAY !== undefined && (p.SCHED_OFF_DELAY < 0 || p.SCHED_OFF_DELAY > 3600)) { toast('延迟请填 0–3600 秒', true); return; }
     holdParamEdit(6000);

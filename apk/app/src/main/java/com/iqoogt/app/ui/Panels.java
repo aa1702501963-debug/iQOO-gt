@@ -194,11 +194,11 @@ public final class Panels {
         int vm = n("vbat", 0);
         if (vm <= 0) { vm = 4300; }
         int ma = p200Ma(w);
-        boolean cap = ma > 30000;
-        if (cap) { ma = 30000; }
+        boolean cap = ma > 56000;
+        if (cap) { ma = 56000; }
         int real = (int) Math.round(ma * vm / 1000000.0);
         return "按电池电压 " + Fmt.f1(vm / 1000.0) + "V 换算成 " + ma + "mA"
-                + (cap ? "（已夹到模块 30A 上限，实际约 " + real + "W）"
+                + (cap ? "（已夹到模块 56A 上限，实际约 " + real + "W）"
                        : "（对应约 " + real + "W）");
     }
 
@@ -208,7 +208,7 @@ public final class Panels {
 
         body.addView(Ui.sectionTitle(a, "200W 专用 · 功率"));
         body.addView(Ui.note(a, "只拖瓦数，电流每 3 秒按电池电压自动换算，功率跟着你的设定走。"
-                + "越过原厂电流封顶，但模块 30A 硬上限和温度保护照旧。"));
+                + "越过原厂电流封顶；模块硬上限已提到 56A，单电芯 3.6V 也够 200W。温度保护照旧。"));
 
         int cur = n("p200w", 0);
         if (cur < 45 || cur > 200) { cur = 200; }
@@ -222,14 +222,14 @@ public final class Panels {
             @Override public void onVal(int v) {
                 calc.setText(p200CalcText(v));
                 int ma = p200Ma(v);
-                boolean cap = ma > 30000;
-                if (cap) { ma = 30000; }
+                boolean cap = ma > 56000;
+                if (cap) { ma = 56000; }
                 cardMa.setText("电流：" + ma + "mA" + (cap ? "（已夹上限）" : ""));
             }
         });
         int ma0 = p200Ma(cur);
-        boolean cap0 = ma0 > 30000;
-        if (cap0) { ma0 = 30000; }
+        boolean cap0 = ma0 > 56000;
+        if (cap0) { ma0 = 56000; }
         cardMa.setText("电流：" + ma0 + "mA" + (cap0 ? "（已夹上限）" : ""));
 
         body.addView(Ui.sectionTitle(a, "这一档会做什么"));
@@ -298,7 +298,7 @@ public final class Panels {
         final SwitchRow forceMax = new SwitchRow(a, body, "强制最大电流",
                 "打开后忽略上面的功率上限，直接按「最大充电电流」跑", n("cusForceMax", 0) == 1);
         final Param fcc = new Param(a, body, "最大充电电流", "0 表示不改；太小会充得很慢",
-                "mA", 0, 30000, 100, n("maxFcc", 0), false);
+                "mA", 0, 56000, 100, n("maxFcc", 0), false);
         final Param ramp = new Param(a, body, "电流爬升步长", "每次调整的幅度，越小越稳",
                 "mA", 0, 3000, 50, n("rampStep", 300), false);
         final Param sched = new Param(a, body, "熄屏后延迟", "熄屏多久开始接管",
@@ -397,7 +397,7 @@ public final class Panels {
 
         body.addView(Ui.sectionTitle(a, "目标与温度线"));
         final Param target = new Param(a, body, "目标电流", "想要的电池侧充电电流",
-                "mA", 0, 30000, 100, n("fcccTarget", 12000), false);
+                "mA", 0, 56000, 100, n("fcccTarget", 12000), false);
         final Param up = new Param(a, body, "降档温度", "到这条线开始往下让电流",
                 "℃", 300, 450, 5, n("fcccTempUp", 430) > 0 ? n("fcccTempUp", 430) : 430, true);
         final Param dn = new Param(a, body, "恢复温度", "跌回这条线以下才加回来（要低于降档温度）",
@@ -405,7 +405,7 @@ public final class Panels {
         final Param dz = new Param(a, body, "死区", "变化小于它就保持不动，防止来回抖",
                 "mA", 0, 3000, 50, n("fcccDeadzone", 200), false);
         final Param clamp = new Param(a, body, "本层封顶", "0 = 用最大充电电流；只会更小，不会更大",
-                "mA", 0, 30000, 100, n("fcccClamp", 0), false);
+                "mA", 0, 56000, 100, n("fcccClamp", 0), false);
 
         body.addView(Ui.sectionTitle(a, "策略模式"));
         final int[] mode = {n("fcccMode", 3)};

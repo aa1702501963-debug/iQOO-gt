@@ -237,11 +237,12 @@ do_release() {
 apply_turbo_full() {
     _tf_set() { valid_val "$1" "$2" && conf_set "$1" "$2"; }
     # ★ 极速快充 = 不锁功率，所有可开的快充项全部拉到最大值。
-    #   上限 30000mA 是模块允许的最大电流；驱动/充电 IC 自身能接受多少由固件决定，
+    #   v4.4.9 起「模块允许的最大电流」从 30000 提到 CUR_HARD_MA（56000mA），
+    #   满档也一起跟到新顶；驱动/充电 IC 自身能接受多少由固件决定，
     #   写超它能力时驱动会拒写或自行 clamp，模块侧不再二次压低。
-    _tf_set MAX_FCC 30000
+    _tf_set MAX_FCC "${CUR_HARD_MA:-56000}"
     _tf_set FCCC_ENABLE 1
-    _tf_set FCCC_TARGET_MA 30000
+    _tf_set FCCC_TARGET_MA "${CUR_HARD_MA:-56000}"
     _tf_set FCCC_MAX_CLAMP 0
     _tf_set FCCC_DEADZONE 0
     _tf_set CUS_BOOST_W 300
@@ -260,11 +261,11 @@ valid_val() {   # $1=KEY $2=VALUE
         HARD_T)                 [ "$2" -ge 300 ] && [ "$2" -le 600 ] ;;
         LOW_T_*|EXT_T_*|CUS_T_*|BAL_T_*) [ "$2" -ge 200 ] && [ "$2" -le 1000 ] ;;
         *PWR_W*)                [ "$2" -le 2000 ] ;;
-        MAX_FCC)                [ "$2" -le 30000 ] ;;
+        MAX_FCC)                [ "$2" -le "${CUR_HARD_MA:-56000}" ] ;;
         # ★ v2.8：FCCC 电流策略层参数（纯 shell 策略，说明见 lib.sh 配置区）
         FCCC_ENABLE)            [ "$2" -le 1 ] ;;
         FCCC_MODE)              [ "$2" -ge 1 ] && [ "$2" -le 3 ] ;;
-        FCCC_TARGET_MA|FCCC_MAX_CLAMP) [ "$2" -le 30000 ] ;;
+        FCCC_TARGET_MA|FCCC_MAX_CLAMP) [ "$2" -le "${CUR_HARD_MA:-56000}" ] ;;
         FCCC_TEMP_UP|FCCC_TEMP_DOWN) [ "$2" -ge 200 ] && [ "$2" -le 1000 ] ;;
         FCCC_DEADZONE)          [ "$2" -le 3000 ] ;;
         RAMP_STEP_MA)           [ "$2" -le 3000 ] ;;
@@ -671,7 +672,7 @@ case "$1" in
         if [ "$M" = "2" ]; then
             # 极速快充：可拉满的快充参数全部写到最大；温度墙 / 降档线 / 硬停温度不动。
             apply_turbo_full
-            log "极速快充：满档配置已写入（最大电流 30000mA、FCCC 目标拉满、冲刺与额外节点同步开启）；温度墙与硬停温度保持不变"
+            log "极速快充：满档配置已写入（最大电流 ${CUR_HARD_MA:-56000}mA、FCCC 目标拉满、冲刺与额外节点同步开启）；温度墙与硬停温度保持不变"
         fi
         log "切换到档位：$(mode_name $M)"
         if [ "$M" = "4" ]; then
@@ -813,7 +814,7 @@ case "$1" in
         shift
         _ma=$1; _pw=$2
         case "$_ma" in ''|*[!0-9]*) echo "电流不正确"; exit 1 ;; esac
-        [ "$_ma" -ge 500 ] && [ "$_ma" -le 30000 ] || { echo "电流需在 500~30000mA"; exit 1; }
+        [ "$_ma" -ge 500 ] && [ "$_ma" -le "${CUR_HARD_MA:-56000}" ] || { echo "电流需在 500~${CUR_HARD_MA:-56000}mA"; exit 1; }
         case "$_pw" in ''|*[!0-9]*) _pw=$(( (_ma + 199) / 200 )) ;; esac
         [ "$_pw" -ge 0 ] && [ "$_pw" -le 2000 ] || _pw=2000
         # 第一次改之前把用户原来的配置存下来，还原时原样还回去

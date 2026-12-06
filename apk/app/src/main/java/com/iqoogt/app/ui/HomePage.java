@@ -644,7 +644,7 @@ public class HomePage {
             int p200 = Api.i(o, "p200w", 200);
             int vm = Api.i(o, "vbat", 0);
             int ma = vm > 0 ? (int) Math.round(p200 * 1000000.0 / vm) : 0;
-            if (ma > 30000) { ma = 30000; }
+            if (ma > 56000) { ma = 56000; }
             setTextIf(effLine, "正在生效：200W专用 " + p200 + "W"
                     + (ma > 0 ? " · 约 " + ma + "mA" : "")
                     + " · " + (effT > 0 ? Fmt.temp(effT) + "℃" : "不限") + " 停充");

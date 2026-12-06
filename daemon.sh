@@ -147,14 +147,17 @@ trap 'cleanup' EXIT
 
 [ -f "$CSV" ] || echo "t,mode,ev,soc,tbat,vbat_mV,ibat_mA,pw_W,in_W,direct,set_ma,natural_ma,upper,screen,sched,temp_real" > "$CSV"
 
-log "保护已启动，手机原厂充电上限 ${ORIG:-未知}"
+# v4.4.9：电流硬上限（与 lib.sh 的 CUR_HARD_MA 同源，这里再兜一层）
+: "${CUR_HARD_MA:=56000}"
+log "保护已启动，手机原厂充电上限 ${ORIG:-未知}（模块电流硬上限 ${CUR_HARD_MA}mA）"
 
 # ★ v4.4.1：历史配置里可能残留超界电流（旧版极速档写死 30000mA）。
+#   v4.4.9：模块硬上限提到 CUR_HARD_MA（56000mA），收回阈值同步跟着抬。
 #   启动时统一收回到安全上限，避免升级后仍把超界值往充电 IC 写。
 _mx_boot=$(conf_get MAX_FCC 17600)
 case "$_mx_boot" in
     ''|*[!0-9]*) ;;
-    *) [ "$_mx_boot" -gt 30000 ] && { conf_set MAX_FCC 30000; log "电流上限 $_mx_boot 超过模块上限，已收回 30000mA"; } ;;
+    *) [ "$_mx_boot" -gt "$CUR_HARD_MA" ] && { conf_set MAX_FCC "$CUR_HARD_MA"; log "电流上限 $_mx_boot 超过模块上限，已收回 ${CUR_HARD_MA}mA"; } ;;
 esac
 
 # 增强层（温度伪装/风扇/温控服务，全部默认关）：由开关决定，这里只负责启动与巡检
@@ -415,10 +418,10 @@ while :; do
         esac
     fi
     # v3.8.5：强制功率只在自己调档生效；强制最大电流优先级更高。
-    #   它按目标 W 换算出电流后越过 MAX_FCC 封顶（上限 30000mA），
+    #   它按目标 W 换算出电流后越过 MAX_FCC 封顶（上限 CUR_HARD_MA=56000mA），
     #   但仍然受 T_UP/HARD 温度墙和停充逻辑约束。
     FORCE_PWR=0
-    # ★ 200W 专用档：瓦数即目标，电流每拍按电池电压自动换算（越 MAX_FCC，夹 30000mA）
+    # ★ 200W 专用档：瓦数即目标，电流每拍按电池电压自动换算（越 MAX_FCC，只夹 CUR_HARD_MA）
     if [ "$MODE" = "6" ]; then
         _pw6=$(conf_get P200_PWR_W 200)
         case "$_pw6" in ''|*[!0-9]*) _pw6=200 ;; esac
@@ -826,7 +829,7 @@ while :; do
                 case "$FC_CL"  in ''|*[!0-9]*) FC_CL=0 ;; esac
                 case "$FC_MD"  in 1|2|3) ;; *) FC_MD=3 ;; esac
                 [ "$FC_TGT" -lt 500 ] && FC_TGT=500
-                [ "$FC_TGT" -gt 30000 ] && FC_TGT=30000
+                [ "$FC_TGT" -gt "$CUR_HARD_MA" ] && FC_TGT=$CUR_HARD_MA
                 [ "$FC_UP" -lt 200 ] && FC_UP=200
                 [ "$FC_UP" -gt 1000 ] && FC_UP=1000
                 # 降档线不能高过硬上限，否则「降档」永远发生在硬停之后（等于没有）
@@ -917,8 +920,8 @@ while :; do
                 if [ "$FMAX" = "1" ]; then
                     SET=$(conf_get MAX_FCC 17600)
                     case "$SET" in ''|*[!0-9]*) SET=17600 ;; esac
-                    # 模块允许的最大电流就是 30000mA；更大的历史脏值统一夹回。
-                    [ "$SET" -gt 30000 ] && SET=30000
+                    # 模块允许的最大电流就是 CUR_HARD_MA（56000mA）；更大的历史脏值统一夹回。
+                    [ "$SET" -gt "$CUR_HARD_MA" ] && SET=$CUR_HARD_MA
                     EV="CHARGE_MAX"
                     RAMP_CUR=""
                 elif [ "$PWR" -le 0 ]; then
@@ -938,7 +941,9 @@ while :; do
                     # 低温档兜底：再低也要留够维持充电的电流，避免“限流限到停充”
                     if [ "$MODE" = "1" ] && [ "$CAP" -lt 1800 ]; then CAP=1800; fi
                     if [ "$FORCE_PWR" = "1" ]; then
-                        [ "$CAP" -gt 30000 ] && CAP=30000
+                        # v4.4.9：不再夹 30A。200W 在单电芯 3.6V 时要 55556mA，
+                        # 夹 30A 会把它锁在 130W 左右。改由 CUR_HARD_MA 兜底。
+                        [ "$CAP" -gt "$CUR_HARD_MA" ] && CAP=$CUR_HARD_MA
                     else
                         [ "$CAP" -gt "$MAXFCC" ] && CAP=$MAXFCC
                     fi
