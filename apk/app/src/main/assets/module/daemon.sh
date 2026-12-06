@@ -327,6 +327,18 @@ while :; do
     ensure_conf
     MODE=$(conf_get MODE 4)
     case "$MODE" in 1|2|3|4|5|6) ;; *) MODE=4 ;; esac
+    # ★ v4.6.0：旧「自己调」（MODE=3）退役，并进现在的「自己调」（MODE=6）。
+    #   把原来设的功率上限原样搬过去，档位语义不变，用户升级后不会突然变功率。
+    if [ "$MODE" = "3" ]; then
+        _mig_w=$(conf_get CUS_PWR_W 45)
+        case "$_mig_w" in ''|*[!0-9]*|0) _mig_w=45 ;; esac
+        [ "$_mig_w" -lt 45 ] && _mig_w=45
+        [ "$_mig_w" -gt 200 ] && _mig_w=200
+        conf_set P200_PWR_W "$_mig_w"
+        conf_set MODE 6
+        MODE=6
+        log "旧「自己调」（MODE=3）已并入新「自己调」（MODE=6），功率沿用 ${_mig_w}W"
+    fi
 
     # ---- 不公平调度开关 ----
     FAIR=$(conf_get FAIR_SCHED 1)
@@ -421,25 +433,25 @@ while :; do
     #   它按目标 W 换算出电流后越过 MAX_FCC 封顶（上限 CUR_HARD_MA=56000mA），
     #   但仍然受 T_UP/HARD 温度墙和停充逻辑约束。
     FORCE_PWR=0
-    # ★ 200W 专用档：瓦数即目标，电流每拍按电池电压自动换算（越 MAX_FCC，只夹 CUR_HARD_MA）
+    PWR_MW=0
+    # ★ 自己调（MODE=6，原「200W专用」）：瓦数即目标，电流每拍按电池电压自动换算。
+    #   v4.6.0：口侧→电池侧的转换损耗不再让用户调，改成守护自己学
+    #   （P200_TRIM 千分比，见下面的闭环），用户只拖一条滑块。
+    P200_SET=0
     if [ "$MODE" = "6" ]; then
         _pw6=$(conf_get P200_PWR_W 200)
         case "$_pw6" in ''|*[!0-9]*) _pw6=200 ;; esac
         [ "$_pw6" -lt 45 ] && _pw6=45
         [ "$_pw6" -gt 200 ] && _pw6=200
-        # ★ v4.5.0：口侧→电池侧的转换损耗折算。
-        #   首页「充电功率」读的是充电口（USB 电压×电流），模块写的是电池侧电流；
-        #   口侧天生比电池侧高 5~8%（buck + 线材）。按 P200_CAL 把设定瓦数折成
-        #   电池侧目标，设 59W 时首页就显示 59W 左右。100 = 不折算。
-        _cal=$(conf_get P200_CAL 93)
-        case "$_cal" in ''|*[!0-9]*) _cal=93 ;; esac
-        [ "$_cal" -lt 85 ] && _cal=85
-        [ "$_cal" -gt 100 ] && _cal=100
-        if [ "$_cal" -lt 100 ]; then
-            _pw6=$(( _pw6 * _cal / 100 ))
-            [ "$_pw6" -lt 1 ] && _pw6=1
-        fi
-        PWR=$_pw6
+        P200_SET=$_pw6
+        _trim=$(state_get P200_TRIM)
+        case "$_trim" in ''|*[!0-9]*) _trim=930 ;; esac
+        [ "$_trim" -lt 840 ] && _trim=840
+        [ "$_trim" -gt 1000 ] && _trim=1000
+        PWR=$(( _pw6 * _trim / 1000 ))
+        [ "$PWR" -lt 1 ] && PWR=1
+        # 毫瓦级目标：整数瓦会让 59W 掉到 58.x，闭环就永远差 1W
+        PWR_MW=$(( _pw6 * _trim ))
         FORCE_PWR=1
     fi
     if [ "$MODE" = "3" ] && [ "$FMAX" != "1" ]; then
@@ -534,7 +546,7 @@ while :; do
         5) MODE_NAME="均衡" ;;
         2) MODE_NAME="极速快充" ;;
         3) MODE_NAME="自己调" ;;
-        6) MODE_NAME="200W专用" ;;
+        6) MODE_NAME="自己调" ;;
         *) MODE_NAME="交给手机" ;;
     esac
     DM=1
@@ -949,7 +961,11 @@ while :; do
                     [ "$VM" -gt 0 ] || VM=4300
                     MAXFCC=$(conf_get MAX_FCC 17600)
                     case "$MAXFCC" in ''|*[!0-9]*|0) MAXFCC=17600 ;; esac
-                    CAP=$(( PWR * 1000000 / VM ))
+                    if [ "${PWR_MW:-0}" -gt 0 ] && [ "$MODE" = "6" ]; then
+                        CAP=$(( PWR_MW * 1000 / VM ))
+                    else
+                        CAP=$(( PWR * 1000000 / VM ))
+                    fi
                     # 低温档兜底：再低也要留够维持充电的电流，避免“限流限到停充”
                     if [ "$MODE" = "1" ] && [ "$CAP" -lt 1800 ]; then CAP=1800; fi
                     if [ "$FORCE_PWR" = "1" ]; then
@@ -958,6 +974,27 @@ while :; do
                         [ "$CAP" -gt "$CUR_HARD_MA" ] && CAP=$CUR_HARD_MA
                     else
                         [ "$CAP" -gt "$MAXFCC" ] && CAP=$MAXFCC
+                    fi
+                    # ★ v4.6.0：自己调档的功率闭环。
+                    #   用户设定的是「首页看到的充电功率」（充电口口径），模块写的是电池侧电流，
+                    #   中间差一个 buck + 线材的损耗（5~8%，各机型不同）。这里按实测误差
+                    #   慢慢调 P200_TRIM（电池侧目标 = 设定 × TRIM/1000），收敛后
+                    #   设 59W 首页就是 59W，用户不用管折算。
+                    if [ "$MODE" = "6" ] && [ "${P200_SET:-0}" -gt 0 ] && [ "${ST:-}" = "Charging" ] \
+                       && [ "${PWI:-0}" -ge $(( P200_SET / 2 )) ]; then
+                        _tr=$(state_get P200_TRIM)
+                        case "$_tr" in ''|*[!0-9]*) _tr=930 ;; esac
+                        _rel=$(( (P200_SET - PWI) * 1000 / P200_SET ))
+                        # 死区 1.2%：功率本身有小幅抖动，再小就来回追了
+                        if [ "$_rel" -gt 12 ] || [ "$_rel" -lt -12 ]; then
+                            _adj=$(( _tr * _rel / 1000 / 8 ))
+                            [ "$_adj" -gt 25 ] && _adj=25
+                            [ "$_adj" -lt -25 ] && _adj=-25
+                            _tr=$(( _tr + _adj ))
+                            [ "$_tr" -lt 840 ] && _tr=840
+                            [ "$_tr" -gt 1000 ] && _tr=1000
+                            state_set P200_TRIM "$_tr"
+                        fi
                     fi
                     BOOST_SOC=$(conf_get BOOST_MAX_SOC 0)
                     case "$BOOST_SOC" in ''|*[!0-9]*) BOOST_SOC=0 ;; esac

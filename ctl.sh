@@ -36,10 +36,10 @@ mode_name() {
     case "$1" in
         1) echo "低温慢充" ;;
         2) echo "极致" ;;
-        3) echo "自控" ;;
+        3) echo "自己调（旧）" ;;
         4) echo "原厂" ;;
         5) echo "均衡" ;;
-        6) echo "200W专用" ;;
+        6) echo "自己调" ;;
         *) echo "未知" ;;
     esac
 }
@@ -668,7 +668,7 @@ case "$1" in
         M="$2"
         case "$M" in
             1|2|3|4|5|6) ;;
-            *) echo "用法: ctl.sh mode 1|2|3|4|5|6  (1=低温 5=均衡 2=极致 3=自控 4=原厂 6=200W专用)"; exit 1 ;;
+            *) echo "用法: ctl.sh mode 1|2|3|4|5|6  (1=低温 5=均衡 2=极致 3=旧自控(已并入6) 4=原厂 6=自己调)"; exit 1 ;;
         esac
         conf_set MODE "$M"
         if [ "$M" = "2" ]; then
@@ -1173,7 +1173,7 @@ case "$1" in
         cat <<EOF
 Vivo iQOO充电管理、温度伪装 控制台
   ctl.sh status                单行 JSON 状态
-  ctl.sh mode 1|2|3|4|5|6        1=低温 5=均衡 2=极致(极速快充·满档) 3=自控 4=原厂 6=200W专用
+  ctl.sh mode 1|2|4|5|6          1=低温 5=均衡 2=极致(极速快充·满档) 4=原厂 6=自己调
   ctl.sh soclimit 0|50-100     单次充电上限（0=关闭）
   ctl.sh conf KEY=VALUE ...    例: ctl.sh conf CUS_PWR_W=50 CUS_T_UP=410
   ctl.sh start|stop|restart

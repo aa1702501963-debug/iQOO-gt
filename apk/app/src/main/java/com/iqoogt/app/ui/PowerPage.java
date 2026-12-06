@@ -20,14 +20,15 @@ import org.json.JSONObject;
 public class PowerPage {
 
     private static final String[] MODE_NAME = {"", "低温慢充", "极速快充", "自己调", "交给手机", "均衡",
-            "200W专用"};
+            "自己调"};
     private static final String[] MODE_DESC = {
             "", "15W 以内，温度低、充得稳", "不锁功率，温度到线才停",
-            "功率、停充温度都按你的来", "完全不干预，原厂策略", "45W 封顶，速度和温度兼顾",
-            "45–200W 无级调节，电流自动跟随"};
-    private static final String[] MODE_TAG = {"", "稳", "快", "自定义", "原厂", "均衡", "200W"};
-    private static final String[] MODE_ICO = {"", "❄", "⚡", "⚙", "↩", "⚖", "⚡"};
-    private static final int[] ORDER = {1, 5, 2, 6, 3, 4};
+            "旧版自定义（已并入「自己调」）", "完全不干预，原厂策略", "45W 封顶，速度和温度兼顾",
+            "拖多少到多少，45–200W 无级"};
+    private static final String[] MODE_TAG = {"", "稳", "快", "旧", "原厂", "均衡", "自定义"};
+    private static final String[] MODE_ICO = {"", "❄", "⚡", "⚙", "↩", "⚖", "⚙"};
+    /* v4.6.0：旧「自己调」(3) 退役，卡片只剩五个；6 改名「自己调」 */
+    private static final int[] ORDER = {1, 5, 2, 6, 4};
 
     private final Activity act;
     private LinearLayout root;
@@ -133,13 +134,8 @@ public class PowerPage {
     }
 
     private void pickMode(final int m) {
-        if (m == 3) {
-            /* 「自己调」和网页版一致：先打开功率参数面板，调完保存才真正切过去 */
-            Panels.openCustom(act, true);
-            return;
-        }
         if (m == 6) {
-            /* 200W 专用：同理，先拖瓦数，保存成功再切档 */
+            /* 自己调：先拖瓦数，保存成功再切档 */
             Panels.openP200(act, true);
             return;
         }
@@ -265,7 +261,8 @@ public class PowerPage {
         if (o == null) return;
 
         int m = Api.i(o, "mode", 4);
-        setTextIf(modeNow, MODE_NAME[Math.max(1, Math.min(6, m))]);
+        /* v4.6.0：旧 MODE=3 已退役，状态里如果还是 3，界面上按「自己调」显示 */
+        setTextIf(modeNow, MODE_NAME[m == 3 ? 6 : Math.max(1, Math.min(6, m))]);
         for (int i = 0; i < ORDER.length; i++) {
             int mm = ORDER[i];
             boolean on = mm == m;
