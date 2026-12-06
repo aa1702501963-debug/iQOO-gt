@@ -121,7 +121,7 @@ vcheck() {   # $1=键 $2=值；合法返回 0，非法打印原因并返回 1
         LOW_PWR_W|LOW_PWR_W_OFF|FAIR_SCHED|LOW_T_UP_OFF|LOW_T_DOWN_OFF|CUS_PWR_W_OFF|\
         CUS_T_UP_OFF|CUS_T_DOWN_OFF|LOW_T_UP|LOW_T_DOWN|EXT_T_UP|EXT_T_DOWN|\
         EXT_T_UP_ON|EXT_T_DOWN_ON|CUS_PWR_W|CUS_T_UP|CUS_T_DOWN|CUS_FORCE_MAX|CUS_FORCE_W|HARD_T|\
-        CUS_BOOST_W|CUS_BOOST_SOC|CUS_BOOST_MARGIN|CUS_BOOST_NODES|P200_PWR_W|\
+        CUS_BOOST_W|CUS_BOOST_SOC|CUS_BOOST_MARGIN|CUS_BOOST_NODES|P200_PWR_W|P200_CAL|\
         BAL_PWR_W|BAL_PWR_W_OFF|BAL_T_UP|BAL_T_DOWN|BAL_T_UP_OFF|BAL_T_DOWN_OFF|\
         MAX_FCC|BOOST_MAX_SOC|SCHED_OFF_DELAY|SCHED_ON_DELAY|RAMP_STEP_MA|PROTO_MASK|MODE|\
         FCCC_ENABLE|FCCC_MODE|FCCC_TARGET_MA|FCCC_TEMP_UP|FCCC_TEMP_DOWN|FCCC_DEADZONE|FCCC_MAX_CLAMP)
@@ -175,6 +175,8 @@ vcheck() {   # $1=键 $2=值；合法返回 0，非法打印原因并返回 1
             in_list "$2" 1 2 3 4 5 6 || { echo "档位需在 1~6"; return 1; } ;;
         P200_PWR_W)
             [ "$2" -ge 45 ] && [ "$2" -le 200 ] || { echo "200W 档功率需在 45~200W"; return 1; } ;;
+        P200_CAL)
+            [ "$2" -ge 85 ] && [ "$2" -le 100 ] || { echo "功率折算需在 85~100%"; return 1; } ;;
     esac
     return 0
 }
@@ -490,7 +492,7 @@ case "$ACT" in
         # 网页「自控参数」一次性保存（一次请求写多个键，避免多次往返）
         _pairs=""
         _badk=""; _badmsg=""
-        for _k in HARD_T CUS_T_UP CUS_T_DOWN CUS_PWR_W CUS_FORCE_MAX CUS_FORCE_W CUS_BOOST_W CUS_BOOST_SOC CUS_BOOST_MARGIN CUS_BOOST_NODES P200_PWR_W MAX_FCC RAMP_STEP_MA SCHED_OFF_DELAY BOOST_MAX_SOC \
+        for _k in HARD_T CUS_T_UP CUS_T_DOWN CUS_PWR_W CUS_FORCE_MAX CUS_FORCE_W CUS_BOOST_W CUS_BOOST_SOC CUS_BOOST_MARGIN CUS_BOOST_NODES P200_PWR_W P200_CAL MAX_FCC RAMP_STEP_MA SCHED_OFF_DELAY BOOST_MAX_SOC \
                   FCCC_ENABLE FCCC_MODE FCCC_TARGET_MA FCCC_TEMP_UP FCCC_TEMP_DOWN FCCC_DEADZONE FCCC_MAX_CLAMP; do
             _v=$(qget "$QS" "$_k")
             [ -n "$_v" ] || continue

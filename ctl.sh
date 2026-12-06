@@ -258,6 +258,7 @@ valid_val() {   # $1=KEY $2=VALUE
     case "$1" in
         MODE)                   [ "$2" -ge 1 ] && [ "$2" -le 6 ] ;;
         P200_PWR_W)             [ "$2" -ge 45 ] && [ "$2" -le 200 ] ;;
+        P200_CAL)               [ "$2" -ge 85 ] && [ "$2" -le 100 ] ;;
         HARD_T)                 [ "$2" -ge 300 ] && [ "$2" -le 600 ] ;;
         LOW_T_*|EXT_T_*|CUS_T_*|BAL_T_*) [ "$2" -ge 200 ] && [ "$2" -le 1000 ] ;;
         *PWR_W*)                [ "$2" -le 2000 ] ;;
@@ -407,7 +408,7 @@ case "$1" in
         C_EXT_T_UP=""; C_EXT_T_DOWN=""; C_CUS_PWR_W=""; C_CUS_T_UP=""
         C_CUS_T_DOWN=""; C_CUS_FORCE_MAX=""; C_CUS_FORCE_W=""; C_HARD_T=""; C_PROTO_MASK=""
         C_CUS_BOOST_W=""; C_CUS_BOOST_SOC=""; C_CUS_BOOST_MARGIN=""; C_CUS_BOOST_NODES=""
-        C_LOW_PWR_OFF=""; C_EXT_T_UP_ON=""; C_EXT_T_DOWN_ON=""; C_P200=""
+        C_LOW_PWR_OFF=""; C_EXT_T_UP_ON=""; C_EXT_T_DOWN_ON=""; C_P200=""; C_P200_CAL=""
         _PA=$(state_get PROFILE_ADDED); case "$_PA" in ''|*[!0-9]*) _PA=0 ;; esac
         _PU=$(state_get PROFILE_UPDATED); case "$_PU" in ''|*[!0-9]*) _PU=0 ;; esac
         _PK=$(state_get PROFILE_KEPT); case "$_PK" in ''|*[!0-9]*) _PK=0 ;; esac
@@ -448,6 +449,7 @@ case "$1" in
                 EXT_T_UP_ON)    C_EXT_T_UP_ON=$_v ;;
                 EXT_T_DOWN_ON)  C_EXT_T_DOWN_ON=$_v ;;
                 P200_PWR_W)     C_P200=$_v ;;
+                P200_CAL)       C_P200_CAL=$_v ;;
                 BOOST_MAX_SOC)  C_BOOST_SOC=$_v ;;
                 MAX_FCC)        C_MAX_FCC=$_v ;;
                 SCHED_OFF_DELAY) C_SCHED_OFF=$_v ;;
@@ -634,14 +636,14 @@ case "$1" in
             _EXTRA_NODES=$(boost_nodes_probe 2>/dev/null || echo 0)
         fi
         case "$_EXTRA_NODES" in ''|*[!0-9]*) _EXTRA_NODES=0 ;; esac
-        printf '{"ok":1,"mode":%s,"modeName":"%s","temp":%s,"tempC":%s,"soc":%s,"vbat":%s,"ibat":%s,"pw":%s,"pwin":%s,"direct":%s,"directReal":%s,"keepSoc":"%s/%s","daemon":%s,"pid":"%s","forceActive":%s,"forceVal":%s,"upper":"%s","origUpper":"%s","tUp":%s,"tDown":%s,"pwrCap":%s,"forceMax":%s,"cusTUp":%s,"cusTDown":%s,"p200w":%s,"cusPwr":%s,"cusForceMax":%s,"cusForceW":%s,"cusBoostW":%s,"cusBoostSoc":%s,"cusBoostMargin":%s,"cusBoostNodes":%s,"boostActive":%s,"boostW":%s,"boostNodes":%s,"forceNodeOk":%s,"extraNodeCount":%s,"hardT":%s,"protoMask":%s,"protoLive":"%s","protoOnline":"%s","stale":%s,"status":"%s","screen":"%s","effTUp":%s,"effTDown":%s,"effPwrCap":%s,"lowPwrOff":%s,"extTUpOn":%s,"extTDownOn":%s,"boostMaxSoc":%s,"maxFcc":%s,"sched":"%s","schedRemain":%s,"schedOffDelay":%s,"schedOnDelay":%s,"rampStep":%s,"fairSched":%s,"pwrOn":%s,"pwrOff":%s,"tUpOn":%s,"tUpOff":%s,"tDownOn":%s,"tDownOff":%s,"tpoffActive":%s,"realTemp":%s,"fanOk":%s,"fanCap":%s,"plat":"%s","platName":"%s","socModel":"%s","brand":"%s","model":"%s","device":"%s","vendor":"%s","vendorName":"%s","profile":"%s","profileAdded":%s,"profileUpdated":%s,"profileKept":%s,"fcccCfg":%s,"fcccOn":%s,"fcccPaused":%s,"fcccErr":%s,"fcccMode":%s,"fcccTarget":%s,"fcccTempUp":%s,"fcccTempDown":%s,"fcccDeadzone":%s,"fcccClamp":%s,"fcccEff":%s,"fcccStage":%s,"socLimit":%s,"socHold":%s,"tempMount":%s,"tempPass":%s}'\
+        printf '{"ok":1,"mode":%s,"modeName":"%s","temp":%s,"tempC":%s,"soc":%s,"vbat":%s,"ibat":%s,"pw":%s,"pwin":%s,"direct":%s,"directReal":%s,"keepSoc":"%s/%s","daemon":%s,"pid":"%s","forceActive":%s,"forceVal":%s,"upper":"%s","origUpper":"%s","tUp":%s,"tDown":%s,"pwrCap":%s,"forceMax":%s,"cusTUp":%s,"cusTDown":%s,"p200w":%s,"p200cal":%s,"cusPwr":%s,"cusForceMax":%s,"cusForceW":%s,"cusBoostW":%s,"cusBoostSoc":%s,"cusBoostMargin":%s,"cusBoostNodes":%s,"boostActive":%s,"boostW":%s,"boostNodes":%s,"forceNodeOk":%s,"extraNodeCount":%s,"hardT":%s,"protoMask":%s,"protoLive":"%s","protoOnline":"%s","stale":%s,"status":"%s","screen":"%s","effTUp":%s,"effTDown":%s,"effPwrCap":%s,"lowPwrOff":%s,"extTUpOn":%s,"extTDownOn":%s,"boostMaxSoc":%s,"maxFcc":%s,"sched":"%s","schedRemain":%s,"schedOffDelay":%s,"schedOnDelay":%s,"rampStep":%s,"fairSched":%s,"pwrOn":%s,"pwrOff":%s,"tUpOn":%s,"tUpOff":%s,"tDownOn":%s,"tDownOff":%s,"tpoffActive":%s,"realTemp":%s,"fanOk":%s,"fanCap":%s,"plat":"%s","platName":"%s","socModel":"%s","brand":"%s","model":"%s","device":"%s","vendor":"%s","vendorName":"%s","profile":"%s","profileAdded":%s,"profileUpdated":%s,"profileKept":%s,"fcccCfg":%s,"fcccOn":%s,"fcccPaused":%s,"fcccErr":%s,"fcccMode":%s,"fcccTarget":%s,"fcccTempUp":%s,"fcccTempDown":%s,"fcccDeadzone":%s,"fcccClamp":%s,"fcccEff":%s,"fcccStage":%s,"socLimit":%s,"socHold":%s,"tempMount":%s,"tempPass":%s}'\
             "$MODE" "$(mode_name $MODE)" \
             "${TB:-0}" "$TEMPC" \
             "${SOC:-0}" "${VM:-0}" "${IM:-0}" "${PW:-0}" "${PWI:-0}" \
             "${DIRECT:-0}" "$DR" "$KS" "$KV" "$DM" "$PID" "$FS" "$FV" \
             "$UPPER" "$ORIG" \
             "$TU" "$TD" "$PCAP" "$FM" \
-            "${C_CUS_T_UP:-400}" "${C_CUS_T_DOWN:-380}" "${C_P200:-200}" "${C_CUS_PWR_W:-45}" "${C_CUS_FORCE_MAX:-1}" "${C_CUS_FORCE_W:-0}" \
+            "${C_CUS_T_UP:-400}" "${C_CUS_T_DOWN:-380}" "${C_P200:-200}" "${C_P200_CAL:-93}" "${C_CUS_PWR_W:-45}" "${C_CUS_FORCE_MAX:-1}" "${C_CUS_FORCE_W:-0}" \
             "${C_CUS_BOOST_W:-0}" "${C_CUS_BOOST_SOC:-80}" "${C_CUS_BOOST_MARGIN:-20}" "${C_CUS_BOOST_NODES:-0}" \
             "$_BST_ACTIVE" "$_BST_W" "$_BST_NODES" "$_FORCE_NODE_OK" "$_EXTRA_NODES" \
             "$HARD" "$PMASK" "$PLIVE" "$PONLINE" "$STALE" "${ST:-Unknown}" \
@@ -737,7 +739,7 @@ case "$1" in
         for kv in "$@"; do
             k=${kv%%=*}; v=${kv#*=}
             case "$k" in
-                LOW_PWR_W|LOW_PWR_W_OFF|FAIR_SCHED|LOW_T_UP_OFF|LOW_T_DOWN_OFF|CUS_PWR_W_OFF|CUS_T_UP_OFF|CUS_T_DOWN_OFF|LOW_T_UP|LOW_T_DOWN|EXT_T_UP|EXT_T_DOWN|EXT_T_UP_ON|EXT_T_DOWN_ON|CUS_PWR_W|CUS_T_UP|CUS_T_DOWN|CUS_FORCE_MAX|CUS_FORCE_W|CUS_BOOST_W|CUS_BOOST_SOC|CUS_BOOST_MARGIN|CUS_BOOST_NODES|P200_PWR_W|BAL_PWR_W|BAL_PWR_W_OFF|BAL_T_UP|BAL_T_DOWN|BAL_T_UP_OFF|BAL_T_DOWN_OFF|HARD_T|MAX_FCC|BOOST_MAX_SOC|SCHED_OFF_DELAY|SCHED_ON_DELAY|RAMP_STEP_MA|PROTO_MASK|FCCC_ENABLE|FCCC_MODE|FCCC_TARGET_MA|FCCC_TEMP_UP|FCCC_TEMP_DOWN|FCCC_DEADZONE|FCCC_MAX_CLAMP)
+                LOW_PWR_W|LOW_PWR_W_OFF|FAIR_SCHED|LOW_T_UP_OFF|LOW_T_DOWN_OFF|CUS_PWR_W_OFF|CUS_T_UP_OFF|CUS_T_DOWN_OFF|LOW_T_UP|LOW_T_DOWN|EXT_T_UP|EXT_T_DOWN|EXT_T_UP_ON|EXT_T_DOWN_ON|CUS_PWR_W|CUS_T_UP|CUS_T_DOWN|CUS_FORCE_MAX|CUS_FORCE_W|CUS_BOOST_W|CUS_BOOST_SOC|CUS_BOOST_MARGIN|CUS_BOOST_NODES|P200_PWR_W|P200_CAL|BAL_PWR_W|BAL_PWR_W_OFF|BAL_T_UP|BAL_T_DOWN|BAL_T_UP_OFF|BAL_T_DOWN_OFF|HARD_T|MAX_FCC|BOOST_MAX_SOC|SCHED_OFF_DELAY|SCHED_ON_DELAY|RAMP_STEP_MA|PROTO_MASK|FCCC_ENABLE|FCCC_MODE|FCCC_TARGET_MA|FCCC_TEMP_UP|FCCC_TEMP_DOWN|FCCC_DEADZONE|FCCC_MAX_CLAMP)
                     valid_val "$k" "$v" || { echo "跳过非法/越界值: $kv"; continue; }
                     conf_set "$k" "$v"
                     case "$k" in
@@ -796,7 +798,7 @@ case "$1" in
         for kv in "$@"; do
             k=${kv%%=*}; v=${kv#*=}
             case "$k" in
-                MODE|LOW_PWR_W|LOW_PWR_W_OFF|FAIR_SCHED|LOW_T_UP_OFF|LOW_T_DOWN_OFF|CUS_PWR_W_OFF|CUS_T_UP_OFF|CUS_T_DOWN_OFF|LOW_T_UP|LOW_T_DOWN|EXT_T_UP|EXT_T_DOWN|EXT_T_UP_ON|EXT_T_DOWN_ON|CUS_PWR_W|CUS_T_UP|CUS_T_DOWN|CUS_FORCE_MAX|CUS_FORCE_W|CUS_BOOST_W|CUS_BOOST_SOC|CUS_BOOST_MARGIN|CUS_BOOST_NODES|P200_PWR_W|BAL_PWR_W|BAL_PWR_W_OFF|BAL_T_UP|BAL_T_DOWN|BAL_T_UP_OFF|BAL_T_DOWN_OFF|HARD_T|MAX_FCC|BOOST_MAX_SOC|SCHED_OFF_DELAY|SCHED_ON_DELAY|RAMP_STEP_MA|PROTO_MASK|FCCC_ENABLE|FCCC_MODE|FCCC_TARGET_MA|FCCC_TEMP_UP|FCCC_TEMP_DOWN|FCCC_DEADZONE|FCCC_MAX_CLAMP)
+                MODE|LOW_PWR_W|LOW_PWR_W_OFF|FAIR_SCHED|LOW_T_UP_OFF|LOW_T_DOWN_OFF|CUS_PWR_W_OFF|CUS_T_UP_OFF|CUS_T_DOWN_OFF|LOW_T_UP|LOW_T_DOWN|EXT_T_UP|EXT_T_DOWN|EXT_T_UP_ON|EXT_T_DOWN_ON|CUS_PWR_W|CUS_T_UP|CUS_T_DOWN|CUS_FORCE_MAX|CUS_FORCE_W|CUS_BOOST_W|CUS_BOOST_SOC|CUS_BOOST_MARGIN|CUS_BOOST_NODES|P200_PWR_W|P200_CAL|BAL_PWR_W|BAL_PWR_W_OFF|BAL_T_UP|BAL_T_DOWN|BAL_T_UP_OFF|BAL_T_DOWN_OFF|HARD_T|MAX_FCC|BOOST_MAX_SOC|SCHED_OFF_DELAY|SCHED_ON_DELAY|RAMP_STEP_MA|PROTO_MASK|FCCC_ENABLE|FCCC_MODE|FCCC_TARGET_MA|FCCC_TEMP_UP|FCCC_TEMP_DOWN|FCCC_DEADZONE|FCCC_MAX_CLAMP)
                     valid_val "$k" "$v" || { echo "跳过非法/越界值: $kv"; continue; }
                     conf_set "$k" "$v"; echo "$k=$v"
                     log "参数已保存" ;;

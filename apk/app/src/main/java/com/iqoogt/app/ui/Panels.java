@@ -183,23 +183,37 @@ public final class Panels {
        200W 专用（MODE=6）
        ========================================================= */
 
-    /* 瓦数 → 电流：P(W)×1000000 ÷ 电池电压(mV)，与模块 daemon 里的换算一致 */
-    private static int p200Ma(int w) {
-        int vm = n("vbat", 0);
-        if (vm <= 0) { vm = 4300; }
-        return (int) Math.round(w * 1000000.0 / vm);
+    /* 折算系数：口侧→电池侧的转换效率（%，85~100）。首页读的是充电口功率，
+       模块写的是电池侧电流，口侧天生高 5~8%，按这个系数折算后两边对得上。 */
+    private static int p200CalDef() {
+        int c = n("p200cal", 0);
+        if (c < 85 || c > 100) { c = 93; }
+        return c;
     }
 
-    private static String p200CalcText(int w) {
+    private static int p200BattW(int w, int cal) {
+        return (int) Math.round(w * cal / 100.0);
+    }
+
+    /* 瓦数 → 电流：电池侧目标(W)×1000000 ÷ 电池电压(mV)，与 daemon 换算一致 */
+    private static int p200Ma(int w, int cal) {
         int vm = n("vbat", 0);
         if (vm <= 0) { vm = 4300; }
-        int ma = p200Ma(w);
+        return (int) Math.round(p200BattW(w, cal) * 1000000.0 / vm);
+    }
+
+    private static String p200CalcText(int w, int cal) {
+        int vm = n("vbat", 0);
+        if (vm <= 0) { vm = 4300; }
+        int batt = p200BattW(w, cal);
+        int ma = p200Ma(w, cal);
         boolean cap = ma > 56000;
         if (cap) { ma = 56000; }
         int real = (int) Math.round(ma * vm / 1000000.0);
-        return "按电池电压 " + Fmt.f1(vm / 1000.0) + "V 换算成 " + ma + "mA"
-                + (cap ? "（已夹到模块 56A 上限，实际约 " + real + "W）"
-                       : "（对应约 " + real + "W）");
+        String h = "充电口 " + w + "W · 按 " + cal + "% 折算后电池侧 " + batt + "W → 电压 "
+                + Fmt.f1(vm / 1000.0) + "V 换算成 " + ma + "mA";
+        if (cap) { h += "（已夹到模块 56A 上限，实际约 " + real + "W）"; }
+        return h;
     }
 
     public static void openP200(final Activity a, final boolean switchAfter) {
@@ -212,28 +226,32 @@ public final class Panels {
 
         int cur = n("p200w", 0);
         if (cur < 45 || cur > 200) { cur = 200; }
-        final Param pw = new Param(a, body, "目标功率", "45–200W，电流自动跟随",
+        final Param pw = new Param(a, body, "充电口目标功率", "45–200W，电流自动跟随",
                 "W", 45, 200, 1, cur, false);
-        final TextView calc = Ui.tv(a, p200CalcText(cur), Theme.FS_SMALL, Theme.FG2);
+        final int cal0 = p200CalDef();
+        final Param cal = new Param(a, body, "功率折算（口侧 → 电池侧）",
+                "口侧天生比电池侧高 5~8%；100% = 不折算", "%", 85, 100, 1, cal0, false);
+        final TextView calc = Ui.tv(a, "", Theme.FS_SMALL, Theme.FG2);
         calc.setPadding(Theme.dp(a, 2), Theme.dp(a, 6), Theme.dp(a, 2), Theme.dp(a, 2));
         body.addView(calc);
         final TextView cardMa = Ui.tv(a, "", Theme.FS_SMALL, Theme.FG2);
-        pw.setOnVal(new OnVal() {
-            @Override public void onVal(int v) {
-                calc.setText(p200CalcText(v));
-                int ma = p200Ma(v);
+        final Runnable repaint = new Runnable() {
+            @Override public void run() {
+                int w = pw.value(), c = cal.value();
+                calc.setText(p200CalcText(w, c));
+                int ma = p200Ma(w, c);
                 boolean cap = ma > 56000;
                 if (cap) { ma = 56000; }
-                cardMa.setText("电流：" + ma + "mA" + (cap ? "（已夹上限）" : ""));
+                cardMa.setText("电池侧 " + p200BattW(w, c) + "W · 电流 " + ma + "mA"
+                        + (cap ? "（已夹上限）" : ""));
             }
-        });
-        int ma0 = p200Ma(cur);
-        boolean cap0 = ma0 > 56000;
-        if (cap0) { ma0 = 56000; }
-        cardMa.setText("电流：" + ma0 + "mA" + (cap0 ? "（已夹上限）" : ""));
+        };
+        pw.setOnVal(new OnVal() { @Override public void onVal(int v) { repaint.run(); } });
+        cal.setOnVal(new OnVal() { @Override public void onVal(int v) { repaint.run(); } });
+        repaint.run();
 
         body.addView(Ui.sectionTitle(a, "这一档会做什么"));
-        TextView t1 = Ui.tv(a, "· 目标功率 45–200W 无级可调\n"
+        TextView t1 = Ui.tv(a, "· 充电口目标 45–200W 无级可调\n"
                 + "· 熄屏 45.0℃ 停充 / 42.0℃ 起充\n"
                 + "· 亮屏 42.0℃ 停充 / 40.0℃ 起充\n"
                 + "· 硬停 " + Fmt.tempOrDash(last, "hardT") + "，到点直接断充",
@@ -262,8 +280,9 @@ public final class Panels {
         opt.onFootRight = new View.OnClickListener() {
             @Override public void onClick(View v) {
                 final int w = pw.value();
+                final int c = cal.value();
                 if (w < 45 || w > 200) { MainActivity.toast("功率请选 45–200W"); return; }
-                Api.call("setall", "P200_PWR_W=" + w, new Api.Cb() {
+                Api.call("setall", "P200_PWR_W=" + w + "&P200_CAL=" + c, new Api.Cb() {
                     @Override public void onResult(JSONObject o, String err) {
                         if (err != null) { MainActivity.toast(err); return; }
                         if (!switchAfter) {
