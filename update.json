@@ -1,9 +1,9 @@
 {
-  "version": "4.4.8",
-  "versionCode": 40408,
-  "zipUrl": "https://github.com/aa1702501963-debug/iQOO-gt/releases/download/module-v4.4.8/iqoo_gt_v4.4.8.zip",
-  "changelog": "模块 v4.4.8 / APK v1.7.0：新增「200W专用」档（第 6 档）。只给一个功率滑块，45–200W 无级调节；电流每 3 秒按「功率×1000000÷电池电压」自动换算，所以电量低时电流大、电量高时电流小，功率始终按你拖的那个数走。这条路越过原厂 MAX_FCC 封顶，但模块 30000mA 硬上限仍然生效——200W 在双电芯 8.4V 下约 23.8A 跑得开，单电芯 4.4V 时要 45A，会被 30A 夹住。温度墙复用极速档（熄屏 45/42℃、亮屏 42/40℃），47℃ 硬停与 FCCC 降档线一律未改；两分钟内爬升改为约 30 秒到位。网页端和 APK 都能用：点「200W专用」卡片先进功率面板，拖完保存才切档。此前底栏液态玻璃（v1.6.4–1.6.6）全部保留。",
-  "apkUrl": "https://github.com/aa1702501963-debug/iQOO-gt/releases/download/app-v1.7.0/iqoo_gt_app_v1.7.0.apk",
-  "apkVersion": "1.7.0",
-  "apkVersionCode": 10170
+  "version": "4.4.9",
+  "versionCode": 40409,
+  "zipUrl": "https://github.com/aa1702501963-debug/iQOO-gt/releases/download/module-v4.4.9/iqoo_gt_v4.4.9.zip",
+  "changelog": "模块 v4.4.9 / APK v1.7.1：电流硬上限 30A → 56A。上一版 200W 档还会被 30A 夹住：双电芯 8.4V 只要 23.8A 没问题，但很多机型 battery/voltage_now 报的是单电芯电压，4.4V 要 45.5A、3.6V 要 55.6A，全被 30A 截断，实际只能到 130W 左右。现在模块硬顶统一成 CUR_HARD_MA=56000：强制功率（200W 档）路径不再夹 30A，极速档强制最大电流、FCCC 目标与封顶、MAX_FCC、pwrprobe 探测范围、网页功率滑块（500–56000mA）全部同步放开；极速档「拉满」也跟着到新顶。200W 面板不再显示「已夹上限」，4.4V 下直接给 45455mA。温度墙（熄屏 45/42℃、亮屏 42/40℃）与 47℃ 硬停一律未改，56A 只是模块不主动压，驱动/充电 IC 能吃多少仍由固件决定。",
+  "apkUrl": "https://github.com/aa1702501963-debug/iQOO-gt/releases/download/app-v1.7.1/iqoo_gt_app_v1.7.1.apk",
+  "apkVersion": "1.7.1",
+  "apkVersionCode": 10171
 }
