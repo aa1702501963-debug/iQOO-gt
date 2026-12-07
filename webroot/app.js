@@ -3075,21 +3075,31 @@
      用户明确要求：不允许永久关闭，每次打开界面都要弹一次。
      所以这里不读也不写任何「已看过」标记，纯内存判断防重复（同一页面里只挂一个）。
      点掉之后再轮到赞赏码，两个弹窗不叠在一起。 */
+  /* 开屏说明是否还挂着：更新面板要等它关掉再弹，两个窗叠一起很难看 */
+  var noticeOpen = false;
+
   function showStartupNotice(after) {
     var old = document.getElementById('startupNotice');
     if (old) {
       old.parentNode && old.parentNode.removeChild(old);
     }
+    noticeOpen = true;
     var closed = false;
     function close() {
       if (closed) { return; }
       closed = true;
+      noticeOpen = false;
       var m = document.getElementById('startupNotice');
       if (m) {
         m.style.opacity = '0';
         setTimeout(function () { if (m.parentNode) { m.parentNode.removeChild(m); } }, 230);
       }
       if (typeof after === 'function') { setTimeout(after, 280); }
+      /* 开屏期间查到的更新，等用户点掉说明再弹 */
+      if (pendingUpd) {
+        var p = pendingUpd; pendingUpd = null;
+        setTimeout(function () { if (!topSheet()) { openUpdatePanel(p); } }, 320);
+      }
     }
     var mask = document.createElement('div');
     mask.id = 'startupNotice';
@@ -3867,6 +3877,8 @@
     bar.hidden = false;
   }
 
+  var pendingUpd = null;
+
   function autoCheckUpdate() {
     if (updAutoTried) { return; }
     updAutoTried = true;
@@ -3878,7 +3890,22 @@
       updInfo = o;
       if (updSkipped(txt(o.latest, ''))) { return; }
       showUpdBar(o);
+      /* v4.10.0：发现有更新直接弹下载面板。开屏说明还没关、或者用户正开着
+         别的面板时不抢，排到关掉之后再弹（只留顶部提示条给他自己点）。 */
+      if (noticeOpen) { pendingUpd = o; }
+      else if (!topSheet()) { openUpdatePanel(o); }
     })['catch'](function () { /* 自动检查失败就安静，别打扰 */ });
+  }
+
+  /* ★ v4.10.0：模块只报模块自己的更新（APK 的更新在 App 里自己查）。
+     下载给三个源：GitHub 原始 + 两个常用加速，哪个能连上用哪个。 */
+  function updMirrors(url) {
+    if (!url) { return []; }
+    return [
+      { name: 'GitHub 官方', u: url },
+      { name: 'ghfast 加速', u: 'https://ghfast.top/' + url },
+      { name: 'gh-proxy 加速', u: 'https://gh-proxy.com/' + url }
+    ];
   }
 
   function updPaint(o, box) {
@@ -3887,29 +3914,25 @@
     var latest = txt(o.latest, '');
     var curEl = $('updCur');
     if (curEl) { curEl.textContent = cur; }
-    /* 独立 APK 版入口：无论模块是否最新，只要 update.json 给了 apkUrl 就展示 */
-    var apkLink = '';
-    var apkUrl = txt(o.apkUrl, '');
-    if (apkUrl) {
-      var apkVer = txt(o.apkVersion, '');
-      apkLink = '<br><br><a class="upd-dl" href="' + escapeHtml(apkUrl) + '" target="_blank" rel="noopener">' +
-        '下载独立 APK 版' + (apkVer ? '（v' + escapeHtml(apkVer) + '）' : '') +
-        ' · 常驻后台、不依赖模块容器</a>';
-    }
+    var repo = txt(o.repo, '') || 'github.com/aa1702501963-debug/iQOO-gt';
     if (num(o.hasUpdate, 0) === 1) {
       updInfo = o;
       var log = txt(o.changelog, '');
       var url = txt(o.url, '');
+      var bufs = updMirrors(url).map(function (m) {
+        return '<a class="btn btn-ghost" style="justify-content:center;text-decoration:none"'
+          + ' href="' + escapeHtml(m.u) + '" target="_blank" rel="noopener">' + m.name + '</a>';
+      }).join('');
       box.className = 'note';
       box.innerHTML = '<b style="color:#8fd3ab">发现新版本 ' + escapeHtml(latest) + '</b>' +
-        '<br><span class="tiny">当前 ' + escapeHtml(cur) + '</span>' +
-        (log ? '<br><br><span class="tiny">' + escapeHtml(log) + '</span>' : '') +
-        (url ? '<br><a class="upd-dl" href="' + escapeHtml(url) + '" target="_blank" rel="noopener">下载 ' + escapeHtml(latest) + ' 安装包</a>' : '') +
-        apkLink;
+        '<br><span class="tiny">当前 ' + escapeHtml(cur) + ' · 模块 zip</span>' +
+        (log ? '<br><br><span class="tiny" style="white-space:pre-line;line-height:1.6">' + escapeHtml(log) + '</span>' : '') +
+        (bufs ? '<div style="display:flex;flex-direction:column;gap:8px;margin-top:12px">' + bufs + '</div>' : '') +
+        '<div class="tiny" style="margin-top:8px">下载后在 KernelSU / Magisk 里直接刷入 zip，重启生效；配置不会丢。</div>';
     } else {
       box.className = 'note';
-      box.innerHTML = '<b style="color:#8fd3ab">已经是最新版本</b><br><span class="tiny">当前 ' + escapeHtml(cur) +
-        ' · 仓库 github.com/aa1702501963-debug/iQOO-gt</span>' + apkLink;
+      box.innerHTML = '<b style="color:#8fd3ab">模块已是最新版本</b><br><span class="tiny">当前 ' + escapeHtml(cur) +
+        ' · 仓库 ' + escapeHtml(repo) + '</span>';
     }
   }
 
@@ -3918,7 +3941,7 @@
       '<div class="bigval" style="padding-top:0"><b style="font-size:26px" id="updCur">' + (APP_VER || '—') + '</b>' +
       '<span>当前安装的版本</span></div>' +
       '<div id="updBox" class="note" style="margin-top:10px">正在检查更新…</div>' +
-      '<div class="note" style="margin-top:8px">每次打开 WebUI 都会自动检查更新；仓库：github.com/aa1702501963-debug/iQOO-gt</div></div>';
+      '<div class="note" style="margin-top:8px">只检查模块（zip）的更新，App 的更新在 App 里自己查。每次打开 WebUI 都会自动查一次；仓库：github.com/aa1702501963-debug/iQOO-gt</div></div>';
     var foot = '<button id="updCheck" class="btn btn-primary">重新检查</button>' +
       '<button id="updLater" class="btn btn-ghost">稍后</button>' +
       '<button id="updDone" class="btn btn-ghost">完成</button>';

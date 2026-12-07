@@ -18,6 +18,7 @@ import android.widget.SeekBar;
 import android.widget.TextView;
 
 import com.iqoogt.app.BuildConfigLike;
+import com.iqoogt.app.UpdateChecker;
 import com.iqoogt.app.Cleanup;
 
 import org.json.JSONArray;
@@ -573,52 +574,114 @@ public final class Panels {
        ========================================================= */
 
     public static void openUpdate(final Activity a) {
+        openUpdate(a, null);
+    }
+
+    /**
+     * 检查更新 = 只查 App 自己的更新。
+     * 模块（zip）的版本由模块 WebUI 自己查，这里一个字都不提，避免两边串台。
+     *
+     * @param pre 已经查好的结果（开屏自动检查时直接传进来，省一次请求）
+     */
+    public static void openUpdate(final Activity a, final UpdateChecker.Info pre) {
         final LinearLayout body = Ui.vbox(a);
-        ScrollView sv = scrollWrap(a, body);
 
         final TextView info = Ui.note(a, "正在检查…");
         body.addView(info);
+
         final TextView notes = Ui.tv(a, "", Theme.FS_TINY, Theme.FG2);
         notes.setLineSpacing(Theme.dp(a, 4), 1f);
         LinearLayout.LayoutParams nlp = Ui.matchWrap();
         nlp.topMargin = Theme.dp(a, 10);
         body.addView(notes, nlp);
-        body.addView(Ui.note(a, "APK 版本：v" + BuildConfigLike.VERSION_NAME
-                + "（" + BuildConfigLike.VERSION_CODE + "）\n模块版本：v" + MainActivity.ver()));
+
+        /* 下载源按钮挂这里，查到新版本才往里塞 */
+        final LinearLayout dl = new LinearLayout(a);
+        dl.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams dlp = Ui.matchWrap();
+        dlp.topMargin = Theme.dp(a, 6);
+        body.addView(dl, dlp);
+
+        TextView meta = Ui.note(a, "当前 App：v" + BuildConfigLike.VERSION_NAME
+                + "（" + BuildConfigLike.VERSION_CODE + "）"
+                + "\n模块：v" + MainActivity.ver() + "，模块更新在模块 WebUI 里查");
+        LinearLayout.LayoutParams mlp = Ui.matchWrap();
+        mlp.topMargin = Theme.dp(a, 12);
+        body.addView(meta, mlp);
+
+        ScrollView sv = scrollWrap(a, body);
 
         Sheet.Opt opt = new Sheet.Opt();
         opt.title = "检查更新";
-        opt.sub = "APK v" + BuildConfigLike.VERSION_NAME + " · 模块 v" + MainActivity.ver();
-        opt.footLeft = "去下载页";
+        opt.sub = "App v" + BuildConfigLike.VERSION_NAME;
+        opt.footLeft = "GitHub 主页";
         opt.footRight = "完成";
         opt.onFootLeft = new View.OnClickListener() {
             @Override public void onClick(View v) {
-                try {
-                    a.startActivity(new Intent(Intent.ACTION_VIEW,
-                            Uri.parse("https://github.com/aa1702501963-debug/iQOO-gt/releases")));
-                } catch (Throwable t) {
-                    MainActivity.toast("没有可用的浏览器");
-                }
+                open(a, UpdateChecker.RELEASES, "没有可用的浏览器");
             }
         };
         Sheet.show(a, opt, sv);
 
-        Api.call("update", new Api.Cb() {
-            @Override public void onResult(JSONObject o, String err) {
-                if (err != null) { info.setText("检查失败：" + err); return; }
-                String nv = Api.s(o, "ver", Api.s(o, "latest", ""));
-                boolean has = Api.i(o, "has", 0) == 1;
-                if (nv.length() == 0) {
-                    info.setText("当前已是最新（APK v" + BuildConfigLike.VERSION_NAME + "）");
-                } else if (has) {
-                    info.setText("发现新版本 v" + nv + "，点左下角去下载页");
-                } else {
-                    info.setText("远端最新 v" + nv + "，与你当前一致");
-                }
-                String nt = Api.s(o, "notes", Api.s(o, "changelog", ""));
-                if (nt.length() > 0) notes.setText(nt);
+        if (pre != null) {
+            fill(a, info, notes, dl, pre);
+            return;
+        }
+        final Activity act = a;
+        UpdateChecker.check(new UpdateChecker.Cb() {
+            @Override public void onResult(UpdateChecker.Info it) {
+                fill(act, info, notes, dl, it);
             }
         });
+    }
+
+    /** 把检查结果铺进面板：有更新就摆三个下载源按钮 */
+    private static void fill(final Activity a, TextView info, TextView notes,
+                             LinearLayout dl, final UpdateChecker.Info it) {
+        if (!it.ok) {
+            info.setText("检查失败：" + (it.err.length() > 0 ? it.err : "未知错误"));
+            return;
+        }
+        String local = "v" + BuildConfigLike.VERSION_NAME;
+        String remote = it.latest.length() > 0 ? it.latest : String.valueOf(it.latestCode);
+        if (it.hasUpdate()) {
+            info.setText("发现新版本 v" + remote);
+            if (it.changelog.length() > 0) { notes.setText(it.changelog); }
+
+            String[][] ms = UpdateChecker.mirrors(it.apkUrl);
+            for (int i = 0; i < ms.length; i++) {
+                final String name = ms[i][0];
+                final String url = ms[i][1];
+                TextView b = Ui.btnGhost(a, "从 " + name + " 下载");
+                b.setOnClickListener(new View.OnClickListener() {
+                    @Override public void onClick(View v) {
+                        open(a, url, "没有可用的浏览器");
+                    }
+                });
+                LinearLayout.LayoutParams lp = Ui.matchWrap();
+                lp.topMargin = Theme.dp(a, 8);
+                dl.addView(b, lp);
+            }
+            TextView tip = Ui.tv(a, "下载后在文件管理器点开安装；覆盖安装不丢配置。"
+                    + "哪个源能连上就用哪个，装完不用重刷模块。", Theme.FS_TINY, Theme.FG3);
+            tip.setLineSpacing(Theme.dp(a, 3), 1f);
+            LinearLayout.LayoutParams tlp = Ui.matchWrap();
+            tlp.topMargin = Theme.dp(a, 8);
+            dl.addView(tip, tlp);
+        } else {
+            info.setText("App 已是最新（" + local + "）");
+            if (it.latest.length() > 0 && it.latestCode > 0) {
+                notes.setText("远端最新 v" + remote + "（" + it.latestCode + "）");
+            }
+        }
+    }
+
+    private static void open(Activity a, String url, String errMsg) {
+        try {
+            a.startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
+        } catch (Throwable t) {
+            MainActivity.toast(errMsg);
+        }
     }
 
     /* =========================================================

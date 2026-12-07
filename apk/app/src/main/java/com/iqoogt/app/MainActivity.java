@@ -269,6 +269,7 @@ public class MainActivity extends Activity {
         h.postDelayed(tick, 120);
         ensureAssets();
         maybeShowNotice();
+        maybeCheckAppUpdate();
     }
 
     /**
@@ -288,6 +289,52 @@ public class MainActivity extends Activity {
                 try { NoticeDialog.show(MainActivity.this); } catch (Throwable ignored) { }
             }
         }, 420);
+    }
+
+    /**
+     * v4.10.0：App 自查更新。
+     *
+     * 只认 update.json 的 apkVersionCode —— 模块的 version 字段不看，
+     * 所以模块升了 App 没升时这里不会误报；反过来模块 WebUI 也不再放 App 下载入口。
+     *
+     * 每次冷启动查一次；同一个新版本 12 小时内只自动弹一次，免得一天开十次 app 弹十次。
+     * 手动进「检查更新」随时能查到。
+     */
+    private static long lastUpdAt = 0;
+    private static String lastUpdVer = "";
+    private boolean updDialogShown = false;
+
+    private void maybeCheckAppUpdate() {
+        if (!gatePassed || updDialogShown) { return; }
+        new Thread(new Runnable() {
+            @Override public void run() {
+                UpdateChecker.check(new UpdateChecker.Cb() {
+                    @Override public void onResult(final UpdateChecker.Info it) {
+                        if (it == null || !it.hasUpdate() || updDialogShown) { return; }
+                        String ver = it.latest.length() > 0 ? it.latest : String.valueOf(it.latestCode);
+                        if (ver.equals(lastUpdVer) && System.currentTimeMillis() - lastUpdAt < 12L * 3600 * 1000) {
+                            return;
+                        }
+                        lastUpdVer = ver;
+                        lastUpdAt = System.currentTimeMillis();
+                        updDialogShown = true;
+                        waitNoticeThenShow(it, 0);
+                    }
+                });
+            }
+        }, "upd-auto").start();
+    }
+
+    /** 开屏的模块说明还挂着就先等它，别两个窗叠一起（最多等 10 秒） */
+    private void waitNoticeThenShow(final UpdateChecker.Info it, final int tries) {
+        if (isFinishing()) { return; }
+        if (NoticeDialog.isShowing() && tries < 12) {
+            h.postDelayed(new Runnable() {
+                @Override public void run() { waitNoticeThenShow(it, tries + 1); }
+            }, 800);
+            return;
+        }
+        try { Panels.openUpdate(MainActivity.this, it); } catch (Throwable ignored) { }
     }
 
     /**

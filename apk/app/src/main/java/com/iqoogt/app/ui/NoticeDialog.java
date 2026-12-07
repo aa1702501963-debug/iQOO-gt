@@ -21,6 +21,15 @@ public final class NoticeDialog {
 
     private NoticeDialog() { }
 
+    /** 当前是否有开屏提示挂着（App 更新弹窗要等它关掉，免得两窗叠一起） */
+    private static java.lang.ref.WeakReference<View> cur =
+            new java.lang.ref.WeakReference<View>(null);
+
+    public static boolean isShowing() {
+        View v = cur.get();
+        return v != null && v.getParent() != null;
+    }
+
     public static void show(final Activity a) {
         if (a == null || a.isFinishing()) { return; }
 
@@ -95,6 +104,7 @@ public final class NoticeDialog {
         root.addView(scroll, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
+        cur = new java.lang.ref.WeakReference<View>(scroll);
         scroll.setAlpha(0f);
         card.setScaleX(0.94f);
         card.setScaleY(0.94f);
@@ -107,6 +117,7 @@ public final class NoticeDialog {
                 scroll.animate().alpha(0f).setDuration(160).withEndAction(new Runnable() {
                     @Override public void run() {
                         if (parent != null) { parent.removeView(scroll); }
+                        cur = new java.lang.ref.WeakReference<View>(null);
                     }
                 }).start();
             }
