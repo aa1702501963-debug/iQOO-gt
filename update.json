@@ -1,9 +1,9 @@
 {
-  "version": "4.9.0",
-  "versionCode": 40414,
-  "zipUrl": "https://github.com/aa1702501963-debug/iQOO-gt/releases/download/module-v4.9.0/iqoo_gt_v4.9.0.zip",
-  "changelog": "模块 v4.9.0 / APK v1.8.2：开屏提示改成整个模块的说明。之前 v4.7.0 只讲「自己调」的功率-电量关系，现在换成：一句话定位（插着充电器时让手机少受温度限制、充得更快一点，同时不伤电池）+ 五条功能（充电档位 / 温度保护 / 充电上限 / 温度伪装 / 电流策略 FCCC）+ 底部署名（完全免费，作者雪花）。仍然是每次开屏弹一次、没有「不再提示」。APK 用 ScrollView 兜底，小屏手机内容超一屏可以滚动；WebUI 列表区独立滚动，标题和「知道了」按钮固定不动。只改提示文案和布局，充电逻辑一行没动。",
-  "apkUrl": "https://github.com/aa1702501963-debug/iQOO-gt/releases/download/app-v1.8.2/iqoo_gt_app_v1.8.2.apk",
-  "apkVersion": "1.8.2",
-  "apkVersionCode": 10182
+  "version": "4.10.0",
+  "versionCode": 40415,
+  "zipUrl": "https://github.com/aa1702501963-debug/iQOO-gt/releases/download/module-v4.10.0/iqoo_gt_v4.10.0.zip",
+  "changelog": "模块 v4.10.0 / APK v1.9.0：检查更新拆开，两边不再串台。模块 WebUI 只查模块 zip 的版本，页面里不再出现 App 下载入口；App 只比 apkVersionCode，模块升了 App 没升不会误报。查到新版本直接弹下载面板，给三个源：GitHub 官方、ghfast 加速、gh-proxy 加速，哪个能连上用哪个。App 每次冷启动查一次，同一版本 12 小时内只自动弹一次；开屏说明还挂着时排队，不叠窗。充电逻辑、档位、温度线一行没动。",
+  "apkUrl": "https://github.com/aa1702501963-debug/iQOO-gt/releases/download/app-v1.9.0/iqoo_gt_app_v1.9.0.apk",
+  "apkVersion": "1.9.0",
+  "apkVersionCode": 10190
 }
