@@ -1884,8 +1884,11 @@
     if (hint && charging) {
       var tol2 = Math.max(2, target * 0.04);
       var soc = num(o.soc, 0);
-      if (soc >= 80 && now < target * 0.6) {
-        /* 恒压段：电池吃不下这么多，模块跟着电池走，不是没对齐 */
+      var ceil = num(o.cvCeil, 0) === 1;
+      /* v4.12.0：把「为什么掉功率」说清楚，三种状态互斥 */
+      if (ceil) {
+        hint.innerHTML = '电量 ' + soc + '%，电流已经顶到模块能写的上限了，再往上加电池也吃不下（厂家固件在限）。这是到顶了，不是没对齐。';
+      } else if (soc >= 80 && now < target * 0.6) {
         hint.innerHTML = '电池已经 ' + soc + '%，快充满了会自动降功率，这是电池保护，不是没对齐。';
       } else {
         hint.innerHTML = Math.abs(now - target) <= tol2
@@ -1957,7 +1960,7 @@
       '<div class="finput"><input id="parBoostSoc" type="number" inputmode="numeric" min="1" max="100" step="5" value="' + boostSoc + '"><span>%</span></div></div>' +
       '</div>' +
       '<div class="swline" style="margin-top:4px">' +
-      '<span class="swtxt"><b>同步额外快充节点</b><small>主电流节点被限制时再开；只写本机存在的额外节点。</small></span>' +
+      '<span class="swtxt"><b>同步额外快充节点</b><small>主电流节点被限制时再开；「自己调」到高电量段掉功率，也是靠它去顶厂家的第二层限流。只写本机存在的节点。</small></span>' +
       '<label class="switch"><input type="checkbox" id="parBoostNodes"' + (boostNodes ? ' checked' : '') + '><i></i></label></div>' +
       '<button id="parBoostSave" class="btn btn-primary btn-sm" style="margin-top:8px">保存冲刺</button>' +
       '<div id="parBoostHint" class="note warn" style="margin-top:8px" hidden></div>' +
