@@ -1,9 +1,9 @@
 {
-  "version": "4.10.0",
-  "versionCode": 40415,
-  "zipUrl": "https://github.com/aa1702501963-debug/iQOO-gt/releases/download/module-v4.10.0/iqoo_gt_v4.10.0.zip",
-  "changelog": "模块 v4.10.0 / APK v1.9.0：检查更新拆开，两边不再串台。模块 WebUI 只查模块 zip 的版本，页面里不再出现 App 下载入口；App 只比 apkVersionCode，模块升了 App 没升不会误报。查到新版本直接弹下载面板，给三个源：GitHub 官方、ghfast 加速、gh-proxy 加速，哪个能连上用哪个。App 每次冷启动查一次，同一版本 12 小时内只自动弹一次；开屏说明还挂着时排队，不叠窗。充电逻辑、档位、温度线一行没动。",
-  "apkUrl": "https://github.com/aa1702501963-debug/iQOO-gt/releases/download/app-v1.9.0/iqoo_gt_app_v1.9.0.apk",
-  "apkVersion": "1.9.0",
-  "apkVersionCode": 10190
+  "version": "4.11.0",
+  "versionCode": 40416,
+  "zipUrl": "https://github.com/aa1702501963-debug/iQOO-gt/releases/download/module-v4.11.0/iqoo_gt_v4.11.0.zip",
+  "changelog": "模块 v4.11.0 / APK v1.9.1：开屏说明弹窗删掉了。底栏选中块从「磨砂胶囊」重做成一颗真正的水珠：折射改成 AGSL 逐像素算的胶囊形凸透镜，中间放大 1.6 倍、边缘把外围内容压进一圈环带并带色散，再叠左上高光、边缘压暗、底部焦散和投影。水珠本身不再模糊（原来和底栏一样 8dp 模糊加 40% 白雾，放大出来是一团浆），底栏雾面也从 40% 降到 16%。不支持 AGSL 的机型自动退回镜面 + 镜环折射。充电逻辑、档位、温度线一行没动。",
+  "apkUrl": "https://github.com/aa1702501963-debug/iQOO-gt/releases/download/app-v1.9.1/iqoo_gt_app_v1.9.1.apk",
+  "apkVersion": "1.9.1",
+  "apkVersionCode": 10191
 }
