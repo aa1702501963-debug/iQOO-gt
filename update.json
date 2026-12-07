@@ -1,9 +1,9 @@
 {
-  "version": "4.11.0",
-  "versionCode": 40416,
-  "zipUrl": "https://github.com/aa1702501963-debug/iQOO-gt/releases/download/module-v4.11.0/iqoo_gt_v4.11.0.zip",
-  "changelog": "模块 v4.11.0 / APK v1.9.1：开屏说明弹窗删掉了。底栏选中块从「磨砂胶囊」重做成一颗真正的水珠：折射改成 AGSL 逐像素算的胶囊形凸透镜，中间放大 1.6 倍、边缘把外围内容压进一圈环带并带色散，再叠左上高光、边缘压暗、底部焦散和投影。水珠本身不再模糊（原来和底栏一样 8dp 模糊加 40% 白雾，放大出来是一团浆），底栏雾面也从 40% 降到 16%。不支持 AGSL 的机型自动退回镜面 + 镜环折射。充电逻辑、档位、温度线一行没动。",
-  "apkUrl": "https://github.com/aa1702501963-debug/iQOO-gt/releases/download/app-v1.9.1/iqoo_gt_app_v1.9.1.apk",
-  "apkVersion": "1.9.1",
-  "apkVersionCode": 10191
+  "version": "4.12.0",
+  "versionCode": 40417,
+  "zipUrl": "https://github.com/aa1702501963-debug/iQOO-gt/releases/download/module-v4.12.0/iqoo_gt_v4.12.0.zip",
+  "changelog": "模块 v4.12.0 / APK v1.9.2：针对「电量越高功率越低」加了到顶判定。查下来不是模块没写到位——TRIM 上限就是 1000（电池侧目标 = 滑块值），再往上写等于让电池吃进去的比充电器给的多，能量守恒不允许。高电量段是锂电进恒压段 + 厂家固件提前压流，这一层顶不动。现在模块会判断自己是不是已经顶到上限：TRIM 到 995+ 但实测电流不到目标 78%、连续 12 秒，或电池电压到每芯 4.39V，就认定到顶并锁存，不再拿大电流白烧电芯。自己调面板的提示改成三态，能分清是「已对齐」「正在往设定收」还是「已到顶、固件在限流」。想再榨一点可以开「同步额外快充节点」，或关掉系统里的智能充电/充电保护。",
+  "apkUrl": "https://github.com/aa1702501963-debug/iQOO-gt/releases/download/app-v1.9.2/iqoo_gt_app_v1.9.2.apk",
+  "apkVersion": "1.9.2",
+  "apkVersionCode": 10192
 }
