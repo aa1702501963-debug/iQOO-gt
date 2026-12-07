@@ -1,9 +1,9 @@
 {
-  "version": "4.8.0",
-  "versionCode": 40413,
-  "zipUrl": "https://github.com/aa1702501963-debug/iQOO-gt/releases/download/module-v4.8.0/iqoo_gt_v4.8.0.zip",
-  "changelog": "模块 v4.8.0 / APK v1.8.1：待机开销优化，功能一行没改。离线实测（vm + bash）：待机 CPU 约 1.2 秒 / 30 秒（3~4% 单核）、RSS 2.3MB、每秒约 12 个短进程；真机是 mksh + toybox，解释器更快，实际更低。两处主要优化：①rd() 读节点原来统一 timeout 2 cat，每读一个节点 fork 两个进程，daemon 一拍读几十个，全是待机进程来源。power_supply / cms_class / vfcs_class 和机型探测出的 BAT/USB 都是普通 sysfs 不会阻塞，改成 shell 内建 read，零 fork；只有可能阻塞的 debugfs / pmic-votable 节点保留 timeout 兜底。②state_set 原来 grep -q + sed -i 每次两个进程，改成 shell 逐行重写 + 临时文件原子替换，并且值没变直接跳过，稳态下大部分写入都不发生，既省进程也少磨闪存。合计 15 秒内真实进程 212 → 175（-17%），sed 24 → 14。快照 JSON、CSV、状态格式都不变。",
-  "apkUrl": "https://github.com/aa1702501963-debug/iQOO-gt/releases/download/app-v1.8.1/iqoo_gt_app_v1.8.1.apk",
-  "apkVersion": "1.8.1",
-  "apkVersionCode": 10181
+  "version": "4.9.0",
+  "versionCode": 40414,
+  "zipUrl": "https://github.com/aa1702501963-debug/iQOO-gt/releases/download/module-v4.9.0/iqoo_gt_v4.9.0.zip",
+  "changelog": "模块 v4.9.0 / APK v1.8.2：开屏提示改成整个模块的说明。之前 v4.7.0 只讲「自己调」的功率-电量关系，现在换成：一句话定位（插着充电器时让手机少受温度限制、充得更快一点，同时不伤电池）+ 五条功能（充电档位 / 温度保护 / 充电上限 / 温度伪装 / 电流策略 FCCC）+ 底部署名（完全免费，作者雪花）。仍然是每次开屏弹一次、没有「不再提示」。APK 用 ScrollView 兜底，小屏手机内容超一屏可以滚动；WebUI 列表区独立滚动，标题和「知道了」按钮固定不动。只改提示文案和布局，充电逻辑一行没动。",
+  "apkUrl": "https://github.com/aa1702501963-debug/iQOO-gt/releases/download/app-v1.8.2/iqoo_gt_app_v1.8.2.apk",
+  "apkVersion": "1.8.2",
+  "apkVersionCode": 10182
 }
