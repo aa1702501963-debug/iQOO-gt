@@ -32,7 +32,6 @@ import com.iqoogt.app.ui.GlassCard;
 import com.iqoogt.app.ui.GlassEnv;
 import com.iqoogt.app.ui.Fx;
 import com.iqoogt.app.ui.LiquidBar;
-import com.iqoogt.app.ui.NoticeDialog;
 import com.iqoogt.app.ui.Ui;
 
 import org.json.JSONObject;
@@ -131,7 +130,6 @@ public class MainActivity extends Activity {
     @Override protected void onStart() {
         super.onStart();
         /* 从后台回前台也算一次「开屏」，同样走 20 秒节流 */
-        if (gatePassed) { maybeShowNotice(); }
     }
 
     @Override protected void onResume() {
@@ -268,27 +266,7 @@ public class MainActivity extends Activity {
         h.removeCallbacks(tick);
         h.postDelayed(tick, 120);
         ensureAssets();
-        maybeShowNotice();
         maybeCheckAppUpdate();
-    }
-
-    /**
-     * v4.7.0：开屏提示整个模块是干什么的（v4.9.0 从档位说明改成模块说明）。
-     * 用户明确要求不允许永久关闭、每次开屏都弹一次，所以这里没有由开关，
-     * 也不存任何偏好；只有 20 秒节流，避免从微信切回来也弹一次烦人。
-     */
-    private static long lastNoticeAt = 0;
-
-    private void maybeShowNotice() {
-        if (!gatePassed) { return; }
-        long now = System.currentTimeMillis();
-        if (now - lastNoticeAt < 20000L) { return; }
-        lastNoticeAt = now;
-        h.postDelayed(new Runnable() {
-            @Override public void run() {
-                try { NoticeDialog.show(MainActivity.this); } catch (Throwable ignored) { }
-            }
-        }, 420);
     }
 
     /**
@@ -318,22 +296,15 @@ public class MainActivity extends Activity {
                         lastUpdVer = ver;
                         lastUpdAt = System.currentTimeMillis();
                         updDialogShown = true;
-                        waitNoticeThenShow(it, 0);
+                        showUpdateDialog(it);
                     }
                 });
             }
         }, "upd-auto").start();
     }
 
-    /** 开屏的模块说明还挂着就先等它，别两个窗叠一起（最多等 10 秒） */
-    private void waitNoticeThenShow(final UpdateChecker.Info it, final int tries) {
+    private void showUpdateDialog(final UpdateChecker.Info it) {
         if (isFinishing()) { return; }
-        if (NoticeDialog.isShowing() && tries < 12) {
-            h.postDelayed(new Runnable() {
-                @Override public void run() { waitNoticeThenShow(it, tries + 1); }
-            }, 800);
-            return;
-        }
         try { Panels.openUpdate(MainActivity.this, it); } catch (Throwable ignored) { }
     }
 
@@ -424,12 +395,13 @@ public class MainActivity extends Activity {
         /* 悬浮底部导航：可拖动的液态玻璃 */
         liquidBar = new LiquidBar(this);
         liquidBar.setHost(new LiquidBar.Host() {
-            @Override public void drawBackdrop(Canvas c) {
-                if (liquidBar == null) return;
-                /* 画布原点 = 底栏左上角。各自按「自己在窗口里的位置 - 底栏位置」平移，
-                 * 否则 View.draw() 用的是相对自身左上角的坐标，采样会整体错位。 */
+            @Override public void drawBackdrop(Canvas c, View from) {
+                if (from == null) return;
+                /* 画布原点 = 调用方那一层的左上角（底栏玻璃 / 水珠层）。各自按
+                 * 「自己在窗口里的位置 - 调用方位置」平移，否则 View.draw() 用的是
+                 * 相对自身左上角的坐标，采样会整体错位。 */
                 int[] bp = new int[2];
-                liquidBar.getLocationInWindow(bp);
+                from.getLocationInWindow(bp);
                 if (glassBg != null) {
                     int[] gp = new int[2];
                     glassBg.getLocationInWindow(gp);

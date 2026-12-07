@@ -2510,6 +2510,54 @@
     updateChartMeta();
   }
 
+  /* ---------------------------------------------------------------
+   * 水珠折射：给选中块生成一张位移图（R/G = x/y 偏移，128 = 不动），
+   * 交给 CSS backdrop-filter 的 SVG 滤镜做凸透镜 —— 中间放大、边缘把外围
+   * 内容压进一圈。位移图按「胶囊形透镜」算：以中轴线段为基点，缩放系数
+   * 随到中轴的距离变化，和原生端 AGSL 那套是同一个模型。
+   * 浏览器不支持 backdrop-filter:url() 时，位移图白做，水珠退化成
+   * 「渐变 + 内阴影」的 3D 小球，不影响使用。
+   * --------------------------------------------------------------- */
+  var DROP_FACE = 0.62, DROP_RIM = 1.85, DROP_POW = 2.4;
+
+  function initDropLens() {
+    var img = document.getElementById('dropLensMap');
+    var disp = document.getElementById('dropLensDisp');
+    var btn = document.querySelector('#tabbar button');
+    if (!img || !disp || !btn) { return; }
+    var w = btn.offsetWidth, h = btn.offsetHeight;
+    if (w < 8 || h < 8) { return; }
+    var k = 2, W = Math.round(w * k), H = Math.round(h * k);
+    var cv = document.createElement('canvas');
+    cv.width = W; cv.height = H;
+    var g = cv.getContext('2d');
+    if (!g) { return; }
+    var d = g.createImageData(W, H), px = d.data;
+    var R = H / 2, cy = H / 2, axL = R, axR = Math.max(R, W - R);
+    /* 位移上限：边缘最大偏移 = R×(rim-1)，scale 取比它大一点，值才不会溢出被截断 */
+    var scale = Math.ceil(R * (DROP_RIM - 1) / k) + 2;
+    for (var y = 0; y < H; y++) {
+      for (var x = 0; x < W; x++) {
+        var qx = Math.min(Math.max(x + 0.5, axL), axR);
+        var dx = x + 0.5 - qx, dy = y + 0.5 - cy;
+        var t = Math.min(1, Math.sqrt(dx * dx + dy * dy) / R);
+        var s = DROP_FACE + (DROP_RIM - DROP_FACE) * Math.pow(t, DROP_POW);
+        var i = (y * W + x) * 4;
+        var vx = 128 + dx * (s - 1) / k / scale * 255;
+        var vy = 128 + dy * (s - 1) / k / scale * 255;
+        px[i] = vx < 0 ? 0 : (vx > 255 ? 255 : vx);
+        px[i + 1] = vy < 0 ? 0 : (vy > 255 ? 255 : vy);
+        px[i + 2] = 128;
+        px[i + 3] = 255;
+      }
+    }
+    g.putImageData(d, 0, 0);
+    try { img.setAttribute('href', cv.toDataURL('image/png')); } catch (e) { return; }
+    img.setAttribute('width', w);
+    img.setAttribute('height', h);
+    disp.setAttribute('scale', scale);
+  }
+
   function initChart() {
     var btn = $('pwRecBtn');
     if (btn) {
@@ -3075,77 +3123,6 @@
      用户明确要求：不允许永久关闭，每次打开界面都要弹一次。
      所以这里不读也不写任何「已看过」标记，纯内存判断防重复（同一页面里只挂一个）。
      点掉之后再轮到赞赏码，两个弹窗不叠在一起。 */
-  /* 开屏说明是否还挂着：更新面板要等它关掉再弹，两个窗叠一起很难看 */
-  var noticeOpen = false;
-
-  function showStartupNotice(after) {
-    var old = document.getElementById('startupNotice');
-    if (old) {
-      old.parentNode && old.parentNode.removeChild(old);
-    }
-    noticeOpen = true;
-    var closed = false;
-    function close() {
-      if (closed) { return; }
-      closed = true;
-      noticeOpen = false;
-      var m = document.getElementById('startupNotice');
-      if (m) {
-        m.style.opacity = '0';
-        setTimeout(function () { if (m.parentNode) { m.parentNode.removeChild(m); } }, 230);
-      }
-      if (typeof after === 'function') { setTimeout(after, 280); }
-      /* 开屏期间查到的更新，等用户点掉说明再弹 */
-      if (pendingUpd) {
-        var p = pendingUpd; pendingUpd = null;
-        setTimeout(function () { if (!topSheet()) { openUpdatePanel(p); } }, 320);
-      }
-    }
-    var mask = document.createElement('div');
-    mask.id = 'startupNotice';
-    mask.style.cssText = 'position:fixed;top:0;right:0;bottom:0;left:0;z-index:9998;display:flex;'
-      + 'align-items:center;justify-content:center;padding:18px;background:rgba(4,7,16,.66);'
-      + 'opacity:0;transition:opacity .22s ease;overflow:auto;';
-    function row(color, name, desc) {
-      return '<div style="display:flex;gap:10px;padding:6px 0">'
-        + '<span style="flex:0 0 auto;width:8px;height:8px;border-radius:50%;margin-top:6px;background:' + color + '"></span>'
-        + '<div style="flex:1 1 auto">'
-        + '<b style="display:block;font-size:13px;font-weight:600;color:var(--fg)">' + name + '</b>'
-        + '<span style="display:block;margin-top:2px;font-size:12px;line-height:1.5;color:var(--fg2)">' + desc + '</span>'
-        + '</div></div>';
-    }
-    mask.innerHTML =
-      '<div id="startupNoticeCard" style="width:100%;max-width:390px;box-sizing:border-box;'
-      + 'background:linear-gradient(180deg,rgba(28,38,70,.99),rgba(15,22,44,.99));'
-      + 'border:1px solid var(--line2);border-radius:20px;padding:20px 20px 16px;'
-      + 'box-shadow:0 24px 64px rgba(0,0,0,.62);transform:scale(.94);transition:transform .24s ease">'
-      + '<div style="font-size:16.5px;font-weight:600;color:var(--fg);letter-spacing:.2px">Vivo iQOO 充电管理</div>'
-      + '<div style="margin-top:5px;font-size:12px;line-height:1.55;color:var(--fg3)">'
-      + '插着充电器时，让手机少受温度限制、充得更快一点，同时不伤电池</div>'
-      + '<div style="margin-top:10px;max-height:44vh;overflow-y:auto">'
-      + row('var(--accent)', '充电档位', '低温慢充、均衡、极速快充、自己调、交给手机五个档；默认「交给手机」，模块什么都不改')
-      + row('var(--ok)', '温度保护', '读电池真实温度，到你设的线就停充，降下来自动接着充')
-      + row('var(--accent2)', '充电上限', '可设 50~100%，充到就停；拔掉再插会重新判断')
-      + row('var(--purple)', '温度伪装', '让系统以为电池更凉，它就更敢给功率（默认关，要自己开）')
-      + row('var(--warn)', '电流策略 FCCC', '按温度分档自动降流，只有到硬停线才真正停充（实验，默认关）')
-      + '</div>'
-      + '<div style="margin-top:10px;font-size:11px;line-height:1.55;color:var(--fg3)">'
-      + '完全免费，作者雪花。如果你花钱买了这个模块，说明你被骗了。'
-      + '</div>'
-      + '<button id="startupNoticeOk" class="btn btn-primary" style="width:100%;margin-top:14px">知道了</button>'
-      + '</div>';
-    document.body.appendChild(mask);
-    var card = document.getElementById('startupNoticeCard');
-    requestAnimationFrame(function () {
-      mask.style.opacity = '1';
-      if (card) { card.style.transform = 'scale(1)'; }
-    });
-    var ok = document.getElementById('startupNoticeOk');
-    if (ok) { ok.onclick = close; }
-    /* 点空白不关：必须看到「知道了」 */
-    mask.onclick = function (e) { if (e.target === mask) { e.stopPropagation(); } };
-  }
-
   function showRewardGate(tries) {
     if (rewardShown || rewardLocalOff()) { return; }
     if (sheetStack.length) {
@@ -3877,8 +3854,6 @@
     bar.hidden = false;
   }
 
-  var pendingUpd = null;
-
   function autoCheckUpdate() {
     if (updAutoTried) { return; }
     updAutoTried = true;
@@ -3892,8 +3867,7 @@
       showUpdBar(o);
       /* v4.10.0：发现有更新直接弹下载面板。开屏说明还没关、或者用户正开着
          别的面板时不抢，排到关掉之后再弹（只留顶部提示条给他自己点）。 */
-      if (noticeOpen) { pendingUpd = o; }
-      else if (!topSheet()) { openUpdatePanel(o); }
+      if (!topSheet()) { openUpdatePanel(o); }
     })['catch'](function () { /* 自动检查失败就安静，别打扰 */ });
   }
 
@@ -4207,17 +4181,18 @@
       }
     }
 
-    /* v4.7.0：开屏先讲清楚这个模块是干什么的（每次打开都弹，不可关闭），
-       点掉之后才轮到赞赏码（赞赏码本身仍是可永久关闭的） */
-    setTimeout(function () {
-      showStartupNotice(function () { setTimeout(function () { showRewardGate(0); }, 300); });
-    }, 700);
+    /* 赞赏码（可永久关闭）；开屏说明已按要求去掉 */
+    setTimeout(function () { showRewardGate(0); }, 1400);
     refresh(true).catch(function () {});
     loadTp(true).catch(function () {});
     /* 首屏数据先出来，再在后台查更新；后端有 30 分钟缓存 */
     setTimeout(autoCheckUpdate, 1200);
     statusTimer = setInterval(function () { refresh(true).catch(function () {}); }, 3000);
-    window.addEventListener('resize', function () { if (currentPage === 'home') { drawPwChart(); } });
+    window.addEventListener('resize', function () {
+      if (currentPage === 'home') { drawPwChart(); }
+      initDropLens();
+    });
+    initDropLens();
   }
 
   if (document.readyState === 'loading') {

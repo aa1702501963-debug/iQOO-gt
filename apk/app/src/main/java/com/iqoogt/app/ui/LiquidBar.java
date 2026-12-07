@@ -1,6 +1,7 @@
 package com.iqoogt.app.ui;
 
 import android.content.Context;
+import android.graphics.BlurMaskFilter;
 import android.graphics.Canvas;
 import android.graphics.ColorMatrix;
 import android.graphics.ColorMatrixColorFilter;
@@ -10,6 +11,7 @@ import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.PorterDuff;
 import android.graphics.PorterDuffColorFilter;
+import android.graphics.RadialGradient;
 import android.graphics.RectF;
 import android.graphics.RenderEffect;
 import android.graphics.Shader;
@@ -24,31 +26,29 @@ import android.view.ViewOutlineProvider;
 import android.widget.FrameLayout;
 
 /**
- * 液态玻璃底栏（移植自 Kyant Backdrop LiquidBottomTabs 的视觉规格）。
+ * 液态玻璃底栏 —— 选中块是一颗真正的水珠。
  *
  * 三层结构：
- *   1. 外条 64dp / 内胶囊 56dp / 4dp 内边距，Capsule 全圆角，表面 #FAFAFA @40%；
- *   2. 外条背景采样页背：vibrancy（饱和 ×1.5）→ blur 8dp → 镜头折射；
- *   3. 选中胶囊单独一层（同样 blur + 提饱和，所以不会「透过玻璃直接看到清晰内容」），
- *      内部是同一套镜头折射，再叠 #FAFAFA @40% 雾面 + 黑 10% 表面色 + 内阴影 + 高光；
- *      按压缩放 78/56，速度快时横向拉 / 纵向压。
+ *   1. 底栏玻璃：采样页面 → 提饱和 → 模糊 6dp → 边缘轻微折射 → 16% 雾面；
+ *   2. 水珠（选中块）：**不模糊**，直接对页面做凸透镜折射 —— 中间放大 1.6 倍、
+ *      边缘把外围内容压进一圈环带，再叠色散 / 菲涅尔压边 / 底部焦散 / 左上高光 / 投影；
+ *   3. 文字层：胶囊外普通色，胶囊内强调色。
  *
- * 镜头折射（替换原先的「三段平移」，这次是真正的放大镜）：
- *   把形状切成「镜面（内缩一圈）」与「镜环（外圈到内缩边）」两块：
- *     · 镜面按 face 缩放（<1 = 放大），所以玻璃里看到的是被放大的内容；
- *     · 镜环按 rim 缩放（>1 = 强压缩），把形状外围的内容压进这一圈，
- *       形成放大镜外圈的环状折射带；
- *   两块都以形状中心为基点，边缘直接采到形状之外的内容，
- *   所以外圈折射线不会在底栏边界处被硬切，整圈都是闭合的。
+ * 折射是 AGSL（RuntimeShader，Android 13+）在 GPU 上逐像素算的，
+ * 镜头映射是「胶囊形透镜」：以中轴线段为基点，缩放系数随到中轴的距离变化，
+ * 中心 s=0.62（放大）、边缘 s=1.85（压缩），所以边缘一圈是闭合的折射带。
  *
- * 工程是纯 Java View（无 Compose / AGSL 依赖）：
- *   折射用两次裁切 + 两次缩放采样在 GPU 上完成，不拍位图、不在 CPU 逐像素算；
- *   模糊与提饱和走 API 31+ RenderEffect，老机型自动退化为仅画布折射。
+ * 不支持 AGSL 的机型自动退回「镜面 + 镜环」两次缩放采样（少一圈过渡，但形状和明暗一致）。
+ *
+ * 每帧只画 2 次页面（原来 4 次）：底栏一次、水珠一次。
  */
 public class LiquidBar extends FrameLayout {
 
     public interface Host {
-        void drawBackdrop(Canvas c);
+        /**
+         * @param from 正在被画的那一层（画布原点 = 它的左上角）
+         */
+        void drawBackdrop(Canvas c, View from);
         int tabCount();
         String label(int i);
         Drawable icon(int i);
@@ -56,40 +56,151 @@ public class LiquidBar extends FrameLayout {
         void onSelect(int i);
     }
 
-    /* ---- 参考规格常量（dp） ---- */
+    /* ---- 规格常量（dp） ---- */
     private static final int OUTER_H = 64;
     private static final int INNER_H = 56;
     private static final int PAD = 4;
-    private static final float BLUR_DP = 8f;
-    private static final int CONTAINER = 0xFFFAFAFA;
-    private static final float CONTAINER_A = 0.40f;
+    /** 水珠镜头要采到栏外的内容：上下各留一点 */
+    private static final int LENS_PAD_TOP = 30, LENS_PAD_BOTTOM = 10;
+    private static final float BLUR_DP = 6f;
     private static final int ACCENT = 0xFF0088FF;
     private static final float PRESSED_SCALE = 78f / 56f;
 
-    /* 外条镜头：边缘环带宽 / 镜面放大 / 镜环压缩（静止 → 按压） */
-    private static final float LENS_EDGE_DP = 14f;
-    private static final float LENS_FACE_REST = 0.950f, LENS_FACE_PRESS = 0.920f;
-    private static final float LENS_RIM_REST = 1.30f, LENS_RIM_PRESS = 1.52f;
+    /* 水珠镜头：中心放大 / 边缘压缩（静止 → 按压） */
+    private static final float DROP_FACE_REST = 0.62f, DROP_FACE_PRESS = 0.54f;
+    private static final float DROP_RIM_REST = 1.85f, DROP_RIM_PRESS = 2.15f;
+    private static final float DROP_POW = 2.4f;
+    private static final float DROP_VEIL = 0.07f;
+    private static final float DROP_EDGE_DARK = 0.22f;
+    private static final float DROP_CAUSTIC = 0.26f;
+    private static final float DROP_HI = 0.42f;
+    private static final float DROP_CA = 0.012f;
+    private static final float DROP_SHADOW = 0.36f;
+    private static final float DROP_SHADOW_OFF_DP = 6f;
+    private static final float DROP_SHADOW_R = 0.40f;
+    private static final float DROP_TOPLINE = 0.30f;
 
-    /* 胶囊镜头：边缘环带宽 / 镜面放大 / 镜环压缩（静止 → 按压） */
-    private static final float CAP_EDGE_DP = 8f;
-    private static final float CAP_FACE_REST = 0.80f, CAP_FACE_PRESS = 0.72f;
-    private static final float CAP_RIM_REST = 1.55f, CAP_RIM_PRESS = 1.85f;
+    /* 底栏玻璃镜头：很轻，只在边缘有折射 */
+    private static final float BAR_FACE = 0.97f, BAR_RIM = 1.16f, BAR_POW = 4f;
+    private static final float BAR_VEIL = 0.16f;
+    private static final float BAR_EDGE_DARK = 0.16f;
+    private static final float BAR_HI = 0.10f;
+    private static final float BAR_TOPLINE = 0.20f;
 
-    /* ---- 弹簧：阻尼比 ζ + 刚度 k，与参考 spring(dampingRatio, stiffness) 一致 ---- */
+    /* ---- 弹簧：阻尼比 ζ + 刚度 k ---- */
     private static final float K_VALUE = 1000f, Z_VALUE = 1f;
     private static final float K_PRESS = 1000f, Z_PRESS = 1f;
     private static final float K_SX = 250f, Z_SX = 0.6f;
     private static final float K_SY = 250f, Z_SY = 0.7f;
     private static final float K_VEL = 300f, Z_VEL = 0.5f;
     private static final float K_PANEL = 300f, Z_PANEL = 0.5f;
-    /** 积分子步上限：显式欧拉在 k=1000 时步长必须远小于 2/ω≈0.063s */
     private static final float MAX_SUB = 0.004f;
 
     /** 当前渲染档位（给设置页显示用） */
     private static String tier = "—";
-
     public static String tier() { return tier; }
+
+    /* ------------------------------------------------------------------
+       AGSL：胶囊形凸透镜 + 水珠明暗
+       形状 = 「到中轴线段的距离 ≤ R」的集合，中轴 = 胶囊两端圆心连线。
+       形状外只画投影，形状内做镜头折射（预乘输出）。
+       ------------------------------------------------------------------ */
+    private static final String LENS_SKSL =
+        "uniform shader image;\n"
+      + "uniform float iL;\n"
+      + "uniform float iT;\n"
+      + "uniform float iR;\n"
+      + "uniform float iB;\n"
+      + "uniform float iFace;\n"
+      + "uniform float iRim;\n"
+      + "uniform float iPow;\n"
+      + "uniform float iVeil;\n"
+      + "uniform float iEdgeDark;\n"
+      + "uniform float iCaustic;\n"
+      + "uniform float iHi;\n"
+      + "uniform float iCA;\n"
+      + "uniform float iShadow;\n"
+      + "uniform float iShadowOff;\n"
+      + "uniform float iShadowR;\n"
+      + "uniform float iTopLine;\n"
+      + "uniform float iSweepX;\n"
+      + "uniform float iSweepA;\n"
+      + "\n"
+      + "half4 main(float2 coord) {\n"
+      + "    float R = max(1.0, (iB - iT) * 0.5);\n"
+      + "    float cy = (iT + iB) * 0.5;\n"
+      + "    float axL = iL + R;\n"
+      + "    float axR = max(axL, iR - R);\n"
+      + "    float2 q = float2(clamp(coord.x, axL, axR), cy);\n"
+      + "    float2 d = coord - q;\n"
+      + "    float dist = length(d);\n"
+      + "    float t = dist / R;\n"
+      + "\n"
+      + "    if (t >= 1.0) {\n"
+      + "        float2 ds = d - float2(0.0, iShadowOff);\n"
+      + "        float ts = length(ds) / R;\n"
+      + "        float k = clamp((ts - 1.0) / max(0.001, iShadowR), 0.0, 1.0);\n"
+      + "        float a = iShadow * (1.0 - k * k * (3.0 - 2.0 * k));\n"
+      + "        return half4(0.0, 0.0, 0.0, a);\n"
+      + "    }\n"
+      + "\n"
+      + "    float kk = pow(t, iPow);\n"
+      + "    float s = iFace + (iRim - iFace) * kk;\n"
+      + "    float ca = iCA * t * t;\n"
+      + "    half4 cR = image.eval(q + d * (s * (1.0 - ca)));\n"
+      + "    half4 cG = image.eval(q + d * s);\n"
+      + "    half4 cB = image.eval(q + d * (s * (1.0 + ca)));\n"
+      + "    float3 col = float3(cR.r, cG.g, cB.b);\n"
+      + "\n"
+      + "    float edge = clamp((t - 0.80) / 0.20, 0.0, 1.0);\n"
+      + "    edge = edge * edge * (3.0 - 2.0 * edge);\n"
+      + "    col = col * (1.0 - iEdgeDark * edge);\n"
+      + "\n"
+      + "    float down = clamp(d.y / R, -1.0, 1.0);\n"
+      + "    float cau = clamp((t - 0.40) / 0.55, 0.0, 1.0) * clamp((1.0 - t) / 0.06, 0.0, 1.0);\n"
+      + "    col = col + float3(1.0, 1.0, 1.0) * (iCaustic * cau * max(0.0, down));\n"
+      + "\n"
+      + "    float hx = (coord.x - (iL + (iR - iL) * 0.32)) / (R * 1.05);\n"
+      + "    float hy = (coord.y - (cy - R * 0.55)) / (R * 0.58);\n"
+      + "    float spec = exp(-(hx * hx + hy * hy) * 2.4);\n"
+      + "    float gx = (coord.x - (iL + (iR - iL) * 0.36)) / (R * 0.30);\n"
+      + "    float gy = (coord.y - (cy - R * 0.62)) / (R * 0.18);\n"
+      + "    spec = spec + 1.4 * exp(-(gx * gx + gy * gy) * 2.0);\n"
+      + "    col = col + float3(1.0, 1.0, 1.0) * (iHi * spec);\n"
+      + "\n"
+      + "    float tl = clamp((t - 0.84) / 0.16, 0.0, 1.0) * max(0.0, -down);\n"
+      + "    col = col + float3(1.0, 1.0, 1.0) * (iTopLine * tl);\n"
+      + "\n"
+      + "    float bot = clamp((t - 0.86) / 0.14, 0.0, 1.0) * max(0.0, down);\n"
+      + "    col = col * (1.0 - 0.12 * bot);\n"
+      + "\n"
+      + "    float sx = (coord.x - iSweepX) / (R * 0.95);\n"
+      + "    col = col + float3(1.0, 1.0, 1.0) * (iSweepA * exp(-sx * sx * 2.0));\n"
+      + "\n"
+      + "    col = col + (float3(1.0, 1.0, 1.0) - col) * iVeil;\n"
+      + "\n"
+      + "    float aa = 1.0 - clamp((t - 0.98) / 0.02, 0.0, 1.0);\n"
+      + "    return half4(col.r * aa, col.g * aa, col.b * aa, aa);\n"
+      + "}\n";
+
+    /** API 33+ 的 AGSL 单独封一层，老机型不会因为类加载失败 */
+    private static final class Agsl {
+        static Object make(String src) { return new android.graphics.RuntimeShader(src); }
+        static RenderEffect effect(Object sh) {
+            return RenderEffect.createRuntimeShaderEffect(
+                    (android.graphics.RuntimeShader) sh, "image");
+        }
+        static void f1(Object sh, String n, float a) {
+            ((android.graphics.RuntimeShader) sh).setFloatUniform(n, a);
+        }
+        static void rect(Object sh, float l, float t, float r, float b) {
+            android.graphics.RuntimeShader s = (android.graphics.RuntimeShader) sh;
+            s.setFloatUniform("iL", l);
+            s.setFloatUniform("iT", t);
+            s.setFloatUniform("iR", r);
+            s.setFloatUniform("iB", b);
+        }
+    }
 
     private Host host;
     private final int slop;
@@ -98,9 +209,9 @@ public class LiquidBar extends FrameLayout {
     private float value = 0f, vel = 0f, target = 0f;
     private float press = 0f, pressVel = 0f, pressTarget = 0f;
     private float scaleX = 1f, scaleVX = 0f, scaleY = 1f, scaleVY = 0f;
-    private float velS = 0f, velSV = 0f;          // 平滑后的展示速度（速度挤压用）
-    private float dragTotal = 0f, panelVel = 0f;  // 拖动累计位移（整条跟手用）
-    private boolean pendingRelease = false;       // 程序切页：到位后再回落
+    private float velS = 0f, velSV = 0f;
+    private float dragTotal = 0f, panelVel = 0f;
+    private boolean pendingRelease = false;
     private boolean dragging = false;
     private float downX, downY, lastX;
     private boolean animating = false;
@@ -111,9 +222,12 @@ public class LiquidBar extends FrameLayout {
     private final RectF pill = new RectF();
     private final Handler h = new Handler(Looper.getMainLooper());
 
-    private Backdrop backdrop;
-    private PillGlass pillGlass;
+    private BarGlass barGlass;
+    private PillLens pillLens;
     private Overlay overlay;
+
+    private Object barShader, dropShader;
+    private boolean agsl = false;
     private boolean gpuBlur = false;
 
     private Drawable[] icons;
@@ -141,51 +255,77 @@ public class LiquidBar extends FrameLayout {
         slop = ViewConfiguration.get(c).getScaledTouchSlop();
         setClickable(true);
         setWillNotDraw(false);
-        /* 胶囊按压时放大到 78dp，会鼓出 64dp 的外条，不能被父容器裁掉 */
         setClipChildren(false);
         setClipToPadding(false);
 
-        backdrop = new Backdrop(c);
-        pillGlass = new PillGlass(c);
+        barGlass = new BarGlass(c);
+        pillLens = new PillLens(c);
         overlay = new Overlay(c);
-        addView(backdrop, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
-        addView(pillGlass, new LayoutParams(1, 1));
+        addView(barGlass, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
+        addView(pillLens, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
         addView(overlay, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
 
+        setupEffects(c);
+
         final float radius = Theme.dp(c, OUTER_H) / 2f;
-        backdrop.setOutlineProvider(new ViewOutlineProvider() {
+        barGlass.setOutlineProvider(new ViewOutlineProvider() {
             @Override public void getOutline(View v, Outline o) {
                 o.setRoundRect(0, 0, v.getWidth(), v.getHeight(), radius);
             }
         });
-        backdrop.setClipToOutline(true);
-
-        pillGlass.setOutlineProvider(new ViewOutlineProvider() {
-            @Override public void getOutline(View v, Outline o) {
-                o.setRoundRect(0, 0, v.getWidth(), v.getHeight(),
-                        Math.min(v.getWidth(), v.getHeight()) / 2f);
-            }
-        });
-        pillGlass.setClipToOutline(true);
-
-        if (Build.VERSION.SDK_INT >= 31) {
-            try {
-                /* 外条：提饱和 → 模糊 */
-                float r = Theme.dp(c, BLUR_DP);
-                RenderEffect blur = RenderEffect.createBlurEffect(r, r, Shader.TileMode.CLAMP);
-                backdrop.setRenderEffect(RenderEffect.createColorFilterEffect(
-                        new ColorMatrixColorFilter(vibrancyMatrix(1.5f)), blur));
-
-                /* 胶囊：同一套雾面，另建一层，避免「透过玻璃看到清晰页面」 */
-                pillGlass.setRenderEffect(RenderEffect.createColorFilterEffect(
-                        new ColorMatrixColorFilter(vibrancyMatrix(1.6f)), blur));
-                gpuBlur = true;
-            } catch (Throwable ignored) { gpuBlur = false; }
-        }
-        tier = gpuBlur ? "GPU 实时模糊 8dp + 提饱和 + 镜面折射" : "GPU 镜面折射（系统不支持实时模糊）";
+        /* AGSL 路径下形状由 shader 收口：这里不能裁，否则镜头采不到栏外的内容，
+           边缘那一圈折射会变成空的。退化路径才用 outline 裁。 */
+        barGlass.setClipToOutline(!agsl);
     }
 
-    /** vibrancy：饱和度 (v-1)×100%（与参考 ColorFilter.vibrancy 同一套 ColorMatrix） */
+    /** 模糊 / 提饱和 / AGSL 镜头；老机型逐级降级 */
+    private void setupEffects(Context c) {
+        RenderEffect blur = null;
+        if (Build.VERSION.SDK_INT >= 31) {
+            try {
+                float r = Theme.dp(c, BLUR_DP);
+                blur = RenderEffect.createBlurEffect(r, r, Shader.TileMode.CLAMP);
+                gpuBlur = true;
+            } catch (Throwable ignored) { blur = null; gpuBlur = false; }
+        }
+
+        if (Build.VERSION.SDK_INT >= 33) {
+            try {
+                barShader = Agsl.make(LENS_SKSL);
+                dropShader = Agsl.make(LENS_SKSL);
+                RenderEffect barLens = Agsl.effect(barShader);
+                RenderEffect barFx = gpuBlur
+                        ? RenderEffect.createChainEffect(barLens,
+                              RenderEffect.createColorFilterEffect(
+                                  new ColorMatrixColorFilter(vibrancyMatrix(1.4f)), blur))
+                        : barLens;
+                barGlass.setRenderEffect(barFx);
+                pillLens.setRenderEffect(Agsl.effect(dropShader));
+                agsl = true;
+            } catch (Throwable t) {
+                agsl = false;
+                barShader = dropShader = null;
+            }
+        }
+
+        if (!agsl && gpuBlur) {
+            /* 没有 AGSL：底栏至少还有实时模糊 + 提饱和 */
+            try {
+                barGlass.setRenderEffect(RenderEffect.createColorFilterEffect(
+                        new ColorMatrixColorFilter(vibrancyMatrix(1.4f)), blur));
+            } catch (Throwable ignored) { }
+        }
+
+        if (agsl) {
+            tier = "AGSL 水珠镜头（放大 1.6× + 色散 + 焦散）+ 实时模糊 " + (int) BLUR_DP + "dp";
+        } else if (gpuBlur) {
+            tier = "实时模糊 " + (int) BLUR_DP + "dp + 镜面/镜环折射（系统不支持 AGSL）";
+        } else {
+            tier = "镜面/镜环折射（系统不支持实时模糊）";
+        }
+    }
+
+    /** vibrancy：饱和度 (v-1)×100% */
     private static ColorMatrix vibrancyMatrix(float s) {
         float inv = 1f - s;
         float r = 0.213f * inv, g = 0.715f * inv, b = 0.072f * inv;
@@ -213,23 +353,23 @@ public class LiquidBar extends FrameLayout {
 
     @Override protected void onSizeChanged(int w, int hh, int ow, int oh) {
         super.onSizeChanged(w, hh, ow, oh);
-        layoutPill();
+        layoutLayers();
         syncLayers();
     }
 
-    /** 胶囊层尺寸 = 单格宽 - 2×4dp 内边距，高 56dp */
-    private void layoutPill() {
-        if (getWidth() <= 0 || pillGlass == null) return;
-        int n = host == null ? 5 : Math.max(1, host.tabCount());
-        int pw = Math.round(getWidth() / (float) n - Theme.dp(getContext(), PAD) * 2f);
-        int ph = Theme.dp(getContext(), INNER_H);
-        if (pw < 1) pw = 1;
-        FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) pillGlass.getLayoutParams();
-        if (lp.width != pw || lp.height != ph) {
-            lp.width = pw;
-            lp.height = ph;
-            lp.gravity = android.view.Gravity.TOP | android.view.Gravity.LEFT;
-            pillGlass.setLayoutParams(lp);
+    /** 水珠层要覆盖栏外一圈（镜头采样的内容在里面），所以比底栏高 */
+    private void layoutLayers() {
+        if (getWidth() <= 0 || pillLens == null) return;
+        int top = Theme.dp(getContext(), LENS_PAD_TOP);
+        int bottom = Theme.dp(getContext(), LENS_PAD_BOTTOM);
+        LayoutParams lp = (LayoutParams) pillLens.getLayoutParams();
+        int wantH = getHeight() + top + bottom;
+        if (lp.topMargin != -top || lp.height != wantH) {
+            lp.topMargin = -top;
+            lp.bottomMargin = -bottom;
+            lp.height = wantH;
+            lp.width = LayoutParams.MATCH_PARENT;
+            pillLens.setLayoutParams(lp);
         }
     }
 
@@ -238,14 +378,10 @@ public class LiquidBar extends FrameLayout {
         icons = null;
         value = target = hst == null ? 0 : clampIdx(hst.current());
         vel = velS = velSV = 0;
-        layoutPill();
+        layoutLayers();
         syncLayers();
     }
 
-    /**
-     * 切页：animate=false 直接到位；animate=true 走参考的 animateToValue ——
-     * 先 press()（胶囊鼓到 78/56），value 弹簧追目标，接近目标后再 release() 回落。
-     */
     public void setCurrent(int i, boolean animate) {
         if (host == null) return;
         target = clampIdx(i);
@@ -267,13 +403,11 @@ public class LiquidBar extends FrameLayout {
         kick();
     }
 
-    /** 兼容旧调用：ticker 一直在按帧重绘，不需要额外通知 */
     public void markBackdropChanged() { }
     public void pokeLens() { }
 
     private void kick() {
         animating = true;
-        /* 静止时 ticker 跑在 110ms 档，动起来要立刻切回 60fps */
         h.removeCallbacks(ticker);
         lastT = 0;
         h.post(ticker);
@@ -285,7 +419,7 @@ public class LiquidBar extends FrameLayout {
         return v < 0 ? 0 : (v > n - 1 ? n - 1 : v);
     }
 
-    /* 速度挤压：参考 layerBlock，velocity/10，两轴各 ±0.2 裁剪 */
+    /* 速度挤压：两轴各 ±0.2 裁剪 */
     private float effScaleX() {
         float vv = velS / 10f;
         return scaleX / (1f - clamp(vv * 0.75f, -0.2f, 0.2f));
@@ -296,23 +430,70 @@ public class LiquidBar extends FrameLayout {
         return scaleY * (1f - clamp(vv * 0.25f, -0.2f, 0.2f));
     }
 
-    /** 把动画状态同步到各层：整条跟手位移、胶囊位置与缩放 */
-    private void syncLayers() {
-        if (backdrop == null) return;
-        float ps = panelShift();
-        /* 参考 panelOffset：整条 Row 一起平移，玻璃和它采样的内容同步移动 */
-        setTranslationX(ps);
+    /** 流光中心：随倾角在整条上滑动 */
+    private float sweepX() {
+        return getWidth() * (0.3f + GlassEnv.get().tiltX() * 0.5f);
+    }
 
-        if (pillGlass != null && getWidth() > 0 && host != null) {
-            int n = Math.max(1, host.tabCount());
-            float tabW = getWidth() / (float) n;
-            pillGlass.setTranslationX(value * tabW + Theme.dp(getContext(), PAD));
-            pillGlass.setTranslationY(Theme.dp(getContext(), (OUTER_H - INNER_H) * 0.5f));
-            pillGlass.setScaleX(effScaleX());
-            pillGlass.setScaleY(effScaleY());
-            pillGlass.invalidate();
+    /** 水珠外接矩形（底栏坐标，已含按压缩放） */
+    private RectF pillRect() {
+        int n = Math.max(1, host.tabCount());
+        float tabW = getWidth() / (float) n;
+        int pad = Theme.dp(getContext(), PAD);
+        float innerH = Theme.dp(getContext(), INNER_H);
+        float pw = (tabW - pad * 2f) * effScaleX();
+        float ph = innerH * effScaleY();
+        float cx = value * tabW + tabW * 0.5f;
+        float cy = getHeight() * 0.5f;
+        pill.set(cx - pw * 0.5f, cy - ph * 0.5f, cx + pw * 0.5f, cy + ph * 0.5f);
+        return pill;
+    }
+
+    /** 把动画状态同步到各层：整条跟手位移 + 镜头参数 */
+    private void syncLayers() {
+        if (barGlass == null) return;
+        setTranslationX(panelShift());
+
+        if (agsl && barShader != null && dropShader != null && getWidth() > 0) {
+            /* 底栏：整条 */
+            Agsl.rect(barShader, 0f, 0f, getWidth(), getHeight());
+            Agsl.f1(barShader, "iFace", BAR_FACE);
+            Agsl.f1(barShader, "iRim", BAR_RIM);
+            Agsl.f1(barShader, "iPow", BAR_POW);
+            Agsl.f1(barShader, "iVeil", BAR_VEIL);
+            Agsl.f1(barShader, "iEdgeDark", BAR_EDGE_DARK);
+            Agsl.f1(barShader, "iCaustic", 0f);
+            Agsl.f1(barShader, "iHi", BAR_HI);
+            Agsl.f1(barShader, "iCA", 0f);
+            Agsl.f1(barShader, "iShadow", 0f);
+            Agsl.f1(barShader, "iShadowOff", 0f);
+            Agsl.f1(barShader, "iShadowR", 0.4f);
+            Agsl.f1(barShader, "iTopLine", BAR_TOPLINE);
+            Agsl.f1(barShader, "iSweepX", sweepX());
+            Agsl.f1(barShader, "iSweepA", FxSettings.light ? 0.10f : 0f);
+
+            /* 水珠：坐标要换到水珠层自己的原点（它比底栏高一圈） */
+            RectF r = pillRect();
+            float oy = Theme.dp(getContext(), LENS_PAD_TOP);
+            Agsl.rect(dropShader, r.left, r.top + oy, r.right, r.bottom + oy);
+            Agsl.f1(dropShader, "iFace", lerp(DROP_FACE_REST, DROP_FACE_PRESS, press));
+            Agsl.f1(dropShader, "iRim", lerp(DROP_RIM_REST, DROP_RIM_PRESS, press));
+            Agsl.f1(dropShader, "iPow", DROP_POW);
+            Agsl.f1(dropShader, "iVeil", DROP_VEIL);
+            Agsl.f1(dropShader, "iEdgeDark", DROP_EDGE_DARK);
+            Agsl.f1(dropShader, "iCaustic", DROP_CAUSTIC);
+            Agsl.f1(dropShader, "iHi", DROP_HI);
+            Agsl.f1(dropShader, "iCA", DROP_CA);
+            Agsl.f1(dropShader, "iShadow", DROP_SHADOW);
+            Agsl.f1(dropShader, "iShadowOff", Theme.dp(getContext(), DROP_SHADOW_OFF_DP));
+            Agsl.f1(dropShader, "iShadowR", DROP_SHADOW_R);
+            Agsl.f1(dropShader, "iTopLine", DROP_TOPLINE);
+            Agsl.f1(dropShader, "iSweepX", sweepX());
+            Agsl.f1(dropShader, "iSweepA", FxSettings.light ? 0.16f : 0f);
         }
-        backdrop.invalidate();
+
+        barGlass.invalidate();
+        pillLens.invalidate();
         overlay.invalidate();
     }
 
@@ -345,7 +526,6 @@ public class LiquidBar extends FrameLayout {
                         return true;
                     }
                 }
-                /* 参考 onDrag：target 连续跟随手指（不吸附），value 弹簧追 target */
                 float d = e.getX() - lastX;
                 lastX = e.getX();
                 target = clampIdx(target + d / tabW);
@@ -399,19 +579,16 @@ public class LiquidBar extends FrameLayout {
     private static float damp(float z, float k) { return 2f * z * (float) Math.sqrt(k); }
 
     private void integrate(float hs) {
-        /* 位置：ζ=1 k=1000 */
         float c = damp(Z_VALUE, K_VALUE);
         vel += ((target - value) * K_VALUE - vel * c) * hs;
         value = clampIdx(value + vel * hs);
 
-        /* 按压进度：ζ=1 k=1000 */
         c = damp(Z_PRESS, K_PRESS);
         pressVel += ((pressTarget - press) * K_PRESS - pressVel * c) * hs;
         press += pressVel * hs;
         if (press < 0f) { press = 0f; if (pressVel < 0f) pressVel = 0f; }
         if (press > 1f) { press = 1f; if (pressVel > 0f) pressVel = 0f; }
 
-        /* 双轴缩放：ζ=0.6 / 0.7，k=250 */
         float st = pressTarget > 0.5f ? PRESSED_SCALE : 1f;
         c = damp(Z_SX, K_SX);
         scaleVX += ((st - scaleX) * K_SX - scaleVX * c) * hs;
@@ -420,19 +597,16 @@ public class LiquidBar extends FrameLayout {
         scaleVY += ((st - scaleY) * K_SY - scaleVY * c) * hs;
         scaleY += scaleVY * hs;
 
-        /* 展示速度：ζ=0.5 k=300，跟随 value 的真实速度 */
         c = damp(Z_VEL, K_VEL);
         velSV += ((vel - velS) * K_VEL - velSV * c) * hs;
         velS += velSV * hs;
 
-        /* 整条跟手位移：松手后 spring(0.5, 300) 回 0 */
         if (!dragging) {
             c = damp(Z_PANEL, K_PANEL);
             panelVel += ((0f - dragTotal) * K_PANEL - panelVel * c) * hs;
             dragTotal += panelVel * hs;
         }
 
-        /* 程序切页：value 接近目标（阈值 2.5% 量程）后开始回落 */
         if (pendingRelease) {
             int n = host == null ? 1 : host.tabCount();
             float thr = 0.025f * Math.max(1f, n - 1);
@@ -443,7 +617,7 @@ public class LiquidBar extends FrameLayout {
         }
     }
 
-    /** 参考 panelOffset：4dp × sign × EaseOut(|drag|/width)，拖动时整条轻微跟手 */
+    /** 整条跟手：4dp × sign × EaseOut(|drag|/width) */
     private float panelShift() {
         float w = Math.max(1f, getWidth());
         float f = clamp(dragTotal / w, -1f, 1f);
@@ -452,9 +626,10 @@ public class LiquidBar extends FrameLayout {
         return Theme.dp(getContext(), 4f) * (f < 0 ? -e : e);
     }
 
-    /* ---------- 镜头折射：镜面 + 镜环 ---------- */
+    /* ---------- 退化路径：镜面 + 镜环两次缩放采样 ---------- */
 
     private final Path pOuter = new Path(), pInner = new Path(), pRing = new Path();
+    private final Path pFull = new Path(), pPill = new Path(), pDiff = new Path();
     private final RectF tmp = new RectF();
 
     private static void scaleAbout(Canvas cv, float cx, float cy, float s) {
@@ -463,13 +638,7 @@ public class LiquidBar extends FrameLayout {
         cv.translate(-cx, -cy);
     }
 
-    /**
-     * 放大镜折射。
-     * 镜面（内缩 edge 的形状）按 face 缩放 —— face&lt;1 即放大，玻璃里看到的内容被放大；
-     * 镜环（形状外圈）按 rim 缩放 —— rim&gt;1 即强压缩，把形状外围内容压进这一圈，
-     * 形成放大镜边缘的环状折射带；两段都以形状中心为基点，边缘直接采到形状之外。
-     */
-    private void drawLens(Canvas cv, float l, float t, float r, float b,
+    private void drawLens(Canvas cv, View from, float l, float t, float r, float b,
                           float edge, float face, float rim) {
         float hh = b - t;
         if (hh <= 2f) return;
@@ -483,7 +652,7 @@ public class LiquidBar extends FrameLayout {
         if (tmp.width() < 3f || tmp.height() < 3f) {
             cv.save();
             scaleAbout(cv, cx, cy, face);
-            drawBackdropSafe(cv);
+            drawBackdropSafe(cv, from);
             cv.restore();
             return;
         }
@@ -494,68 +663,115 @@ public class LiquidBar extends FrameLayout {
         pOuter.reset();
         pOuter.addRoundRect(new RectF(l, t, r, b), rad, rad, Path.Direction.CW);
 
-        /* 镜面：放大 */
         cv.save();
         cv.clipPath(pInner);
         scaleAbout(cv, cx, cy, face);
-        drawBackdropSafe(cv);
+        drawBackdropSafe(cv, from);
         cv.restore();
 
-        /* 镜环：把外围内容压进边缘一圈 */
         pRing.reset();
         pRing.set(pOuter);
-        boolean ok = pRing.op(pInner, Path.Op.DIFFERENCE);
-        if (ok) {
+        if (pRing.op(pInner, Path.Op.DIFFERENCE)) {
             cv.save();
             cv.clipPath(pRing);
             scaleAbout(cv, cx, cy, rim);
-            drawBackdropSafe(cv);
+            drawBackdropSafe(cv, from);
             cv.restore();
         }
     }
 
-    private void drawBackdropSafe(Canvas c) {
-        try { host.drawBackdrop(c); } catch (Throwable ignored) { }
+    private void drawBackdropSafe(Canvas c, View from) {
+        try { host.drawBackdrop(c, from); } catch (Throwable ignored) { }
     }
 
-    /** 玻璃雾面：让玻璃不那么通透 */
     private void veil(Canvas cv, float l, float t, float r, float b, float a) {
         p.reset();
         p.setAntiAlias(true);
-        p.setColor(Theme.alpha(CONTAINER, a));
+        p.setColor(Theme.alpha(0xFFFFFF, a));
         cv.drawRect(l, t, r, b, p);
     }
 
-    /* ---------- 背景层：外条玻璃 ---------- */
+    /** 退化路径的水珠明暗：投影 + 压边 + 左上高光 + 底部焦散（用画布渐变近似 AGSL） */
+    private void drawShading(Canvas cv, RectF r) {
+        float rad = Math.min(r.width(), r.height()) * 0.5f;
+        float cx = r.centerX(), cy = r.centerY();
 
-    private final class Backdrop extends View {
-        Backdrop(Context c) { super(c); }
+        /* 投影 */
+        p.reset();
+        p.setAntiAlias(true);
+        p.setColor(Theme.alpha(0x000000, DROP_SHADOW));
+        p.setMaskFilter(new BlurMaskFilter(Theme.dp(getContext(), 10f), BlurMaskFilter.Blur.NORMAL));
+        RectF sh = new RectF(r);
+        sh.offset(0, Theme.dp(getContext(), DROP_SHADOW_OFF_DP));
+        cv.drawRoundRect(sh, rad, rad, p);
+        p.setMaskFilter(null);
+
+        cv.save();
+        clipPath.reset();
+        clipPath.addRoundRect(r, rad, rad, Path.Direction.CW);
+        cv.clipPath(clipPath);
+
+        /* 压边：外圈一圈暗 */
+        p.setStyle(Paint.Style.STROKE);
+        p.setStrokeWidth(Theme.dp(getContext(), 9f));
+        p.setColor(Theme.alpha(0x000000, DROP_EDGE_DARK));
+        p.setMaskFilter(new BlurMaskFilter(Theme.dp(getContext(), 5f), BlurMaskFilter.Blur.NORMAL));
+        cv.drawRoundRect(r, rad, rad, p);
+        p.setMaskFilter(null);
+        p.setStyle(Paint.Style.FILL);
+
+        /* 左上高光 */
+        float hx = r.left + r.width() * 0.32f, hy = cy - rad * 0.55f;
+        p.setShader(new RadialGradient(hx, hy, rad * 0.85f,
+                new int[]{Theme.alpha(0xFFFFFF, DROP_HI), Theme.alpha(0xFFFFFF, 0f)},
+                null, Shader.TileMode.CLAMP));
+        cv.drawRect(r, p);
+        p.setShader(null);
+
+        /* 底部焦散 */
+        p.setShader(new LinearGradient(0, r.top, 0, r.bottom,
+                new int[]{Theme.alpha(0xFFFFFF, 0f), Theme.alpha(0xFFFFFF, 0f),
+                        Theme.alpha(0xFFFFFF, DROP_CAUSTIC)},
+                new float[]{0f, 0.62f, 1f}, Shader.TileMode.CLAMP));
+        cv.drawRect(r, p);
+        p.setShader(null);
+
+        veil(cv, r.left, r.top, r.right, r.bottom, DROP_VEIL);
+        cv.restore();
+    }
+
+    /* ---------- 底栏玻璃 ---------- */
+
+    private final class BarGlass extends View {
+        BarGlass(Context c) { super(c); }
 
         @Override
         protected void onDraw(Canvas cv) {
             int w = getWidth(), hgt = getHeight();
             if (w <= 0 || hgt <= 0 || host == null) return;
 
+            if (agsl) {
+                /* AGSL：这里只画原始页面，模糊 / 折射 / 明暗全在 shader 里 */
+                drawBackdropSafe(cv, this);
+                return;
+            }
+
             clipPath.reset();
             clipPath.addRoundRect(new RectF(0, 0, w, hgt), hgt / 2f, hgt / 2f, Path.Direction.CW);
             cv.save();
             cv.clipPath(clipPath);
 
-            /* 参考 layerBlock：按压时外条整体轻微放大 lerp(1, 1+16dp/width, progress) */
             float grow = 1f + (Theme.dp(getContext(), 16f) / Math.max(1f, w)) * press;
             cv.save();
             cv.translate(w * 0.5f, hgt * 0.5f);
             cv.scale(grow, grow);
             cv.translate(-w * 0.5f, -hgt * 0.5f);
-            drawLens(cv, 0, 0, w, hgt, Theme.dp(getContext(), LENS_EDGE_DP),
-                    lerp(LENS_FACE_REST, LENS_FACE_PRESS, press),
-                    lerp(LENS_RIM_REST, LENS_RIM_PRESS, press));
+            drawLens(cv, this, 0, 0, w, hgt, Theme.dp(getContext(), 14f),
+                    lerp(0.95f, 0.92f, press), lerp(1.30f, 1.52f, press));
             cv.restore();
 
-            /* 表面色：#FAFAFA @40% */
-            veil(cv, 0, 0, w, hgt, CONTAINER_A);
+            veil(cv, 0, 0, w, hgt, BAR_VEIL);
 
-            /* 上亮下暗的体积高光 */
             p.reset();
             p.setAntiAlias(true);
             p.setShader(new LinearGradient(0, 0, 0, hgt,
@@ -564,50 +780,43 @@ public class LiquidBar extends FrameLayout {
                     new float[]{0f, 0.5f, 1f}, Shader.TileMode.CLAMP));
             cv.drawRect(0, 0, w, hgt, p);
             p.setShader(null);
-
-            /* 随倾角滑动的流光 */
-            if (FxSettings.light) {
-                float tx = GlassEnv.get().tiltX();
-                float bandX = w * (0.3f + tx * 0.5f);
-                float bandW = w * 0.12f;
-                p.setShader(new LinearGradient(bandX - bandW, 0, bandX + bandW, hgt * 0.4f,
-                        new int[]{Theme.alpha(0xFFFFFF, 0f), Theme.alpha(0xFFFFFF, 0.12f),
-                                Theme.alpha(0xFFFFFF, 0f)},
-                        new float[]{0f, 0.5f, 1f}, Shader.TileMode.CLAMP));
-                cv.drawRect(0, 0, w, hgt, p);
-                p.setShader(null);
-            }
             cv.restore();
         }
     }
 
-    /* ---------- 胶囊层：同样带模糊，内部是同一套镜头 ---------- */
+    /* ---------- 水珠（选中块） ---------- */
 
-    private final class PillGlass extends View {
-        PillGlass(Context c) { super(c); }
+    private final class PillLens extends View {
+        PillLens(Context c) { super(c); }
 
         @Override
         protected void onDraw(Canvas cv) {
             int w = getWidth(), hgt = getHeight();
             if (w <= 0 || hgt <= 0 || host == null) return;
 
-            /* 换到「底栏坐标」：镜头要采样胶囊正下方的页面内容 */
-            float ox = getLeft() + getTranslationX();
-            float oy = getTop() + getTranslationY();
+            if (agsl) {
+                /* AGSL：这里只画原始页面，镜头 / 色散 / 明暗 / 投影全在 shader 里 */
+                drawBackdropSafe(cv, this);
+                return;
+            }
+
+            /* 退化：镜面放大 + 镜环压缩，再叠画布明暗 */
+            RectF r = new RectF(pillRect());
+            r.offset(0, Theme.dp(getContext(), LENS_PAD_TOP));
+            float rad = Math.min(r.width(), r.height()) * 0.5f;
             cv.save();
-            cv.translate(-ox, -oy);
-
-            drawLens(cv, ox, oy, ox + w, oy + hgt, Theme.dp(getContext(), CAP_EDGE_DP),
-                    lerp(CAP_FACE_REST, CAP_FACE_PRESS, press),
-                    lerp(CAP_RIM_REST, CAP_RIM_PRESS, press));
-
-            /* 雾面：胶囊里不再是清晰的原始页面。老系统没有实时模糊，就把雾面加厚顶上 */
-            veil(cv, ox, oy, ox + w, oy + hgt, gpuBlur ? CONTAINER_A : 0.72f);
+            clipPath.reset();
+            clipPath.addRoundRect(r, rad, rad, Path.Direction.CW);
+            cv.clipPath(clipPath);
+            drawLens(cv, this, r.left, r.top, r.right, r.bottom,
+                    Theme.dp(getContext(), 8f),
+                    lerp(0.80f, 0.72f, press), lerp(1.55f, 1.85f, press));
             cv.restore();
+            drawShading(cv, r);
         }
     }
 
-    /* ---------- 上层：选中胶囊表面 + 图标文字 ---------- */
+    /* ---------- 文字层 ---------- */
 
     private final class Overlay extends View {
         private final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -621,93 +830,64 @@ public class LiquidBar extends FrameLayout {
 
             int n = host.tabCount();
             float tabW = w / (float) n;
-            int pad = Theme.dp(getContext(), PAD);
-            float innerH = Theme.dp(getContext(), INNER_H);
             ensureIcons(n);
 
-            float effSX = effScaleX(), effSY = effScaleY();
-            float pw = (tabW - pad * 2f) * effSX;
-            float ph = innerH * effSY;
-            float cx = value * tabW + tabW * 0.5f;
-            float cy = hgt * 0.5f;
-            pill.set(cx - pw * 0.5f, cy - ph * 0.5f, cx + pw * 0.5f, cy + ph * 0.5f);
-            float r = Math.min(pw, ph) * 0.5f;
+            RectF r = pillRect();
+            float rad = Math.min(r.width(), r.height()) * 0.5f;
 
-            /* 胶囊投影：黑 10%，半径 24dp，下移 radius/6（alpha=press） */
-            if (press > 0.01f) {
-                fill.reset();
-                fill.setAntiAlias(true);
-                fill.setColor(Theme.alpha(0xFF000000, 0.10f * press));
-                fill.setMaskFilter(new android.graphics.BlurMaskFilter(
-                        Theme.dp(getContext(), 24f), android.graphics.BlurMaskFilter.Blur.NORMAL));
-                RectF sh = new RectF(pill);
-                sh.offset(0, Theme.dp(getContext(), 24f) / 6f);
-                cv.drawRoundRect(sh, r, r, fill);
-                fill.setMaskFilter(null);
+            /* 水珠外：普通色标签。水珠区域要挖掉，否则水珠是通透的，
+               底下的普通色文字会和上面的强调色文字叠成重影。 */
+            pFull.reset();
+            pFull.addRect(new RectF(0, 0, w, hgt), Path.Direction.CW);
+            pPill.reset();
+            pPill.addRoundRect(r, rad, rad, Path.Direction.CW);
+            pDiff.reset();
+            pDiff.set(pFull);
+            if (pDiff.op(pPill, Path.Op.DIFFERENCE)) {
+                cv.save();
+                cv.clipPath(pDiff);
+                drawTabs(cv, n, tabW, hgt, false, 1f);
+                cv.restore();
+            } else {
+                drawTabs(cv, n, tabW, hgt, false, 1f);
             }
 
-            clipPath.reset();
-            clipPath.addRoundRect(pill, r, r, Path.Direction.CW);
-
-            /* 胶囊外：普通色标签内容（胶囊区域随后会被不透明重绘覆盖，无重影） */
-            drawTabs(cv, n, tabW, hgt, false, 1f);
-
-            /* 胶囊内：强调色标签内容（被玻璃放大）→ 表面 → 内阴影 → 高光 */
+            /* 胶囊内：强调色标签（略微放大，和水珠一起鼓起来） */
             cv.save();
-            cv.clipPath(clipPath);
-
-            cv.save();
-            scaleAbout(cv, cx, cy, 1f + 0.05f * press);
+            cv.clipPath(pPill);
+            scaleAbout(cv, r.centerX(), r.centerY(), 1f + 0.05f * press);
             drawTabs(cv, n, tabW, hgt, true, 1f + 0.2f * press);
             cv.restore();
 
-            /* 表面：黑 10%×(1-press) + 黑 3%×press（浅色主题） */
+            /* 底栏描边：很淡的一圈，玻璃才有收口 */
             fill.reset();
             fill.setAntiAlias(true);
-            fill.setColor(Theme.alpha(0xFF000000, 0.10f * (1f - press) + 0.03f * press));
-            cv.drawRoundRect(pill, r, r, fill);
-
-            /* 内阴影：半径 8dp×press，alpha=press */
-            if (press > 0.02f) {
-                fill.setShader(new LinearGradient(0, pill.top, 0, pill.bottom,
-                        new int[]{Theme.alpha(0xFFFFFF, 0.18f * press), Theme.alpha(0xFFFFFF, 0f),
-                                Theme.alpha(0xFF000000, 0.15f * press)},
-                        new float[]{0f, 0.45f, 1f}, Shader.TileMode.CLAMP));
-                cv.drawRoundRect(pill, r, r, fill);
-                fill.setShader(null);
-
-                /* 高光（Highlight.Default，alpha=press） */
-                fill.setColor(Theme.alpha(0xFFFFFF, 0.16f * press));
-                cv.drawRoundRect(pill, r, r, fill);
-            }
-
-            /* 镜环高光：沿胶囊内缘一圈细亮线，是「放大镜边缘」最直接的观感线索 */
             fill.setStyle(Paint.Style.STROKE);
-            fill.setStrokeWidth(Theme.dp(getContext(), 1.6f));
-            fill.setShader(new LinearGradient(0, pill.top, 0, pill.bottom,
-                    new int[]{Theme.alpha(0xFFFFFF, 0.62f), Theme.alpha(0xFFFFFF, 0.12f),
-                            Theme.alpha(0xFFFFFF, 0.42f)},
+            fill.setStrokeWidth(Math.max(1f, Theme.dp(getContext(), 1f)));
+            fill.setColor(Theme.alpha(0xFFFFFF, 0.22f));
+            RectF bar = new RectF(0, 0, w, hgt);
+            bar.inset(Theme.dp(getContext(), 0.5f), Theme.dp(getContext(), 0.5f));
+            cv.drawRoundRect(bar, hgt / 2f, hgt / 2f, fill);
+            fill.setStyle(Paint.Style.FILL);
+
+            /* 水珠描边：细白菲涅尔线，形状全靠它收口 */
+            fill.reset();
+            fill.setAntiAlias(true);
+            fill.setStyle(Paint.Style.STROKE);
+            fill.setStrokeWidth(Math.max(1f, Theme.dp(getContext(), 1f)));
+            fill.setShader(new LinearGradient(0, r.top, 0, r.bottom,
+                    new int[]{Theme.alpha(0xFFFFFF, 0.62f), Theme.alpha(0xFFFFFF, 0.10f),
+                            Theme.alpha(0xFFFFFF, 0.34f)},
                     new float[]{0f, 0.55f, 1f}, Shader.TileMode.CLAMP));
-            RectF ring = new RectF(pill);
-            ring.inset(Theme.dp(getContext(), 1.2f), Theme.dp(getContext(), 1.2f));
-            cv.drawRoundRect(ring, r - Theme.dp(getContext(), 1.2f),
-                    r - Theme.dp(getContext(), 1.2f), fill);
+            RectF ring = new RectF(r);
+            ring.inset(Theme.dp(getContext(), 0.6f), Theme.dp(getContext(), 0.6f));
+            cv.drawRoundRect(ring, rad, rad, fill);
             fill.setShader(null);
             fill.setStyle(Paint.Style.FILL);
-            cv.restore();
-
-            /* 胶囊描边：细白菲涅尔 */
-            p.reset();
-            p.setAntiAlias(true);
-            p.setStyle(Paint.Style.STROKE);
-            p.setStrokeWidth(Math.max(1f, Theme.dp(getContext(), 1f)));
-            p.setColor(Theme.alpha(0xFFFFFF, 0.55f));
-            cv.drawRoundRect(pill, r, r, p);
-            p.setStyle(Paint.Style.FILL);
         }
     }
 
-    /** 标签内容：accent=true 是胶囊里那层（参考 tabsBackdrop，全强调色）；false 是外层普通色 */
+    /** 标签内容：accent=true 是水珠里那层（全强调色）；false 是外层普通色 */
     private void drawTabs(Canvas cv, int n, float tabW, float hgt, boolean accent, float contentScale) {
         Context ctx = getContext();
         float iconSize = Theme.dp(ctx, 22f) * contentScale;
