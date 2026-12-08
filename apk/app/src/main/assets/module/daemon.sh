@@ -447,6 +447,10 @@ while :; do
         _trim=$(state_get P200_TRIM)
         case "$_trim" in ''|*[!0-9]*) _trim=930 ;; esac
         [ "$_trim" -lt 840 ] && _trim=840
+        # ★ v4.12.0：上限就是 1000，不能更高。
+        #   1000 = 电池侧目标正好等于滑块值；再往上等于说「电池吃进去的比充电器给的还多」，
+        #   能量守恒不允许，写了也只是空头支票，IC 一样不给。
+        #   所以高电量掉功率只能从别的层找（见下面的 CV 判定 + 额外节点同步）。
         [ "$_trim" -gt 1000 ] && _trim=1000
         PWR=$(( _pw6 * _trim / 1000 ))
         [ "$PWR" -lt 1 ] && PWR=1
@@ -975,18 +979,31 @@ while :; do
                     else
                         [ "$CAP" -gt "$MAXFCC" ] && CAP=$MAXFCC
                     fi
+                    # ★ v4.12.0：高电量贴顶判定（用户反馈「电量越高功率越低」）。
+                    #   锂电的 CV（恒压）段是物理，改不了：电芯到截止电压后电流必须降，
+                    #   这一段模块写多大都进不去。但厂家通常在物理墙之前就提前压流
+                    #   （70% 左右开始阶梯降），这一段是策略，能抢。
+                    #   判据取物理特征而不是 SOC 阈值（见下面 SET 算完之后那一段）：
+                    #   写着 SET 却只跑出 7 成电流、连续几拍 → 就是充电 IC 在限流。
+                    #   命中就锁住补偿，让 TRIM 自己回落到 1000，不再拿大电流白烧电芯。
+                    CEIL=$(state_get CV_CEIL)
+                    case "$CEIL" in ''|*[!0-9]*) CEIL=0 ;; esac
                     # ★ v4.6.0：自己调档的功率闭环。
                     #   用户设定的是「首页看到的充电功率」（充电口口径），模块写的是电池侧电流，
                     #   中间差一个 buck + 线材的损耗（5~8%，各机型不同）。这里按实测误差
                     #   慢慢调 P200_TRIM（电池侧目标 = 设定 × TRIM/1000），收敛后
                     #   设 59W 首页就是 59W，用户不用管折算。
                     if [ "$MODE" = "6" ] && [ "${P200_SET:-0}" -gt 0 ] && [ "${ST:-}" = "Charging" ] \
-                       && [ "${PWI:-0}" -ge $(( P200_SET / 2 )) ]; then
+                       && [ "${PWI:-0}" -ge $(( P200_SET / 2 )) ] && [ "${FC_EN:-0}" != "1" ]; then
                         _tr=$(state_get P200_TRIM)
                         case "$_tr" in ''|*[!0-9]*) _tr=930 ;; esac
                         _rel=$(( (P200_SET - PWI) * 1000 / P200_SET ))
                         # 死区 1.2%：功率本身有小幅抖动，再小就来回追了
-                        if [ "$_rel" -gt 12 ] || [ "$_rel" -lt -12 ]; then
+                        if [ "$CEIL" = "1" ]; then
+                            # 已经在恒压段：TRIM 停住不追。此时它本来就顶在 995+，
+                            # 再调只是让节点值来回抖，功率一点都不会多。
+                            :
+                        elif [ "$_rel" -gt 12 ] || [ "$_rel" -lt -12 ]; then
                             _adj=$(( _tr * _rel / 1000 / 8 ))
                             [ "$_adj" -gt 25 ] && _adj=25
                             [ "$_adj" -lt -25 ] && _adj=-25
@@ -1033,6 +1050,42 @@ while :; do
                             RAMP_CUR=$TGT
                         fi
                         SET=$RAMP_CUR
+                        # ★ v4.12.0：恒压段判定（放在 SET 算完之后，用当拍目标 + 上一拍实测）。
+                        #   写着 SET 却只跑出不到 72% 的电流，连续 4 拍（约 12 秒）就认定
+                        #   是充电 IC 在限流（CV 段或厂家策略墙），此时再放补偿只是白烧电芯。
+                        #   另外加一条绝对电压兜底：>6V 必是双电芯串联。
+                        # 守卫只用「有实际电流」，不能用 PWI >= 设定一半：
+                        # 真掉到一半以下的时候才是要判的时候，用 PWI 守卫等于自己把判定关掉。
+                        if [ "$MODE" = "6" ] && [ "${ST:-}" = "Charging" ] \
+                           && [ "${SET:-0}" -gt 0 ] && [ "${IM:-0}" -gt 300 ]; then
+                            _cum=$(state_get CV_CEIL); case "$_cum" in 1) ;; *) _cum=0 ;; esac
+                            _cc=$(state_get CV_CNT); case "$_cc" in ''|*[!0-9]*) _cc=0 ;; esac
+                            _trnow=$(state_get P200_TRIM); case "$_trnow" in ''|*[!0-9]*) _trnow=930 ;; esac
+                            _pct=$(( IM * 100 / SET ))
+                            # 电压硬顶：>6V 必是双电芯串联，每芯 4.45V
+                            if [ "$VM" -gt 6000 ]; then [ "$VM" -ge 8830 ] && _cum=1; else [ "$VM" -ge 4390 ] && _cum=1; fi
+                            if [ "$_cum" = "1" ]; then
+                                # 已判定到墙：只有功率真的回来了才解锁，避免来回抖
+                                [ "$_pct" -ge 92 ] && { _cum=0; _cc=0; }
+                            elif [ "$_trnow" -ge 995 ] && [ "$_pct" -lt 78 ]; then
+                                # 只有在 TRIM 已经顶到物理上限（995+）还跑不出来时才算数：
+                                # 低电量段 TRIM 本来就低，不会误判
+                                _cc=$(( _cc + 1 )); [ "$_cc" -gt 6 ] && _cc=6
+                                [ "$_cc" -ge 4 ] && _cum=1
+                            else
+                                _cc=0
+                            fi
+                            state_set CV_CNT "$_cc"
+                            state_set CV_CEIL "$_cum"
+                        else
+                            # 不在本档 / 没在充：清掉判定，别把上一次的锁带进来
+                            _cum=0
+                            state_set CV_CNT 0
+                            state_set CV_CEIL 0
+                        fi
+                        # 额外节点不用在这里再加一遍：MODE=6 是 FORCE_PWR=1，
+                        # 下面落地那段本来就会跟 boost_nodes_on 同步，
+                        # 用户开「同步额外快充节点」即可，两处都写会互相打架。
                     else
                         SET=""; EV="CHARGE_WAIT"
                     fi

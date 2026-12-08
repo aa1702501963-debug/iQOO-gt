@@ -34,7 +34,7 @@ public class HomePage {
     private TextView warnBox, updBar;
 
     /* 温度卡 */
-    private TextView tpHead, tBatt, tReal, tUp, tDown, tHard, tFake, tRealHint, tpMount;
+    private TextView tpHead, tBatt, tUp, tDown, tHard;
 
     /* 曲线卡 */
     private ChartView chart;
@@ -255,7 +255,7 @@ public class HomePage {
         TextView[] sub = new TextView[1];
         LinearLayout card = Ui.cardTitled(act, "温度", sub);
         tpHead = sub[0];
-        tpHead.setText("读取中…");
+        tpHead.setText("温度保护");
 
         LinearLayout row1 = Ui.hbox(act);
         LinearLayout row2 = Ui.hbox(act);
@@ -267,37 +267,9 @@ public class HomePage {
         card.addView(row2, r2lp);
 
         tBatt = addTempCell(row1, "电池温度", 0);
-        tReal = addTempCell(row1, "真实温度", 1);
-        tUp = addTempCell(row1, "停充线", 2);
+        tUp = addTempCell(row1, "停充线", 1);
+        tHard = addTempCell(row1, "硬停线", 2);
         tDown = addTempCell(row2, "恢复线", 0);
-        tHard = addTempCell(row2, "硬停线", 1);
-        tFake = addTempCell(row2, "伪装目标", 2);
-
-        tRealHint = Ui.note(act, "未开温度伪装时，真实温度直接取电池读数。");
-        LinearLayout.LayoutParams hlp = Ui.matchWrap();
-        hlp.topMargin = Theme.dp(act, 8);
-        card.addView(tRealHint, hlp);
-
-        TextView safe = Ui.btnSmall(act, "强制还原温度");
-        safe.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) {
-                Api.call("tpsafe", new Api.Cb() {
-                    @Override public void onResult(JSONObject o, String err) {
-                        MainActivity.toast(err != null ? err : "已尝试还原温度挂载");
-                    }
-                });
-            }
-        });
-        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        slp.topMargin = Theme.dp(act, 9);
-        card.addView(safe, slp);
-
-        tpMount = Ui.note(act, "");
-        tpMount.setVisibility(View.GONE);
-        LinearLayout.LayoutParams mlp = Ui.matchWrap();
-        mlp.topMargin = Theme.dp(act, 7);
-        card.addView(tpMount, mlp);
 
         LinearLayout.LayoutParams clp = Ui.matchWrap();
         clp.bottomMargin = Theme.dp(act, 12);
@@ -658,38 +630,14 @@ public class HomePage {
         /* 温度卡 */
         setTextIf(tBatt, Fmt.temp(Api.i(o, "temp", 0)));
         int rt = Api.i(o, "realTemp", -1);
-        setTextIf(tReal, rt >= 0 ? Fmt.temp(rt) : "—");
         setTextIf(tUp, Fmt.tempOrDash(o, "effTUp"));
         setTextIf(tDown, Fmt.tempOrDash(o, "effTDown"));
         setTextIf(tHard, Fmt.tempOrDash(o, "hardT"));
-        if (Api.i(o, "tempFake", 0) > 0) {
-            setTextIf(tFake, Fmt.temp(Api.i(o, "tempFake", 0)));
-        }
-        setTextIf(tRealHint, Api.i(o, "tpoffActive", 0) == 1
-                ? "温度伪装已开，真实温度取未伪装的热区传感器。"
-                : "未开温度伪装时，真实温度直接取电池读数。");
 
-        /* 挂载残留说明 */
-        int tm = Api.i(o, "tempMount", 0);
-        boolean pass = Api.i(o, "tempPass", 0) == 1;
-        if (Api.i(o, "tpoffActive", 0) == 1) {
-            tpMount.setVisibility(View.GONE);
-        } else if (tm > 0 && pass) {
-            tpMount.setText("温度节点：兼容模式（挂载没卸掉，读数已跟随真实温度）");
-            tpMount.setVisibility(View.VISIBLE);
-        } else if (tm > 0) {
-            tpMount.setText("温度节点：检测到 " + tm + " 处残留挂载，温度可能还是假值");
-            tpMount.setVisibility(View.VISIBLE);
-        } else {
-            tpMount.setText("温度节点：干净（没有残留挂载）");
-            tpMount.setVisibility(View.VISIBLE);
-        }
+        int tm = 0;   /* 精简版：没有伪装引擎，恒为 0 */
 
         /* 警告 */
         StringBuilder w = new StringBuilder();
-        if (Api.i(o, "tpoffActive", 0) == 1 && rt >= 0) {
-            append(w, "温度伪装开着：界面读数已伪装，控温仍按真实温度 " + Fmt.temp(rt) + "℃ 判断。");
-        }
         if (hold && lim > 0) {
             append(w, "已达到本次充电上限，模块已暂停充电；关闭上限或重新插拔充电器后恢复。");
             if (Api.i(o, "direct", 0) == 1 && Api.i(o, "hardT", 0) > 0 && rt >= Api.i(o, "hardT", 0)) {
@@ -700,9 +648,6 @@ public class HomePage {
         }
         if (m != 4 && Api.i(o, "daemon", 1) != 1) {
             append(w, "保护进程没在运行，温度保护不会生效；去「参数 → 高级工具」启动。");
-        }
-        if (tm > 0 && Api.i(o, "tpoffActive", 0) != 1 && !pass) {
-            append(w, "检测到 " + tm + " 处温度伪装挂载残留（开关显示未开启），当前温度可能不是实际值。点温度卡里的「强制还原温度」。");
         }
         if (w.length() > 0) {
             warnBox.setText(w.toString());
@@ -747,33 +692,6 @@ public class HomePage {
         redrawChart();
     }
 
-    public void bindTp(JSONObject tp) {
-        if (tp == null) return;
-        int on = 0;
-        org.json.JSONArray zs = tp.optJSONArray("zones");
-        if (zs != null) {
-            for (int i = 0; i < zs.length(); i++) {
-                JSONObject z = zs.optJSONObject(i);
-                if (z != null && z.optInt("on", 0) == 1) on++;
-            }
-        }
-        setTextIf(tpHead, on > 0 ? "已开启" : "未开启");
-
-        /* 伪装目标：从 zones 里的 batt 取 */
-        String fake = "—";
-        if (zs != null) {
-            for (int i = 0; i < zs.length(); i++) {
-                JSONObject z = zs.optJSONObject(i);
-                if (z == null) continue;
-                String zn = Api.s(z, "z", Api.s(z, "zone", ""));
-                if ("batt".equals(zn) && Api.i(z, "on", 0) == 1) {
-                    int t = Api.i(z, "t", 0);
-                    if (t > 0) fake = Fmt.temp(t);
-                }
-            }
-        }
-        setTextIf(tFake, fake);
-    }
 
     public void bindLog(String text) {
         if (logBox == null) return;

@@ -53,17 +53,17 @@ public final class UpdateChecker {
     private UpdateChecker() { }
 
     public static void check(final Cb cb) {
+        // 精简版：不联网检查更新。线上 update.json 指向带温度伪装的完整版，
+        // 一查就会被拉回去覆盖精简版，所以这里直接短路。
         final Handler h = new Handler(Looper.getMainLooper());
-        new Thread(new Runnable() {
+        h.post(new Runnable() {
             @Override public void run() {
-                final Info r = fetch();
-                h.post(new Runnable() {
-                    @Override public void run() {
-                        try { cb.onResult(r); } catch (Throwable ignore) { }
-                    }
-                });
+                Info r = new Info();
+                r.ok = false;
+                r.err = "精简版不联网更新，需要新版本直接找作者";
+                try { cb.onResult(r); } catch (Throwable ignore) { }
             }
-        }, "upd-check").start();
+        });
     }
 
     private static Info fetch() {

@@ -631,14 +631,6 @@ public class MainActivity extends Activity {
     /** 温度 / 日志 / 定时：分频拉，别跟主状态抢线程 */
     private void sidePoll() {
         long now = System.currentTimeMillis();
-        if (now - lastTpAt > 12000) {
-            lastTpAt = now;
-            Api.call("tpget", new Api.Cb() {
-                @Override public void onResult(JSONObject o, String err) {
-                    if (err == null && cur == 0) home.bindTp(o);
-                }
-            });
-        }
         if (cur == 0 && now - lastLogAt > 10000) {
             lastLogAt = now;
             Api.call("log", "n=40", new Api.Cb() {

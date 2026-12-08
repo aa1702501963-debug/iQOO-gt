@@ -701,7 +701,7 @@ public final class Panels {
 
         Sheet.Opt opt = new Sheet.Opt();
         opt.title = "关于";
-        opt.sub = "雪花 · iQOO 充电管理";
+        opt.sub = "雪花 · iQOO 充电管理 · 精简版";
         opt.footRight = "完成";
         Sheet.show(a, opt, sv);
     }

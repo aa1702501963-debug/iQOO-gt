@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#0a1030">
-<title>Vivo iQOO充电管理 · 温度伪装 · 星月夜</title>
+<title>Vivo iQOO充电管理 · 精简版</title>
 <link rel="stylesheet" href="theme.css">
 </head>
 <body>
@@ -22,7 +22,7 @@
       <span class="logo">V</span>
       <div class="brandtxt">
         <h1>Vivo iQOO充电管理</h1>
-        <p class="sub">温度伪装 · 快充保护 · 星月夜</p>
+        <p class="sub">快充管理 · 温度保护</p>
       </div>
     </div>
     <div class="topright">
@@ -85,16 +85,10 @@
         <div class="card-head"><h2>温度</h2><span id="tpHeadState">读取中…</span></div>
         <div class="tempgrid">
           <div class="tempitem"><span>电池温度</span><b id="tBatt">—</b><i>℃</i></div>
-          <div class="tempitem"><span>真实温度</span><b id="tReal">—</b><i>℃</i></div>
           <div class="tempitem"><span>停充线</span><b id="tUp">—</b><i>℃</i></div>
           <div class="tempitem"><span>恢复线</span><b id="tDown">—</b><i>℃</i></div>
           <div class="tempitem"><span>硬停线</span><b id="tHard">—</b><i>℃</i></div>
-          <div class="tempitem"><span>伪装目标</span><b id="tFake">—</b><i>℃</i></div>
         </div>
-        <div id="tRealHint" class="note" style="margin-top:8px">未开温度伪装时，真实温度直接取电池读数。</div>
-        <button id="btnTpSafeHome" class="btn btn-ghost btn-sm" style="margin-top:8px">强制还原温度</button>
-        <div id="tpMount" class="note" hidden></div>
-        <div id="tpNs" class="note" hidden></div>
       </section>
 
       <section class="card home-card" id="pwCard">
@@ -161,17 +155,16 @@
 
     <!-- ================= 第 3 页：温度 ================= -->
     <section class="page" id="page-params">
-      <div class="page-head"><h2>温度</h2><p>停充线、起充线和温度伪装都在这一页</p></div>
+      <div class="page-head"><h2>温度保护</h2><p>停充线、起充线、硬停线</p></div>
 
       <section class="card home-card">
-        <div class="card-head"><h2>温度保护</h2><span>停充 · 起充 · 伪装</span></div>
+        <div class="card-head"><h2>温度保护</h2><span>硬停 · 停充 · 起充</span></div>
         <button class="setrow" data-open="params"><span>温度保护线</span><b>硬停 · 停充 · 起充 ›</b></button>
-        <button class="setrow" id="setTp"><span>温度伪装</span><b id="setTpSub">未开启 ›</b></button>
       </section>
 
       <section class="card home-card">
         <div class="card-head"><h2>工具</h2><span>守护 · 风扇 · 设备</span></div>
-        <button class="setrow" id="setTools"><span>高级工具</span><b id="setToolsSub">保护进程 · 风扇增强 · 设备信息 ›</b></button>
+        <button class="setrow" id="setTools"><span>高级工具</span><b id="setToolsSub">保护进程 · 设备信息 ›</b></button>
       </section>
     </section>
 
@@ -225,15 +218,10 @@
         <button class="setrow" id="setReward"><span>赞赏支持</span><b>扫码请雪花喝杯咖啡 ›</b></button>
       </section>
 
-      <section class="card home-card">
-        <div class="card-head"><h2>AI 助手</h2><span>只读分析 · 采纳需确认</span></div>
-        <button class="setrow" id="setAi"><span>接入自定义 AI 接口</span><b>配置 · 分析 · 采纳 ›</b></button>
-      </section>
-
       <button id="quickRelease" class="release-strip">一键交还手机（停止全部干预）</button>
 
       <footer class="foot">
-        <p>Vivo iQOO充电管理、温度伪装 · 星月夜主题</p>
+        <p>Vivo iQOO充电管理 · 精简版</p>
         <p class="tiny" id="footVer">雪花</p>
       </footer>
     </section>

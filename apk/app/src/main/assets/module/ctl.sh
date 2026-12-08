@@ -89,7 +89,14 @@ upd_num() {
     printf '%s' "${1#v}" | tr -cd '0-9'
 }
 
+_lite_ver() { grep '^version=' "$MODDIR/module.prop" 2>/dev/null | head -n1 | cut -d= -f2; }
+
 do_update() {
+    # 精简版：不联网检查更新（否则会被拉回带温度伪装的完整版）
+    echo '{"ok":1,"lite":1,"version":"'"$(_lite_ver)"'","latest":"","hasUpdate":0,"note":"精简版不联网更新"}'
+    return 0
+}
+_lite_do_update_orig() {
     _cur=$(grep '^version=' "$MODDIR/module.prop" 2>/dev/null | head -n1 | cut -d= -f2)
     _curc=$(grep '^versionCode=' "$MODDIR/module.prop" 2>/dev/null | head -n1 | cut -d= -f2)
     [ -n "$_cur" ] || _cur="未知"
@@ -633,14 +640,17 @@ case "$1" in
             _EXTRA_NODES=$(boost_nodes_probe 2>/dev/null || echo 0)
         fi
         case "$_EXTRA_NODES" in ''|*[!0-9]*) _EXTRA_NODES=0 ;; esac
-        printf '{"ok":1,"mode":%s,"modeName":"%s","temp":%s,"tempC":%s,"soc":%s,"vbat":%s,"ibat":%s,"pw":%s,"pwin":%s,"direct":%s,"directReal":%s,"keepSoc":"%s/%s","daemon":%s,"pid":"%s","forceActive":%s,"forceVal":%s,"upper":"%s","origUpper":"%s","tUp":%s,"tDown":%s,"pwrCap":%s,"forceMax":%s,"cusTUp":%s,"cusTDown":%s,"p200w":%s,"p200cal":%s,"cusPwr":%s,"cusForceMax":%s,"cusForceW":%s,"cusBoostW":%s,"cusBoostSoc":%s,"cusBoostMargin":%s,"cusBoostNodes":%s,"boostActive":%s,"boostW":%s,"boostNodes":%s,"forceNodeOk":%s,"extraNodeCount":%s,"hardT":%s,"protoMask":%s,"protoLive":"%s","protoOnline":"%s","stale":%s,"status":"%s","screen":"%s","effTUp":%s,"effTDown":%s,"effPwrCap":%s,"lowPwrOff":%s,"extTUpOn":%s,"extTDownOn":%s,"boostMaxSoc":%s,"maxFcc":%s,"sched":"%s","schedRemain":%s,"schedOffDelay":%s,"schedOnDelay":%s,"rampStep":%s,"fairSched":%s,"pwrOn":%s,"pwrOff":%s,"tUpOn":%s,"tUpOff":%s,"tDownOn":%s,"tDownOff":%s,"tpoffActive":%s,"realTemp":%s,"fanOk":%s,"fanCap":%s,"plat":"%s","platName":"%s","socModel":"%s","brand":"%s","model":"%s","device":"%s","vendor":"%s","vendorName":"%s","profile":"%s","profileAdded":%s,"profileUpdated":%s,"profileKept":%s,"fcccCfg":%s,"fcccOn":%s,"fcccPaused":%s,"fcccErr":%s,"fcccMode":%s,"fcccTarget":%s,"fcccTempUp":%s,"fcccTempDown":%s,"fcccDeadzone":%s,"fcccClamp":%s,"fcccEff":%s,"fcccStage":%s,"socLimit":%s,"socHold":%s,"tempMount":%s,"tempPass":%s}'\
+        # v4.12.0：自己调档的两个运行态，给前端显示「还在贴顶 / 已经被限流」
+        _TRIM_OUT=$(state_get P200_TRIM); case "$_TRIM_OUT" in ''|*[!0-9]*) _TRIM_OUT=930 ;; esac
+        _CVCEIL=$(state_get CV_CEIL); case "$_CVCEIL" in 1) ;; *) _CVCEIL=0 ;; esac
+        printf '{"ok":1,"mode":%s,"modeName":"%s","temp":%s,"tempC":%s,"soc":%s,"vbat":%s,"ibat":%s,"pw":%s,"pwin":%s,"direct":%s,"directReal":%s,"keepSoc":"%s/%s","daemon":%s,"pid":"%s","forceActive":%s,"forceVal":%s,"upper":"%s","origUpper":"%s","tUp":%s,"tDown":%s,"pwrCap":%s,"forceMax":%s,"cusTUp":%s,"cusTDown":%s,"p200w":%s,"p200cal":%s,"p200trim":%s,"cvCeil":%s,"cusPwr":%s,"cusForceMax":%s,"cusForceW":%s,"cusBoostW":%s,"cusBoostSoc":%s,"cusBoostMargin":%s,"cusBoostNodes":%s,"boostActive":%s,"boostW":%s,"boostNodes":%s,"forceNodeOk":%s,"extraNodeCount":%s,"hardT":%s,"protoMask":%s,"protoLive":"%s","protoOnline":"%s","stale":%s,"status":"%s","screen":"%s","effTUp":%s,"effTDown":%s,"effPwrCap":%s,"lowPwrOff":%s,"extTUpOn":%s,"extTDownOn":%s,"boostMaxSoc":%s,"maxFcc":%s,"sched":"%s","schedRemain":%s,"schedOffDelay":%s,"schedOnDelay":%s,"rampStep":%s,"fairSched":%s,"pwrOn":%s,"pwrOff":%s,"tUpOn":%s,"tUpOff":%s,"tDownOn":%s,"tDownOff":%s,"tpoffActive":%s,"realTemp":%s,"fanOk":%s,"fanCap":%s,"plat":"%s","platName":"%s","socModel":"%s","brand":"%s","model":"%s","device":"%s","vendor":"%s","vendorName":"%s","profile":"%s","profileAdded":%s,"profileUpdated":%s,"profileKept":%s,"fcccCfg":%s,"fcccOn":%s,"fcccPaused":%s,"fcccErr":%s,"fcccMode":%s,"fcccTarget":%s,"fcccTempUp":%s,"fcccTempDown":%s,"fcccDeadzone":%s,"fcccClamp":%s,"fcccEff":%s,"fcccStage":%s,"socLimit":%s,"socHold":%s,"tempMount":%s,"tempPass":%s}'\
             "$MODE" "$(mode_name $MODE)" \
             "${TB:-0}" "$TEMPC" \
             "${SOC:-0}" "${VM:-0}" "${IM:-0}" "${PW:-0}" "${PWI:-0}" \
             "${DIRECT:-0}" "$DR" "$KS" "$KV" "$DM" "$PID" "$FS" "$FV" \
             "$UPPER" "$ORIG" \
             "$TU" "$TD" "$PCAP" "$FM" \
-            "${C_CUS_T_UP:-400}" "${C_CUS_T_DOWN:-380}" "${C_P200:-200}" "${C_P200_CAL:-93}" "${C_CUS_PWR_W:-45}" "${C_CUS_FORCE_MAX:-1}" "${C_CUS_FORCE_W:-0}" \
+            "${C_CUS_T_UP:-400}" "${C_CUS_T_DOWN:-380}" "${C_P200:-200}" "${C_P200_CAL:-93}" "$_TRIM_OUT" "$_CVCEIL" "${C_CUS_PWR_W:-45}" "${C_CUS_FORCE_MAX:-1}" "${C_CUS_FORCE_W:-0}" \
             "${C_CUS_BOOST_W:-0}" "${C_CUS_BOOST_SOC:-80}" "${C_CUS_BOOST_MARGIN:-20}" "${C_CUS_BOOST_NODES:-0}" \
             "$_BST_ACTIVE" "$_BST_W" "$_BST_NODES" "$_FORCE_NODE_OK" "$_EXTRA_NODES" \
             "$HARD" "$PMASK" "$PLIVE" "$PONLINE" "$STALE" "${ST:-Unknown}" \

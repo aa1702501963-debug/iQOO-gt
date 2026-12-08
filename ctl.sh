@@ -89,7 +89,14 @@ upd_num() {
     printf '%s' "${1#v}" | tr -cd '0-9'
 }
 
+_lite_ver() { grep '^version=' "$MODDIR/module.prop" 2>/dev/null | head -n1 | cut -d= -f2; }
+
 do_update() {
+    # 精简版：不联网检查更新（否则会被拉回带温度伪装的完整版）
+    echo '{"ok":1,"lite":1,"version":"'"$(_lite_ver)"'","latest":"","hasUpdate":0,"note":"精简版不联网更新"}'
+    return 0
+}
+_lite_do_update_orig() {
     _cur=$(grep '^version=' "$MODDIR/module.prop" 2>/dev/null | head -n1 | cut -d= -f2)
     _curc=$(grep '^versionCode=' "$MODDIR/module.prop" 2>/dev/null | head -n1 | cut -d= -f2)
     [ -n "$_cur" ] || _cur="未知"

@@ -9,7 +9,7 @@
 
   var $ = function (id) { return document.getElementById(id); };
   var APP_NAME = 'Vivo iQOO充电管理';
-  var APP_FULL = 'Vivo iQOO充电管理、温度伪装';
+  var APP_FULL = 'Vivo iQOO充电管理 · 精简版';
   var APP_VER = '';
 
   /* 版本号只在后端 meta 读回真实 module.prop 版本后才显示；
@@ -510,7 +510,7 @@
     setText('tDown', _dnT > 0 ? (_dnT / 10).toFixed(1) : '—');
     setText('tHard', _hdT > 0 ? (_hdT / 10).toFixed(1) : '—');
     setText('tFake', tpFakeTarget());
-    setText('tpHeadState', tpSummary());
+    setText('tpHeadState', '温度保护');
     updateParamsSub();
 
     var effT = num(o.effTUp, 0);
@@ -554,8 +554,9 @@
     if (m !== 4 && num(o.daemon, 1) !== 1) { warns.push('保护进程没在运行，温度保护不会生效；去「高级工具」启动。'); }
     /* ★ v3.8.4：界面说没开伪装，但还挂着我们的 bind mount ⇒ 读到的是假温度。
        先自动尝试还原一次；失败就提示用户点温度卡里的「强制还原温度」。 */
-    var tm = num(o.tempMount, 0);
-    var tpPass = num(o.tempPass, 0) === 1;
+    /* 精简版：没有温度伪装引擎，挂载残留恒为 0，整段跳过 */
+    var tm = 0;
+    var tpPass = false;
     var tpm = $('tpMount');
     if (tpm) {
       if (num(o.tpoffActive, 0) === 1) {
@@ -3642,7 +3643,6 @@
     on('setTools', function () { openToolsPanel(); });
     on('setTp', function () { openTpPanel(); });
     on('setAbout', function () { openAbout(); });
-    on('setAi', function () { openAiPanel(); });
     /* 清理旧版残留：只有 APK 壳注入的桥才有 cleanup，模块 WebUI 里整行隐藏 */
     var cu = $('setCleanup');
     if (cu) {
@@ -3676,7 +3676,6 @@
     var o = last || {};
     var body = '<div class="sec"><div class="sec-title">保护与设备</div>' +
       toolRow('daemon', '护', '保护进程', num(o.daemon, 0) === 1 ? '运行中，温度保护正常' : '已停止，温度保护不生效', num(o.daemon, 0) === 1 ? '运行中' : '已停止') +
-      toolRow('fan', '风', '风扇增强', num(o.fanOk, 0) === 1 ? '本机支持，可按需开启' : '本机没有检测到风扇节点', '') +
       toolRow('device', '机', '设备信息', '型号、平台、SoC、温控档', '') +
       '</div>';
     var foot = '<button id="toolsDone2" class="btn btn-ghost">完成</button>';
@@ -3887,6 +3886,13 @@
 
   function updPaint(o, box) {
     if (!box || !o) { return; }
+    if (num(o.lite, 0) === 1) {
+      box.className = 'note';
+      box.innerHTML = '<b style="color:#8fd3ab">精简版 · 不联网更新</b>'
+        + '<br><span class="tiny">当前 ' + escapeHtml(txt(o.version, APP_VER))
+        + ' · 精简版单独维护，需要新版本直接找我拿，不会自动拉回完整版</span>';
+      return;
+    }
     var cur = txt(o.current, APP_VER);
     var latest = txt(o.latest, '');
     var curEl = $('updCur');

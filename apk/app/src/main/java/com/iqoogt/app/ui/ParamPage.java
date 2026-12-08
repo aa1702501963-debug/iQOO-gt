@@ -14,7 +14,7 @@ import org.json.JSONObject;
 public class ParamPage {
 
     private final Activity act;
-    private TextView tpSub, toolsSub;
+    private TextView toolsSub;
 
     public ParamPage(Activity a) { this.act = a; }
 
@@ -29,15 +29,15 @@ public class ParamPage {
         sv.addView(root, new ScrollView.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        root.addView(Ui.tvb(act, "温度", Theme.FS_PAGE_TITLE, Theme.FG));
-        TextView sub = Ui.tv(act, "停充线、起充线和温度伪装都在这一页", Theme.FS_SMALL, Theme.FG3);
+        root.addView(Ui.tvb(act, "温度保护", Theme.FS_PAGE_TITLE, Theme.FG));
+        TextView sub = Ui.tv(act, "停充线、起充线、硬停线", Theme.FS_SMALL, Theme.FG3);
         sub.setPadding(0, Theme.dp(act, 3), 0, Theme.dp(act, 12));
         root.addView(sub);
 
         /* 温度保护 */
         TextView[] s1 = new TextView[1];
         LinearLayout c1 = Ui.cardTitled(act, "温度保护", s1);
-        s1[0].setText("停充 · 起充 · 伪装");
+        s1[0].setText("硬停 · 停充 · 起充");
         LinearLayout.LayoutParams l1 = Ui.matchWrap();
         l1.bottomMargin = Theme.dp(act, 12);
         root.addView(c1, l1);
@@ -47,19 +47,13 @@ public class ParamPage {
         });
         c1.addView(r1);
 
-        LinearLayout r2 = Ui.setrow(act, "温度伪装", "未开启 ›", new View.OnClickListener() {
-            @Override public void onClick(View v) { Panels.openTempSpoof(act); }
-        });
-        tpSub = Ui.rowSub(r2);
-        c1.addView(r2);
-
         /* 工具 */
         TextView[] s2 = new TextView[1];
         LinearLayout c2 = Ui.cardTitled(act, "工具", s2);
-        s2[0].setText("守护 · 风扇 · 设备");
+        s2[0].setText("守护 · 设备");
         root.addView(c2);
 
-        LinearLayout r3 = Ui.setrow(act, "高级工具", "保护进程 · 风扇增强 · 设备信息 ›", new View.OnClickListener() {
+        LinearLayout r3 = Ui.setrow(act, "高级工具", "保护进程 · 设备信息 ›", new View.OnClickListener() {
             @Override public void onClick(View v) { Panels.openTools(act); }
         });
         toolsSub = Ui.rowSub(r3);
@@ -70,11 +64,6 @@ public class ParamPage {
 
     public void bind(JSONObject o) {
         if (o == null) return;
-        if (tpSub != null) {
-            boolean on = Api.i(o, "tpoffActive", 0) == 1;
-            String t = on ? "已开启 ›" : "未开启 ›";
-            if (!t.contentEquals(tpSub.getText())) tpSub.setText(t);
-        }
         if (toolsSub != null) {
             String t = Api.i(o, "daemon", 0) == 1 ? "守护中 ›" : "守护未运行 ›";
             if (!t.contentEquals(toolsSub.getText())) toolsSub.setText(t);

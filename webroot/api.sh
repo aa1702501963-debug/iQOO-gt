@@ -471,22 +471,14 @@ case "$ACT" in
         esac
         ;;
     fan)
-        V=$(qget "$QS" "v")
-        in_list "$V" on off auto || { out_err "v 需为 on/off/auto"; exit 0; }
-        # on/auto → EXT_FAN=1（auto 由守护巡检保活）；off → EXT_FAN=0
-        case "$V" in off) _fv=0 ;; *) _fv=1 ;; esac
-        _r=$(sh "$MODDIR/ext/enhance.sh" set EXT_FAN "$_fv" 2>/dev/null)
-        [ -n "$_r" ] || _r="enhance.sh 未返回（EXT_FAN=$_fv）"
-        write_then_status "$_r"; exit 0
+        # 精简版：已移除风扇接管（交给系统 / 别的模块）
+        printf '{"ok":1,"msg":"精简版不含风扇控制"}'
+        exit 0
         ;;
     tpoff)
-        V=$(qget "$QS" "v")
-        in_list "$V" on off || { out_err "v 需为 on/off"; exit 0; }
-        # 必须经 enhance.sh：它负责拉起二进制并写 EXT_TPOFF_ACTIVE（守护据此改用真实热区温度）
-        case "$V" in on) _tv=1 ;; *) _tv=0 ;; esac
-        _r=$(sh "$MODDIR/ext/enhance.sh" set EXT_TPOFF "$_tv" 2>/dev/null)
-        [ -n "$_r" ] || _r="enhance.sh 未返回（EXT_TPOFF=$_tv）"
-        write_then_status "$_r"; exit 0
+        # 精简版：已移除温度伪装
+        printf '{"ok":1,"msg":"精简版不含温度伪装"}'
+        exit 0
         ;;
     setall)
         # 网页「自控参数」一次性保存（一次请求写多个键，避免多次往返）
@@ -517,64 +509,13 @@ case "$ACT" in
         ;;
 
     tpget)
-        _tp=$(sh "$MODDIR/ext/tpspoof.sh" status 2>/dev/null)
-        case "$_tp" in
-            \{*) printf '%s' "$_tp" ;;
-            *) out_err "温度伪装引擎没有响应" ;;
-        esac
+        printf '{"ok":1,"run":0,"zones":[]}'
         exit 0
         ;;
-
-    tpset)
-        Z=$(qget "$QS" "z")
-        O=$(qget "$QS" "on")
-        T=$(qget "$QS" "t")
-        case "$Z" in batt|cpu|gpu|ddr|cam) ;; *) out_err "部位不正确"; exit 0 ;; esac
-        in_list "$O" 0 1 || { out_err "开关只能填 0 或 1"; exit 0; }
-        if [ -n "$T" ]; then
-            is_int "$T" || { out_err "温度必须是整数"; exit 0; }
-            [ "$T" -ge 25 ] && [ "$T" -le 65 ] || { out_err "温度需在 25~65℃"; exit 0; }
-        fi
-        _r=$(sh "$MODDIR/ext/tpspoof.sh" set "$Z" "$O" "$T" 2>/dev/null)
-        _rc=$?
-        _tp=$(sh "$MODDIR/ext/tpspoof.sh" status 2>/dev/null)
-        case "$_tp" in \{*) ;; *) _tp='{"ok":1,"run":0,"zones":[]}' ;; esac
-        if [ "$_rc" -ne 0 ]; then
-            printf '{"ok":0,"err":"%s","data":%s}' "$(jstr "${_r:-温度开关保存失败}")" "$_tp"
-        else
-            printf '{"ok":1,"msg":"%s","data":%s}' "$(jstr "${_r:-已处理}")" "$_tp"
-        fi
+    tpset|tpalloff|tpsafe)
+        printf '{"ok":1,"msg":"精简版不含温度伪装"}'
         exit 0
         ;;
-
-    tpalloff)
-        _r=$(sh "$MODDIR/ext/tpspoof.sh" alloff 2>/dev/null)
-        _rc=$?
-        _tp=$(sh "$MODDIR/ext/tpspoof.sh" status 2>/dev/null)
-        case "$_tp" in \{*) ;; *) _tp='{"ok":1,"run":0,"zones":[]}' ;; esac
-        if [ "$_rc" -ne 0 ]; then
-            printf '{"ok":0,"err":"%s","data":%s}' "$(jstr "${_r:-关闭未完成，还有温度挂载残留}")" "$_tp"
-        else
-            printf '{"ok":1,"msg":"%s","data":%s}' "$(jstr "${_r:-已全部关闭}")" "$_tp"
-        fi
-        exit 0
-        ;;
-
-    tpsafe)
-        # ★ v2.6：强制还原（从原值保险副本）
-        #   用于温度卡在伪装值、或关闭后没还原干净时抢救。
-        _r=$(sh "$MODDIR/ext/tpspoof.sh" restoresafe 2>/dev/null)
-        _rc=$?
-        _tp=$(sh "$MODDIR/ext/tpspoof.sh" status 2>/dev/null)
-        case "$_tp" in \{*) ;; *) _tp='{"ok":1,"run":0,"zones":[]}' ;; esac
-        if [ "$_rc" -ne 0 ]; then
-            printf '{"ok":0,"err":"%s","data":%s}' "$(jstr "${_r:-强制还原未完成，还有温度挂载残留}")" "$_tp"
-        else
-            printf '{"ok":1,"msg":"%s","data":%s}' "$(jstr "${_r:-已强制还原}")" "$_tp"
-        fi
-        exit 0
-        ;;
-
     modelgear)
         # ★ v2.7：按机型匹配充电档位；v2.8 增加 type（代码类型）与 manual（是否手动指定）
         printf '{"ok":1,%s}' "$(mg_json)"

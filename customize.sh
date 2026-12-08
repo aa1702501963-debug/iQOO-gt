@@ -49,14 +49,7 @@ chmod 755 "$MODPATH"/ext/*.sh 2>/dev/null
 chmod 755 "$MODPATH"/webroot/*.sh 2>/dev/null
 chmod 755 "$MODPATH"/profiles/*.sh 2>/dev/null
 
-# ---------------- 二进制可执行位 + 架构校验 ----------------
-for b in tpoff fanctld; do
-    [ -f "$MODPATH/ext/$b" ] && chmod 755 "$MODPATH/ext/$b" 2>/dev/null
-done
-_arch=$(uname -m 2>/dev/null)
-if [ "$_arch" != "aarch64" ]; then
-    ui_print "- 提示：当前架构 $_arch 不是 aarch64，风扇控制组件用不了；充电保护和温度伪装不受影响"
-fi
+# 精简版不带二进制组件（温度伪装 / 风扇已移除）
 
 # ============================================================
 #  ① 平台 / 机型检测
