@@ -1434,3 +1434,30 @@ snapshot_write() {
         > "$_sw_tmp" 2>/dev/null && mv -f "$_sw_tmp" "$SNAP" 2>/dev/null
     return 0
 }
+
+# ---------------- 精简版一次性迁移：温度线合并 ----------------
+# 旧版温度线是「每档一套 + 亮屏/熄屏各一套」：低温 LOW_T_*、极速 EXT_T_*、
+# 自控 CUS_T_*、均衡 BAL_T_*，每个还带 _ON / _OFF。
+# 精简版只保留 EXT_T_UP / EXT_T_DOWN 一条全局线，所有档位共用。
+# 老用户改过的是 CUS_T_*（温度保护页写的就是它），这里搬一次过来，只跑一次。
+if [ "$(state_get LITE_TMIG)" != "1" ]; then
+    _lt_cu=$(conf_get CUS_T_UP 400)
+    _lt_cd=$(conf_get CUS_T_DOWN 380)
+    _lt_eu=$(conf_get EXT_T_UP 450)
+    _lt_ed=$(conf_get EXT_T_DOWN 420)
+    if [ "$_lt_cu" != "400" ] && [ "$_lt_eu" = "450" ]; then
+        case "$_lt_cu" in ''|*[!0-9]*) ;; *) conf_set EXT_T_UP "$_lt_cu" ;; esac
+        case "$_lt_cd" in ''|*[!0-9]*) ;; *) [ "$_lt_cd" != "380" ] && conf_set EXT_T_DOWN "$_lt_cd" ;; esac
+        log "精简版迁移：停充线 $_lt_cu / 起充线 $_lt_cd 已合并为全局温度线"
+    fi
+    # 硬停线必须高于停充线，否则停充线永远轮不到
+    _lt_hu=$(conf_get HARD_T 470)
+    _lt_eu2=$(conf_get EXT_T_UP 450)
+    case "$_lt_hu" in ''|*[!0-9]*) _lt_hu=470 ;; esac
+    case "$_lt_eu2" in ''|*[!0-9]*) _lt_eu2=450 ;; esac
+    if [ "$_lt_hu" -le "$_lt_eu2" ]; then
+        conf_set HARD_T "$(( _lt_eu2 + 20 ))"
+        log "精简版迁移：硬停线 $_lt_hu 低于停充线 $_lt_eu2，已抬到 $(( _lt_eu2 + 20 ))"
+    fi
+    state_set LITE_TMIG 1
+fi

@@ -56,18 +56,18 @@ public final class Panels {
         final LinearLayout body = Ui.vbox(a);
         ScrollView sv = scrollWrap(a, body);
 
-        final Param hard = new Param(a, body, "硬停温度", "电池到这温度一定停充，最优先",
-                "℃", 300, 450, 5, n("hardT", 470) > 0 ? n("hardT", 470) : 450, true);
-        final Param up = new Param(a, body, "停充温度", "「自己调」档用到的停充线",
-                "℃", 300, 450, 5, n("cusTUp", 400) > 0 ? n("cusTUp", 400) : 400, true);
-        final Param down = new Param(a, body, "起充温度", "降回这条线以下才恢复充电",
-                "℃", 300, 450, 5, n("cusTDown", 370) > 0 ? n("cusTDown", 370) : 370, true);
+        final Param hard = new Param(a, body, "硬停线", "电池到这温度一定停充，最优先",
+                "℃", 300, 480, 5, n("hardT", 470) > 0 ? n("hardT", 470) : 470, true);
+        final Param up = new Param(a, body, "停充线", "所有档位共用这一条",
+                "℃", 300, 460, 5, n("tUp", 450) > 0 ? n("tUp", 450) : 450, true);
+        final Param down = new Param(a, body, "起充线", "降回这条线以下才恢复充电",
+                "℃", 300, 450, 5, n("tDown", 420) > 0 ? n("tDown", 420) : 420, true);
 
-        body.addView(Ui.note(a, "温度线是全局兜底参数；停充 / 起充只对「自己调」档生效，其它档位用各自的固定温度。改完点保存，几秒内生效，不会切换当前档位。温度伪装在「温度伪装」入口单独设置。"));
+        body.addView(Ui.note(a, "温度保护线只有这一条，所有档位、亮屏熄屏都用它。硬停线必须高于停充线，填低了会自动往上抬 2℃。改完点保存，几秒内生效，不会切换当前档位。"));
 
         Sheet.Opt opt = new Sheet.Opt();
-        opt.title = "温度";
-        opt.sub = "停充线 · 起充线";
+        opt.title = "温度保护";
+        opt.sub = "硬停线 · 停充线 · 起充线";
         opt.footLeft = "恢复当前值";
         opt.footRight = "保存温度";
         opt.onFootLeft = new View.OnClickListener() {
@@ -78,8 +78,10 @@ public final class Panels {
         };
         opt.onFootRight = new View.OnClickListener() {
             @Override public void onClick(View v) {
-                String q = "HARD_T=" + hard.value() + "&CUS_T_UP=" + up.value()
-                        + "&CUS_T_DOWN=" + down.value();
+                int hu = hard.value(), uu = up.value();
+                if (hu <= uu) { hu = uu + 20; }
+                String q = "HARD_T=" + hu + "&EXT_T_UP=" + uu
+                        + "&EXT_T_DOWN=" + down.value();
                 Api.call("setall", q, new Api.Cb() {
                     @Override public void onResult(JSONObject o, String err) {
                         if (err != null) { MainActivity.toast(err); return; }

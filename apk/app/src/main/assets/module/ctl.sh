@@ -513,11 +513,13 @@ case "$1" in
         fi
         [ "$REMAIN" -lt 0 ] && REMAIN=0
         # 基础值（亮屏那套）
+        # 精简版：温度保护线全局一条，所有档位共用 EXT_T_UP / EXT_T_DOWN
+        # （旧行为是每档一套 + 亮屏熄屏各一套，导致「设 44 却在 42 停」，已取消）
         case "$MODE" in
-            1) TU=${C_LOW_T_UP:-400};  TD=${C_LOW_T_DOWN:-370}; PCAP=${C_LOW_PWR_W:-15}; FM=0 ;;
+            1) TU=${C_EXT_T_UP:-450};  TD=${C_EXT_T_DOWN:-420}; PCAP=${C_LOW_PWR_W:-15}; FM=0 ;;
             2) TU=${C_EXT_T_UP:-450};  TD=${C_EXT_T_DOWN:-420}; PCAP=0; FM=1 ;;
-            3) TU=${C_CUS_T_UP:-400};  TD=${C_CUS_T_DOWN:-380}; PCAP=${C_CUS_PWR_W:-45}; FM=${C_CUS_FORCE_MAX:-0} ;;
-            5) TU=${C_BAL_T_UP:-420};  TD=${C_BAL_T_DOWN:-390}; PCAP=${C_BAL_PWR_W:-45}; FM=0 ;;
+            3) TU=${C_EXT_T_UP:-450};  TD=${C_EXT_T_DOWN:-420}; PCAP=${C_CUS_PWR_W:-45}; FM=${C_CUS_FORCE_MAX:-0} ;;
+            5) TU=${C_EXT_T_UP:-450};  TD=${C_EXT_T_DOWN:-420}; PCAP=${C_BAL_PWR_W:-45}; FM=0 ;;
             6) TU=${C_EXT_T_UP:-450};  TD=${C_EXT_T_DOWN:-420}; PCAP=${C_P200:-200}; FM=0 ;;
             *) TU=0; TD=0; PCAP=0; FM=0 ;;
         esac
@@ -529,16 +531,13 @@ case "$1" in
         if [ "$MODE" = "3" ] && [ "$_cfw" -gt 0 ] && [ "${C_CUS_FORCE_MAX:-0}" != "1" ]; then
             PCAP=$_cfw; P_ON=$_cfw; P_OFF=$_cfw
         fi
+        # 温度线不分亮屏熄屏；只有功率还分（熄屏慢充）
+        TU_ON=$TU; TU_OFF=$TU; TD_ON=$TD; TD_OFF=$TD
         case "$MODE" in
-            1) P_OFF=${C_LOW_PWR_OFF:-15}
-               TU_OFF=${C_LOW_T_UP_OFF:-400}; TD_OFF=${C_LOW_T_DOWN_OFF:-370} ;;
-            2) TU_ON=${C_EXT_T_UP_ON:-420}; TD_ON=${C_EXT_T_DOWN_ON:-400}
-               P_ON=0; P_OFF=0 ;;
-            3) P_OFF=${C_CUS_PWR_OFF:-50}
-               TU_OFF=${C_CUS_T_UP_OFF:-400}; TD_OFF=${C_CUS_T_DOWN_OFF:-380} ;;
-            5) P_OFF=${C_BAL_PWR_OFF:-45}
-               TU_OFF=${C_BAL_T_UP_OFF:-420}; TD_OFF=${C_BAL_T_DOWN_OFF:-390} ;;
-            6) TU_ON=${C_EXT_T_UP_ON:-420}; TD_ON=${C_EXT_T_DOWN_ON:-400} ;;
+            1) P_OFF=${C_LOW_PWR_OFF:-15} ;;
+            2) P_ON=0; P_OFF=0 ;;
+            3) P_OFF=${C_CUS_PWR_OFF:-50} ;;
+            5) P_OFF=${C_BAL_PWR_OFF:-45} ;;
         esac
         # 当前生效值（温度墙按 raw 立即；功率按延迟后的 SCHED）
         if [ "$FAIR" = "1" ]; then

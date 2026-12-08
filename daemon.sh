@@ -377,52 +377,33 @@ while :; do
     fi
 
     # 各档参数（温度墙用 raw 立即切换；功率目标用 eff，带延迟）
+    # 精简版：温度保护线全局一条，所有档位/亮屏熄屏都读 EXT_T_UP / EXT_T_DOWN
     if [ "$FAIR" = "1" ]; then
         case "$MODE" in
-            1) if [ "$SCR" = "off" ]; then
-                   T_UP=$(conf_get LOW_T_UP_OFF 400); T_DOWN=$(conf_get LOW_T_DOWN_OFF 370)
-               else
-                   T_UP=$(conf_get LOW_T_UP 400); T_DOWN=$(conf_get LOW_T_DOWN 370)
-               fi
+            1) T_UP=$(conf_get EXT_T_UP 450); T_DOWN=$(conf_get EXT_T_DOWN 420)
                if [ "$SCR_EFF" = "off" ]; then PWR=$(conf_get LOW_PWR_W_OFF 15); else PWR=$(conf_get LOW_PWR_W 15); fi
                FMAX=0 ;;
-            2) if [ "$SCR" = "off" ]; then
-                   T_UP=$(conf_get EXT_T_UP 450); T_DOWN=$(conf_get EXT_T_DOWN 420)
-               else
-                   T_UP=$(conf_get EXT_T_UP_ON 420); T_DOWN=$(conf_get EXT_T_DOWN_ON 400)
-               fi
+            2) T_UP=$(conf_get EXT_T_UP 450); T_DOWN=$(conf_get EXT_T_DOWN 420)
                PWR=0; FMAX=1 ;;
-            3) if [ "$SCR" = "off" ]; then
-                   T_UP=$(conf_get CUS_T_UP_OFF 400); T_DOWN=$(conf_get CUS_T_DOWN_OFF 380)
-               else
-                   T_UP=$(conf_get CUS_T_UP 400); T_DOWN=$(conf_get CUS_T_DOWN 380)
-               fi
+            3) T_UP=$(conf_get EXT_T_UP 450); T_DOWN=$(conf_get EXT_T_DOWN 420)
                if [ "$SCR_EFF" = "off" ]; then PWR=$(conf_get CUS_PWR_W_OFF 50); else PWR=$(conf_get CUS_PWR_W 45); fi
                FMAX=$(conf_get CUS_FORCE_MAX 0) ;;
-            5) if [ "$SCR" = "off" ]; then
-                   T_UP=$(conf_get BAL_T_UP_OFF 420); T_DOWN=$(conf_get BAL_T_DOWN_OFF 390)
-               else
-                   T_UP=$(conf_get BAL_T_UP 420); T_DOWN=$(conf_get BAL_T_DOWN 390)
-               fi
+            5) T_UP=$(conf_get EXT_T_UP 450); T_DOWN=$(conf_get EXT_T_DOWN 420)
                if [ "$SCR_EFF" = "off" ]; then PWR=$(conf_get BAL_PWR_W_OFF 45); else PWR=$(conf_get BAL_PWR_W 45); fi
                FMAX=0 ;;
-            6) if [ "$SCR" = "off" ]; then
-                   T_UP=$(conf_get EXT_T_UP 450); T_DOWN=$(conf_get EXT_T_DOWN 420)
-               else
-                   T_UP=$(conf_get EXT_T_UP_ON 420); T_DOWN=$(conf_get EXT_T_DOWN_ON 400)
-               fi
+            6) T_UP=$(conf_get EXT_T_UP 450); T_DOWN=$(conf_get EXT_T_DOWN 420)
                PWR=$(conf_get P200_PWR_W 200); FMAX=0 ;;
             *) T_UP=0; T_DOWN=0; PWR=0; FMAX=0 ;;
         esac
     else
         case "$MODE" in
-            1) T_UP=$(conf_get LOW_T_UP 400); T_DOWN=$(conf_get LOW_T_DOWN 370)
+            1) T_UP=$(conf_get EXT_T_UP 450); T_DOWN=$(conf_get EXT_T_DOWN 420)
                PWR=$(conf_get LOW_PWR_W 15); FMAX=0 ;;
             2) T_UP=$(conf_get EXT_T_UP 450); T_DOWN=$(conf_get EXT_T_DOWN 420)
                PWR=0; FMAX=1 ;;
-            3) T_UP=$(conf_get CUS_T_UP 400); T_DOWN=$(conf_get CUS_T_DOWN 380)
+            3) T_UP=$(conf_get EXT_T_UP 450); T_DOWN=$(conf_get EXT_T_DOWN 420)
                PWR=$(conf_get CUS_PWR_W 45); FMAX=$(conf_get CUS_FORCE_MAX 0) ;;
-            5) T_UP=$(conf_get BAL_T_UP 420); T_DOWN=$(conf_get BAL_T_DOWN 390)
+            5) T_UP=$(conf_get EXT_T_UP 450); T_DOWN=$(conf_get EXT_T_DOWN 420)
                PWR=$(conf_get BAL_PWR_W 45); FMAX=0 ;;
             6) T_UP=$(conf_get EXT_T_UP 450); T_DOWN=$(conf_get EXT_T_DOWN 420)
                PWR=$(conf_get P200_PWR_W 200); FMAX=0 ;;

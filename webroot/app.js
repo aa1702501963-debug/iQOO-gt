@@ -1770,9 +1770,9 @@
   function openTempPanel() {
     var o = last || {};
     var body = '<div class="sec"><div class="sec-title">温度保护线</div><div class="form">' +
-      frow('pHardT', '硬停温度', '电池到这温度一定停充，最优先', '℃', tempC(o.hardT) === '—' ? '45' : tempC(o.hardT)) +
-      frow('pCusUp', '停充温度', '「自己调」档用到的停充线', '℃', tempC(o.cusTUp) === '—' ? '40' : tempC(o.cusTUp)) +
-      frow('pCusDown', '起充温度', '降回这条线以下才恢复充电', '℃', tempC(o.cusTDown) === '—' ? '37' : tempC(o.cusTDown)) +
+      frow('pHardT', '硬停线', '电池到这温度一定停充，最优先', '℃', tempC(o.hardT) === '—' ? '47' : tempC(o.hardT)) +
+      frow('pCusUp', '停充线', '所有档位共用这一条', '℃', tempC(o.tUp) === '—' ? '45' : tempC(o.tUp)) +
+      frow('pCusDown', '起充线', '降回这条线以下才恢复充电', '℃', tempC(o.tDown) === '—' ? '42' : tempC(o.tDown)) +
       '</div></div>' +
       '<div class="note" style="margin-top:10px">温度线是全局兜底参数；停充 / 起充只对「自己调」档生效，其它档位用各自的固定温度。改完点保存，几秒内生效，不会切换当前档位。温度伪装在外面「温度伪装」入口单独设置。</div>';
     var foot = '<button id="btnResetT" class="btn btn-ghost">恢复当前值</button>' +
@@ -2109,18 +2109,22 @@
   function saveTempParams(el, btn) {
     var p = { act: 'setall' };
     var keys = [
-      ['pHardT', 'HARD_T', 10], ['pCusUp', 'CUS_T_UP', 10], ['pCusDown', 'CUS_T_DOWN', 10]
+      ['pHardT', 'HARD_T', 10], ['pCusUp', 'EXT_T_UP', 10], ['pCusDown', 'EXT_T_DOWN', 10]
     ];
     if (!_readForm(el, keys, p)) { return; }
-    if (p.HARD_T !== undefined && (p.HARD_T < 300 || p.HARD_T > 450)) { toast('硬停温度请填 30–45℃', true); return; }
-    if (p.CUS_T_UP !== undefined && (p.CUS_T_UP < 300 || p.CUS_T_UP > 450)) { toast('停充温度请填 30–45℃', true); return; }
-    if (p.CUS_T_DOWN !== undefined && p.CUS_T_UP !== undefined && p.CUS_T_DOWN >= p.CUS_T_UP) { toast('起充温度要低于停充温度', true); return; }
+    if (p.HARD_T !== undefined && (p.HARD_T < 300 || p.HARD_T > 480)) { toast('硬停线请填 30–48℃', true); return; }
+    if (p.EXT_T_UP !== undefined && (p.EXT_T_UP < 300 || p.EXT_T_UP > 460)) { toast('停充线请填 30–46℃', true); return; }
+    if (p.EXT_T_DOWN !== undefined && p.EXT_T_UP !== undefined && p.EXT_T_DOWN >= p.EXT_T_UP) { toast('起充线要低于停充线', true); return; }
+    /* 硬停线必须高于停充线，否则停充线形同虚设 */
+    if (p.EXT_T_UP !== undefined && p.HARD_T !== undefined && p.HARD_T <= p.EXT_T_UP) {
+      p.HARD_T = p.EXT_T_UP + 20;
+    }
     holdParamEdit(6000);
     btn.disabled = true;
     call(p).then(function (o) {
       btn.disabled = false;
       if (!o || o.ok !== 1) { throw new Error((o && o.msg) || '保存失败'); }
-      toast('温度参数已保存（在「自己调」档生效，档位没变）');
+      toast('温度保护线已保存（所有档位共用）');
       guardFull();
       return refresh(true, true);
     }).catch(function (e) {
