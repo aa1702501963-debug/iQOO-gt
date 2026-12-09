@@ -584,13 +584,18 @@ case "$ACT" in
         # ★ v2.9.3：①改走 ctl.sh pwrconf（只写配置、不重启守护）；
         #   ②即使直写节点失败也照样写配置 —— 有的机型节点被驱动锁死，
         #   但守护进程走 pmic-votable/DCHG_FCC 仍然能限流。
-        _r=$(sh "$MODDIR/ext/pwrprobe.sh" set "$V" 2>/dev/null); _ok=$?
+        # 先写配置（守护按这个目标执行），再立即直写一次让用户马上看到效果。
+        # 直写走 ctl.sh cur：vivo 机型直接写 pmic-votable/DCHG_FCC（单位 mA），
+        # 不走 pwrprobe 的通用节点表 —— Neo8 的 force_val 初始是 0，
+        # pwrprobe 的写测试会把它当成"不可用"跳过，界面就会误报没有节点。
         _w=$(( (V * 5 + 999) / 1000 ))
         _s=$(sh "$CTL" pwrconf "$V" "$_w" 2>/dev/null)
+        _r=$(sh "$CTL" cur "$V" 2>/dev/null); _ok=$?
         if [ "$_ok" -eq 0 ]; then
-            printf '{"ok":1,"msg":"%s"}' "$(jstr "${_r}${_s:+ · $_s}")"
+            printf '{"ok":1,"msg":"%s"}' "$(jstr "$(printf '%s' "$_r" | sed -n 's/.*"msg":"\([^"]*\)".*/\1/p')${_s:+ · $_s}")"
         else
-            if [ -n "$_r" ]; then _m="直写节点失败：$_r"; else _m="没有可直接写的电流节点"; fi
+            _rm=$(printf '%s' "$_r" | sed -n 's/.*"msg":"\([^"]*\)".*/\1/p')
+            if [ -n "$_rm" ]; then _m="直写没成功：$_rm"; else _m="没有可直接写的电流节点"; fi
             # ★ v3.8.2：节点没写成，但配置已生效（守护会按配置限流）——
             #   回 ok:1 让界面照常刷新，另带 warn:1 让前端用警示色说明「部分生效」
             printf '{"ok":1,"warn":1,"msg":"%s"}' "$(jstr "${_m}${_s:+ · $_s}")"

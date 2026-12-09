@@ -684,7 +684,12 @@ force_on() {
         echo 1 > "$DCHG/force_active" 2>/dev/null
         _val=$(rd "$DCHG/force_val")
         _active=$(rd "$DCHG/force_active")
-        if [ "$_active" = "1" ] && [ "$_val" = "$1" ]; then
+        # 只要 active 立住、force_val 是有效正数就算成功。
+        # 驱动可能把值钳到自己的上限（比如 15000 → 12000），
+        # 旧逻辑要求「读回值等于请求值」，一钳位就判失败、把 active 清零，
+        # 结果整条 DCHG 通道等于没启用。实际生效值稍后由 force_state 读回展示。
+        case "$_val" in ''|*[!0-9]*) _val=0 ;; esac
+        if [ "$_active" = "1" ] && [ "$_val" -gt 0 ]; then
             return 0
         fi
         echo 0 > "$DCHG/force_active" 2>/dev/null

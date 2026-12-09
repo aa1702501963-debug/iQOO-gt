@@ -1164,6 +1164,25 @@ case "$1" in
         echo '{"ok":1,"msg":"已清除 AI 通道配置，回到自动识别"}'
         ;;
 
+    # ---- 立即把电流上限写到节点（vivo 走 DCHG_FCC，其它走通用通道）----
+    #   WebUI 的「电流上限」滑块用这个，不再依赖 pwrprobe 的通用节点探测：
+    #   Neo8 的 DCHG_FCC/force_val 初始值是 0，pwrprobe 的写测试会跳过它，
+    #   于是界面报「没有找到可写的电流节点」，其实 DCHG 通道是好的。
+    cur)
+        _cv=$2
+        case "$_cv" in ''|*[!0-9]*) echo '{"ok":0,"msg":"电流必须是整数"}'; exit 1 ;; esac
+        if [ "$_cv" -lt 500 ] || [ "$_cv" -gt "${CUR_HARD_MA:-56000}" ]; then
+            echo '{"ok":0,"msg":"电流超出范围"}'; exit 1
+        fi
+        if force_on "$_cv"; then
+            printf '{"ok":1,"msg":"已写入 %smA（%s）"}' "$_cv" \
+                "$([ -d "$DCHG" ] && echo "DCHG_FCC" || echo "通用通道")"
+            exit 0
+        fi
+        echo '{"ok":0,"msg":"节点拒绝了这次写入"}'
+        exit 1
+        ;;
+
     update)
         do_update "$2"
         ;;

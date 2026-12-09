@@ -78,6 +78,17 @@ do_scan() {
     # ---- 第一轮：固定候选表 ----
     for _p in $CANDS; do
         [ -e "$_p" ] || continue
+        # vivo 的 DCHG_FCC/force_val 单位固定 mA，初始值是 0 属正常（还没接管过）。
+        # 这里不做写测试：写非 0 会真的改充电电流，写 0 又测不出单位。
+        # 只判 force_val + force_active 都可写，就当可用，单位记 ma。
+        case "$_p" in
+            */pmic-votable/DCHG_FCC/force_val)
+                if [ -w "$_p" ] && [ -w "${_p%/*}/force_active" ]; then
+                    echo "$_p|ma|0|0" >> "$CACHE.tmp"
+                    _found=1
+                fi
+                continue ;;
+        esac
         _v=$(rd "$_p")
         is_num "$_v" || continue
         [ "$_v" -le 0 ] && continue
