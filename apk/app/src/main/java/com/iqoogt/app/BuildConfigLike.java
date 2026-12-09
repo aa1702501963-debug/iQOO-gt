@@ -6,8 +6,8 @@ package com.iqoogt.app;
  * 同时用于脚本释放的版本比对（APK 升级后必须重刷 assets，不能只看模块版本号）。
  */
 public final class BuildConfigLike {
-    public static final String VERSION_NAME = "2.0.3-lite";
-    public static final int VERSION_CODE = 20004;
+    public static final String VERSION_NAME = "2.0.4-lite";
+    public static final int VERSION_CODE = 20005;
     /** 释放标记用的版本串：只要这份值变了，就会重新覆盖 /data/adb/iqoo_gt_app。 */
     public static final String ASSET_TAG = VERSION_NAME + "-" + VERSION_CODE;
 

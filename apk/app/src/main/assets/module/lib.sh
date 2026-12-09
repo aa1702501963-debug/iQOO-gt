@@ -266,9 +266,14 @@ caps_init_nodes() {
             echo "CHG_ON_VAL=0"
             break
         done
-        # 有 vivo DCHG 通道时不要再自动挂一个通用 PWR：
-        # 守护会优先用 DCHG，但 GEN_PWR_ORIG 仍会被记录/还原，可能把用户
-        # 后来改过的电流上限写回旧值。通用 PWR 只在没有 DCHG 的机型上补。
+        # 有 vivo DCHG 通道时，PWR 直接指向 DCHG_FCC/force_val（单位 mA）。
+        # 否则 pwrprobe 会退回 usb/input_current_limit 这类「输入限流」节点，
+        # 那个节点越写充电越慢（Neo8 实测：写 30000mA 回读还是 2000mA）。
+        if [ -d /sys/kernel/debug/pmic-votable/DCHG_FCC ]; then
+            echo "PWR=/sys/kernel/debug/pmic-votable/DCHG_FCC/force_val"
+            echo "PWR_UNIT=ma"
+        fi
+        # 通用 PWR 只在没有 DCHG 的机型上补。
         if [ ! -d /sys/kernel/debug/pmic-votable/DCHG_FCC ]; then
             _cin_pw_done=0
             # 优先用刷入时 pwrprobe 真写验证过的节点和单位（cache 第一行）。
@@ -681,9 +686,14 @@ force_on() {
     case "$1" in ''|*[!0-9]*) return 1 ;; esac
     if [ -d "$DCHG" ]; then
         echo "$1" > "$DCHG/force_val" 2>/dev/null
-        echo 1 > "$DCHG/force_active" 2>/dev/null
+        # force_active 有的机型没有、有的只读：有就写 1，没有就认为写入即生效
+        if [ -w "$DCHG/force_active" ]; then
+            echo 1 > "$DCHG/force_active" 2>/dev/null
+            _active=$(rd "$DCHG/force_active")
+        else
+            _active=1
+        fi
         _val=$(rd "$DCHG/force_val")
-        _active=$(rd "$DCHG/force_active")
         # 只要 active 立住、force_val 是有效正数就算成功。
         # 驱动可能把值钳到自己的上限（比如 15000 → 12000），
         # 旧逻辑要求「读回值等于请求值」，一钳位就判失败、把 active 清零，
@@ -1491,4 +1501,24 @@ if [ "$(state_get LITE_FCCMIG)" != "1" ]; then
         fi
     fi
     state_set LITE_FCCMIG 1
+fi
+
+# ---------------- 精简版一次性迁移：纠正被误选的 usb 输入限流节点 ----------------
+# v5.0.4 之前 pwrprobe 在 Neo8 这类机型上会选中
+# /sys/class/power_supply/usb/input_current_limit —— 那是「输入限流」，
+# 写它只会让充电更慢（实测写 30000mA 回读还是 2000mA），不是电池充电电流。
+# 有 DCHG_FCC 的机型直接改回 pmic-votable/DCHG_FCC/force_val（单位 mA）。
+if [ "$(state_get LITE_NODEMIG)" != "1" ]; then
+    if [ -s "$NODES" ] && [ -d /sys/kernel/debug/pmic-votable/DCHG_FCC ]; then
+        if grep -q '^PWR=/sys/class/power_supply/usb/' "$NODES" 2>/dev/null; then
+            _nm_tmp="$NODES.nmtmp"
+            grep -v '^PWR=\|^PWR_UNIT=' "$NODES" > "$_nm_tmp" 2>/dev/null
+            printf 'PWR=/sys/kernel/debug/pmic-votable/DCHG_FCC/force_val\nPWR_UNIT=ma\n' >> "$_nm_tmp"
+            mv -f "$_nm_tmp" "$NODES" 2>/dev/null
+            rm -f /data/adb/vfcs9run/pwr.cache 2>/dev/null
+            load_nodes 2>/dev/null
+            log "节点迁移：PWR 从 usb/input_current_limit 改回 DCHG_FCC/force_val（mA）"
+        fi
+    fi
+    state_set LITE_NODEMIG 1
 fi

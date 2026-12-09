@@ -58,12 +58,9 @@ CANDS="
 /sys/class/cms_class/input_current_max
 /sys/class/cms_class/adapter_power_max
 /sys/class/vfcs_class/fchg_fcc_ma
-/sys/class/power_supply/usb/current_max
-/sys/class/power_supply/usb/input_current_limit
 /sys/class/power_supply/bms/constant_charge_current_max
 /sys/class/qcom-battery/constant_charge_current_max
 /sys/class/power_supply/primary_chg/constant_charge_current
-/sys/class/power_supply/primary_chg/input_current_limit
 /sys/class/power_supply/mtk_battery/constant_charge_current
 /sys/class/power_supply/charger/current_max
 /sys/class/oplus_chg/battery/constant_charge_current_max
@@ -71,6 +68,10 @@ CANDS="
 "
 
 do_scan() {
+    # votable 节点在 debugfs 里，没挂载时 /sys/kernel/debug/pmic-votable 根本不存在
+    if [ ! -d /sys/kernel/debug/pmic-votable ]; then
+        mount -t debugfs none /sys/kernel/debug 2>/dev/null
+    fi
     : > "$CACHE" 2>/dev/null
     : > "$CACHE.tmp" 2>/dev/null
     _found=0
@@ -80,10 +81,12 @@ do_scan() {
         [ -e "$_p" ] || continue
         # vivo 的 DCHG_FCC/force_val 单位固定 mA，初始值是 0 属正常（还没接管过）。
         # 这里不做写测试：写非 0 会真的改充电电流，写 0 又测不出单位。
-        # 只判 force_val + force_active 都可写，就当可用，单位记 ma。
+        # 只判 force_val 可写就用 —— force_active 缺失/只读的机型（Neo8 就可能是）
+        # 光靠「两个都要可写」会把它判死，最后退到 usb/input_current_limit，
+        # 那个节点只是限制输入电流，越写功率越低。
         case "$_p" in
             */pmic-votable/DCHG_FCC/force_val)
-                if [ -w "$_p" ] && [ -w "${_p%/*}/force_active" ]; then
+                if [ -w "$_p" ]; then
                     echo "$_p|ma|0|0" >> "$CACHE.tmp"
                     _found=1
                 fi
@@ -111,7 +114,7 @@ do_scan() {
             for _f in "$_d"/*; do
                 [ -f "$_f" ] || continue
                 case "${_f##*/}" in
-                    *current*max*|*curr*max*|*fcc*|*input_current_limit*|*constant_charge*) ;;
+                    *current*max*|*curr*max*|*fcc*|*constant_charge*) ;;
                     *) continue ;;
                 esac
                 # 排除容量/电量类（写它们会改电量估算）
