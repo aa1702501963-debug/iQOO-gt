@@ -1468,3 +1468,22 @@ if [ "$(state_get LITE_TMIG)" != "1" ]; then
     fi
     state_set LITE_TMIG 1
 fi
+
+# ---------------- 精简版一次性迁移：电流封顶按机型放宽 ----------------
+# 通用骁龙档（qcom.conf）给了 MAX_FCC=8000，vivo 的 120W/200W 机型会被压到
+# 8A×8.4V≈67W，档位怎么调都上不去。这里按 modelgear 的机型建议值抬一次。
+# 只在「值正好是 8000」时改（说明是平台默认，不是用户自己填的）。
+if [ "$(state_get LITE_FCCMIG)" != "1" ]; then
+    _lf_mx=$(conf_get MAX_FCC 17600)
+    case "$_lf_mx" in ''|*[!0-9]*) _lf_mx=0 ;; esac
+    if [ "$_lf_mx" = "8000" ] && [ -f "${MODDIR:-/data/adb/modules/iqoo_gt}/ext/modelgear.sh" ]; then
+        _lf_row=$(sh "${MODDIR:-/data/adb/modules/iqoo_gt}/ext/modelgear.sh" detect 2>/dev/null)
+        _lf_ma=$(printf '%s' "$_lf_row" | cut -d'|' -f4)
+        case "$_lf_ma" in ''|*[!0-9]*) _lf_ma=0 ;; esac
+        if [ "$_lf_ma" -gt "$_lf_mx" ] && [ "$_lf_ma" -le "${CUR_HARD_MA:-56000}" ]; then
+            conf_set MAX_FCC "$_lf_ma"
+            log "电流上限 $_lf_mx → $_lf_ma（按机型建议值放宽，原值是平台默认）"
+        fi
+    fi
+    state_set LITE_FCCMIG 1
+fi
