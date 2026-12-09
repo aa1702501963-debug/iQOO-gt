@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.iqoogt.app"
-    android:versionName="2.0.1-lite"
-    android:versionCode="20002">
+    android:versionName="2.0.2-lite"
+    android:versionCode="20003">
 
     <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="33" />
 

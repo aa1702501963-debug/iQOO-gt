@@ -47,6 +47,7 @@ try_write() {
 
 # 候选节点（按优先级）
 CANDS="
+/sys/kernel/debug/pmic-votable/DCHG_FCC/force_val
 /sys/class/power_supply/battery/constant_charge_current_max
 /sys/class/power_supply/battery/constant_charge_current
 /sys/class/power_supply/battery/charge_control_limit

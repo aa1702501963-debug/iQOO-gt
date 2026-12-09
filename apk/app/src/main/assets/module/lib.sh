@@ -249,10 +249,17 @@ caps_init_nodes() {
            [ -w /sys/kernel/debug/pmic-votable/DCHG_FCC/force_active ]; then
             echo "DCHG=/sys/kernel/debug/pmic-votable/DCHG_FCC"
         fi
-        [ -d /sys/kernel/debug/pmic-votable/KEEP_CHG_SOC ] && echo "KEEPSOC=/sys/kernel/debug/pmic-votable/KEEP_CHG_SOC"
+        # KEEP_CHG_SOC 在不同平台大小写不一样：taro（Neo8 等）是小写 keep_soc
+        for _cin_ks in KEEP_CHG_SOC keep_soc keep_soc_level keep_chg_soc; do
+            [ -d "/sys/kernel/debug/pmic-votable/$_cin_ks" ] || continue
+            echo "KEEPSOC=/sys/kernel/debug/pmic-votable/$_cin_ks"
+            break
+        done
         # 停充通道：小米/MTK 没有 charging_enable，但 input_suspend 可写（1 停 0 恢复）。
         # 没有它时直驱档只能靠限流，不能真正停充。
-        for _cin_off in "$_cin_bat/input_suspend" /sys/class/power_supply/usb/input_suspend; do
+        # vivo 的 cms_class/disable_charge 最干净（1 停 0 恢复，不动 USB 供电）；
+        # 其次才是 input_suspend（小米/MTK，切断整路输入）
+        for _cin_off in /sys/class/cms_class/disable_charge "$_cin_bat/input_suspend" /sys/class/power_supply/usb/input_suspend; do
             [ -w "$_cin_off" ] || continue
             echo "CHG_OFF=$_cin_off"
             echo "CHG_OFF_VAL=1"
