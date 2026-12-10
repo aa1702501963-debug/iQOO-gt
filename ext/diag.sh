@@ -30,6 +30,24 @@ echo "===== 4. pmic-votable ====="
 ls -l "$VOT" 2>/dev/null | head -40 || echo "（没有 $VOT，不是 vivo 通道机型）"
 
 echo ""
+echo "===== 4b. DCHG_FCC / keep_soc 目录明细（驱动上限就看这里）====="
+for _d in "$VOT/DCHG_FCC" "$VOT/keep_soc" "$VOT/KEEP_CHG_SOC"; do
+    [ -d "$_d" ] || continue
+    echo "--- $_d ---"
+    for _f in "$_d"/*; do
+        [ -e "$_f" ] || continue
+        if [ -f "$_f" ]; then
+            printf '  %-22s %-10s %s\n' "${_f##*/}" "$(cat "$_f" 2>/dev/null | head -c 20)" \
+                "$([ -w "$_f" ] && echo 可写 || echo 只读)"
+        fi
+    done
+done
+
+echo ""
+echo "===== 4c. cms_class 目录（vivo 快充节点在这一层）====="
+ls /sys/class/cms_class 2>/dev/null | head -40 || echo "（没有 cms_class）"
+
+echo ""
 echo "===== 5. 关键节点可写性 ====="
 chk() {
     if [ -e "$1" ]; then

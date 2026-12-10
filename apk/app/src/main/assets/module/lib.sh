@@ -700,6 +700,12 @@ force_on() {
         # 结果整条 DCHG 通道等于没启用。实际生效值稍后由 force_state 读回展示。
         case "$_val" in ''|*[!0-9]*) _val=0 ;; esac
         if [ "$_active" = "1" ] && [ "$_val" -gt 0 ]; then
+            # 请求值和回读值不一致 = 驱动把它钳到自己的上限了，记一条日志，
+            # 免得用户以为模块没写进去（Neo8 实测会钳在 10000mA 附近）
+            if [ "$_val" != "$1" ] && [ "$(state_get DCHG_CLAMP_LOG)" != "$1->$_val" ]; then
+                state_set DCHG_CLAMP_LOG "$1->$_val"
+                log "驱动钳位：请求 ${1}mA，节点回读 ${_val}mA（这是节点自己的上限，不是模块设的）"
+            fi
             return 0
         fi
         echo 0 > "$DCHG/force_active" 2>/dev/null
