@@ -685,26 +685,31 @@ ensure_votable() {
 force_on() {
     case "$1" in ''|*[!0-9]*) return 1 ;; esac
     if [ -d "$DCHG" ]; then
-        echo "$1" > "$DCHG/force_val" 2>/dev/null
-        # force_active 有的机型没有、有的只读：有就写 1，没有就认为写入即生效
-        if [ -w "$DCHG/force_active" ]; then
+        # ★ v5.0.7：判定改成「看写入返回码」，不再看 force_val 回读。
+        #   vivo 的 force_val 多数是只写属性（read 恒返回 0），旧逻辑
+        #   「回读必须 > 0」会把写入成功的一拍判成失败，紧接着写
+        #   force_active=0 —— 等于自己把刚开的 force 通道关掉，
+        #   电流掉回原厂策略（Neo8 实测卡在 11000mA，界面还显示 0mA）。
+        _wr=0
+        echo "$1" > "$DCHG/force_val" 2>/dev/null && _wr=1
+        # force_active：文件存在就写 1（不看 -w，SELinux 下 -w 可能误判），
+        # 不存在就认为「写 force_val 即生效」
+        if [ -e "$DCHG/force_active" ]; then
             echo 1 > "$DCHG/force_active" 2>/dev/null
             _active=$(rd "$DCHG/force_active")
+            case "$_active" in ''|0) _active=0 ;; *) _active=1 ;; esac
         else
             _active=1
         fi
-        _val=$(rd "$DCHG/force_val")
-        # 只要 active 立住、force_val 是有效正数就算成功。
-        # 驱动可能把值钳到自己的上限（比如 15000 → 12000），
-        # 旧逻辑要求「读回值等于请求值」，一钳位就判失败、把 active 清零，
-        # 结果整条 DCHG 通道等于没启用。实际生效值稍后由 force_state 读回展示。
+        # 生效值优先取 effective_val（votable 的最终结果），其次 force_val
+        _val=$(rd "$DCHG/effective_val")
+        [ -n "$_val" ] || _val=$(rd "$DCHG/force_val")
         case "$_val" in ''|*[!0-9]*) _val=0 ;; esac
-        if [ "$_active" = "1" ] && [ "$_val" -gt 0 ]; then
-            # 请求值和回读值不一致 = 驱动把它钳到自己的上限了，记一条日志，
-            # 免得用户以为模块没写进去（Neo8 实测会钳在 10000mA 附近）
-            if [ "$_val" != "$1" ] && [ "$(state_get DCHG_CLAMP_LOG)" != "$1->$_val" ]; then
+        if [ "$_wr" = "1" ] && [ "$_active" = "1" ]; then
+            if [ "$_val" -gt 0 ] && [ "$_val" != "$1" ] && \
+               [ "$(state_get DCHG_CLAMP_LOG)" != "$1->$_val" ]; then
                 state_set DCHG_CLAMP_LOG "$1->$_val"
-                log "驱动钳位：请求 ${1}mA，节点回读 ${_val}mA（这是节点自己的上限，不是模块设的）"
+                log "驱动钳位：请求 ${1}mA，生效 ${_val}mA（这是节点自己的上限，不是模块设的）"
             fi
             return 0
         fi
@@ -729,7 +734,10 @@ force_off() {
     [ "$_fo_ok" = "1" ]
 }
 
-force_state() { echo "$(rd $DCHG/force_active)/$(rd $DCHG/force_val)"; }
+force_state() {
+    _fs_v=$(rd "$DCHG/effective_val"); [ -n "$_fs_v" ] || _fs_v=$(rd "$DCHG/force_val")
+    echo "$(rd $DCHG/force_active)/${_fs_v:-0}"
+}
 
 # ---------------- v3.8.6：额外快充电流节点（实验）----------------
 # 有些 iQOO 机型 DCHG_FCC 只控制其中一层，CMS/VFCS 还有 fchg_fcc_ma

@@ -1,7 +1,7 @@
 id=iqoo_gt
 name=Vivo iQOO充电管理 · 精简版
-version=v5.0.6-lite
-versionCode=50007
+version=v5.0.7-lite
+versionCode=50008
 author=雪花
 description=只做充电这一件事：档位（低温/均衡/极速/自己调/原厂）、自己调一条滑块 45–200W（损耗模块自己学）、温度保护线（硬停/停充/起充）、电量上限到点停充、充电定时、FCCC 按温度降流、功率曲线与日志。不含温度伪装、不含风扇接管、不含系统温控接管、不装任何二进制。默认「交给手机」什么都不改。
 webui=webroot/index.html

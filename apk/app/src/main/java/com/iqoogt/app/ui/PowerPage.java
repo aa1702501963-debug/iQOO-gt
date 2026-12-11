@@ -308,8 +308,10 @@ public class PowerPage {
                 if (err != null) { setTextIf(nodeNote, "节点探测失败（可能没有 root 权限）"); return; }
                 String node = Api.s(o, "node", "");
                 if (node.length() > 0) {
+                    int eff = Api.i(o, "eff", 0);
+                    if (eff <= 0) { eff = Api.i(o, "cur", 0); }
                     setTextIf(nodeNote, "使用的节点：" + node + "（单位 " + Api.s(o, "unit", "?")
-                            + "，当前 " + Api.i(o, "cur", 0) + "mA）");
+                            + "，生效 " + eff + "mA · 电池实测 " + Api.i(o, "bat", 0) + "mA）");
                 } else {
                     setTextIf(nodeNote, "没有找到可写的电流节点。这台手机的充电电流可能由驱动独占，改不了；档位和温度保护仍可用。");
                 }

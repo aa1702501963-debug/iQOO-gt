@@ -567,8 +567,29 @@ case "$ACT" in
             _cur=$(printf '%s' "$_g" | cut -d'|' -f3)
             case "$_cur" in ''|*[!0-9]*) _cur=0 ;; esac
         fi
-        printf '{"ok":1,"msg":"%s","node":"%s","unit":"%s","cur":%s}' \
-            "$(jstr "$_r")" "$(jstr "$_node")" "$(jstr "$_unit")" "$_cur"
+        # ★ v5.0.7：缓存里的 cur 是扫描时的旧值（force_val 只写，恒为 0），
+        #   改成实时读：effective_val → force_val；都读不到再看电池实测。
+        _ev=0
+        case "$_node" in
+            */force_val)
+                _dd=$(dirname "$_node")
+                _ev=$(cat "$_dd/effective_val" 2>/dev/null | head -1)
+                case "$_ev" in ''|*[!0-9]*) _ev=0 ;; esac
+                [ "$_ev" -gt 0 ] || { _ev=$(cat "$_node" 2>/dev/null | head -1); case "$_ev" in ''|*[!0-9]*) _ev=0 ;; esac; }
+                ;;
+            /sys/*)
+                _ev=$(cat "$_node" 2>/dev/null | head -1)
+                case "$_ev" in ''|*[!0-9]*) _ev=0 ;; esac
+                ;;
+        esac
+        # 电池实测电流（current_now 一般是 µA，正负取决于机型，取绝对值）
+        _bat=0
+        _bn=$(cat /sys/class/power_supply/battery/current_now 2>/dev/null | head -1)
+        case "$_bn" in -*[0-9]*) _bn=${_bn#-} ;; esac
+        case "$_bn" in ''|*[!0-9]*) _bn=0 ;; esac
+        [ "$_bn" -gt 0 ] && _bat=$(( _bn / 1000 ))
+        printf '{"ok":1,"msg":"%s","node":"%s","unit":"%s","cur":%s,"eff":%s,"bat":%s}' \
+            "$(jstr "$_r")" "$(jstr "$_node")" "$(jstr "$_unit")" "$_cur" "$_ev" "$_bat"
         exit 0
         ;;
 

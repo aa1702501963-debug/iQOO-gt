@@ -1501,7 +1501,7 @@
       call({ act: 'pwrscan' }).then(function (o) {
         if (!o || o.ok !== 1) { return; }
         if (o.node) {
-          nodeBox.textContent = '使用的节点：' + o.node + '（单位 ' + (o.unit || '?') + '，当前 ' + (o.cur || 0) + 'mA）';
+          nodeBox.textContent = '使用的节点：' + o.node + '（单位 ' + (o.unit || '?') + '，生效 ' + (o.eff || o.cur || 0) + 'mA · 电池实测 ' + (o.bat || 0) + 'mA）';
           nodeBox.className = 'note';
           if (rng && o.cur > 0 && document.activeElement !== rng) {
             rng.value = o.cur;
@@ -3295,7 +3295,7 @@
       if (!box) { return; }
       if (o.node) {
         box.className = 'note';
-        box.textContent = '使用的节点：' + o.node + '（单位 ' + (o.unit || '?') + '，当前 ' + (o.cur || 0) + 'mA）';
+        box.textContent = '使用的节点：' + o.node + '（单位 ' + (o.unit || '?') + '，生效 ' + (o.eff || o.cur || 0) + 'mA · 电池实测 ' + (o.bat || 0) + 'mA）';
       } else {
         box.className = 'note warn';
         box.textContent = '没有找到可写的电流节点。这台手机的充电电流可能由驱动独占，改不了；档位和温度保护仍可用。';
